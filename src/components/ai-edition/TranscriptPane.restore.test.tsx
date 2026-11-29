@@ -8,7 +8,7 @@
 // and leaving the word took the bin away. jsdom has no layout, so these tests pin what keeps
 // the bin beside the word (out of the flow, inside the hovered word) and the gesture itself.
 //
-// Ctrl/Cmd+Z is the other way back, and the transcript used to hand it to the browser's text
+// Ctrl+Z is the other way back, and the transcript used to hand it to the browser's text
 // undo, where a cut never lands.
 
 import "@testing-library/jest-dom";
@@ -169,7 +169,7 @@ describe("restoring a cut word with the mouse", () => {
 	});
 });
 
-describe("restoring a cut word with Ctrl/Cmd+Z in the transcript", () => {
+describe("restoring a cut word with Ctrl+Z in the transcript", () => {
 	const PROJECT_ID = "project_1";
 	const empty = createEmptyDocument({ projectId: PROJECT_ID, title: "t" });
 	const cut = { ...empty, timeline: { ...empty.timeline, trimRanges: [CUT] } };
@@ -201,7 +201,7 @@ describe("restoring a cut word with Ctrl/Cmd+Z in the transcript", () => {
 		return { ...view, editor, runUndo: undoHandlers.runUndo };
 	}
 
-	it("undoes the cut from the keyboard (Windows and Linux)", () => {
+	it("undoes the cut from the keyboard", () => {
 		const view = renderFromStore();
 		expect(wordEl(view.container, "w2")).toHaveAttribute("data-skip-id", "trim_1");
 
@@ -210,7 +210,7 @@ describe("restoring a cut word with Ctrl/Cmd+Z in the transcript", () => {
 		expect(wordEl(view.container, "w2")).not.toHaveAttribute("data-skip-id");
 	});
 
-	it("undoes the cut from the Edit menu, Cmd+Z's only route on macOS", () => {
+	it("undoes the cut from the Edit menu", () => {
 		const view = renderFromStore();
 		expect(window.document.activeElement).toBe(view.editor);
 

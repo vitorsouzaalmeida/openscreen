@@ -1,6 +1,6 @@
 // Adds the CTC aligner's emissions to helper responses already saved by
 // run-helper.mjs, so evaluate.mjs can score the aligner without re-running whisper.
-// Usage: node run-align.mjs <from-tag> <to-tag> <whisper-stt-server.exe> \
+// Usage: node run-align.mjs <from-tag> <to-tag> <whisper-stt-server> \
 //          --model en=<w2v-en.gguf> --model fr=<w2v-fr.gguf> [--cpu] [--only <substr>]
 //   reads  <data>/results/raw/<from-tag>/*.json (needs `speech`: run with the VAD model)
 //   writes <data>/results/raw/<to-tag>/*.json with `emissions` (the /emissions answer

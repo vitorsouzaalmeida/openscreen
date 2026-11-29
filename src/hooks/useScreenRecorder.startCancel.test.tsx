@@ -44,11 +44,9 @@ type Handle = {
 	discard: ReturnType<typeof vi.fn>;
 };
 
-const SOURCE = { id: "screen:0:0", name: "Screen 1", display_id: "1", thumbnail: "" };
-
 let api: Record<string, ReturnType<typeof vi.fn>>;
 
-function stubElectronAPI(platform: "linux" | "darwin") {
+function stubElectronAPI() {
 	api = {
 		getRecordingPrefs: vi.fn(async () => ({
 			micEnabled: false,
@@ -60,22 +58,17 @@ function stubElectronAPI(platform: "linux" | "darwin") {
 			camQuality: "1080p",
 			systemAudioEnabled: false,
 			cursorCaptureMode: "system",
-			hideDesktopIcons: false,
 			autoZoomEnabled: true,
 		})),
 		setRecordingPrefs: vi.fn(async () => undefined),
 		onRecordingPrefsChanged: vi.fn(() => () => undefined),
-		getPlatform: vi.fn(() => platform),
-		getSelectedSource: vi.fn(async () => (platform === "linux" ? null : SOURCE)),
+		getSelectedSource: vi.fn(async () => null),
 		setRecordingState: vi.fn(async () => ({ success: true })),
 		isNativeLinuxCaptureAvailable: vi.fn(async () => ({ success: true, available: true })),
 		prepareNativeLinuxRecording: vi.fn(async () => ({ success: true, recordingId: 7 })),
 		cancelNativeLinuxPrepare: vi.fn(async () => ({ success: true })),
 		startNativeLinuxRecording: vi.fn(async () => ({ success: true, recordingId: 7 })),
 		stopNativeLinuxRecording: vi.fn(async () => ({ success: true, discarded: true })),
-		isNativeMacCaptureAvailable: vi.fn(async () => ({ success: true, available: true })),
-		startNativeMacRecording: vi.fn(async () => ({ success: true, recordingId: 7 })),
-		stopNativeMacRecording: vi.fn(async () => ({ success: true, discarded: true })),
 		showCountdownOverlay: vi.fn(async () => true),
 		setCountdownOverlayValue: vi.fn(async () => true),
 		hideCountdownOverlay: vi.fn(async () => true),
@@ -142,7 +135,7 @@ afterEach(() => {
 
 describe("a dismissed source picker cancels the start (rc.3 Linux pass)", () => {
 	it("drops the start when the portal picker is dismissed before the countdown", async () => {
-		stubElectronAPI("linux");
+		stubElectronAPI();
 		api.prepareNativeLinuxRecording.mockResolvedValue({
 			success: false,
 			reason: "portal-cancelled",
@@ -158,7 +151,7 @@ describe("a dismissed source picker cancels the start (rc.3 Linux pass)", () => 
 	});
 
 	it("stops and deletes the webcam recording when the start's own picker is dismissed", async () => {
-		stubElectronAPI("linux");
+		stubElectronAPI();
 		// No prepare (X11, or a prepare that failed): the picker comes with the start.
 		api.prepareNativeLinuxRecording.mockResolvedValue({ success: false });
 		api.startNativeLinuxRecording.mockResolvedValue({ success: false, cancelled: true });
@@ -173,8 +166,8 @@ describe("a dismissed source picker cancels the start (rc.3 Linux pass)", () => 
 });
 
 describe("a failed native start never leaves the webcam recording", () => {
-	it("stops and deletes the webcam recording when the Linux start fails", async () => {
-		stubElectronAPI("linux");
+	it("stops and deletes the webcam recording when the start fails", async () => {
+		stubElectronAPI();
 		api.startNativeLinuxRecording.mockResolvedValue({ success: false, error: "no PipeWire" });
 
 		const view = await pressRecord();
@@ -184,22 +177,8 @@ describe("a failed native start never leaves the webcam recording", () => {
 		expect(view.result.current.recording).toBe(false);
 	});
 
-	it("stops and deletes the webcam recording when the macOS start fails", async () => {
-		stubElectronAPI("darwin");
-		api.startNativeMacRecording.mockResolvedValue({
-			success: false,
-			error: "The user declined TCCs for application, window, display capture",
-		});
-
-		const view = await pressRecord();
-
-		expect(api.startNativeMacRecording).toHaveBeenCalledOnce();
-		expectEveryWebcamRecorderDiscarded();
-		expect(view.result.current.recording).toBe(false);
-	});
-
 	it("keeps the webcam recording of a take that started", async () => {
-		stubElectronAPI("linux");
+		stubElectronAPI();
 
 		const view = await pressRecord();
 
@@ -226,7 +205,7 @@ describe("the immediate start reports its outcome", () => {
 	}
 
 	it("returns the recorder's own reason when the native start fails", async () => {
-		stubElectronAPI("linux");
+		stubElectronAPI();
 		api.startNativeLinuxRecording.mockResolvedValue({ success: false, error: METADATA_FAILURE });
 
 		const { view, outcome } = await startImmediately();
@@ -237,7 +216,7 @@ describe("the immediate start reports its outcome", () => {
 	});
 
 	it("returns cancelled, without a toast, when the picker is dismissed", async () => {
-		stubElectronAPI("linux");
+		stubElectronAPI();
 		api.startNativeLinuxRecording.mockResolvedValue({ success: false, cancelled: true });
 
 		const { view, outcome } = await startImmediately();
@@ -248,7 +227,7 @@ describe("the immediate start reports its outcome", () => {
 	});
 
 	it("returns started when the take comes up", async () => {
-		stubElectronAPI("linux");
+		stubElectronAPI();
 
 		const { view, outcome } = await startImmediately();
 

@@ -218,7 +218,7 @@ The mechanism lives in `src/lib/ai-edition/store/undo.ts`:
 - `undo()` and `redo()` (`undo.ts:30-66`) swap snapshots back through
   `setDocument`, with an `enabled` flag that suppresses a recursive push during
   the swap itself.
-- `useUndoRedoShortcuts` (`undo.ts:68-103`) wires Cmd+Z / Cmd+Shift+Z / Ctrl+Y to
+- `useUndoRedoShortcuts` (`undo.ts:68-103`) wires Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y to
   the snapshot stack, ignoring key events whose target is a text input or
   contenteditable so typing in the transcript or rename field does not get
   intercepted.
@@ -226,7 +226,7 @@ The mechanism lives in `src/lib/ai-edition/store/undo.ts`:
 An agent's edit to the open project goes through the same boundary. Each MCP tool
 call that changes the document is applied by `applyAgentDocumentIfCurrent`, which
 ends in `setDocument`, so each call is one undo step: undoing a series of N tool
-calls means N Cmd+Z presses, each unwinding one call in reverse order. What takes a
+calls means N Ctrl+Z presses, each unwinding one call in reverse order. What takes a
 whole series back in one step is the MCP server's `restoreCheckpoint`, which lands
 as one undo step itself — see [mcp-server.md](mcp-server.md#checkpoints).
 

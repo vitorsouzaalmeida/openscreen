@@ -350,14 +350,7 @@ CtcModelPtr ctc_load(const std::string& path, bool use_gpu, int threads, std::st
 		return nullptr;
 	}
 	{
-		// The path is UTF-8, which Windows' fopen reads in the ANSI code page
-		// (issue #1405). Not ggml_fopen: the helper links the CRT statically, so
-		// a FILE* opened inside ggml.dll belongs to another CRT and crashes here.
-#ifdef _WIN32
-		FILE* f = _wfopen(std::filesystem::path(std::u8string(path.begin(), path.end())).c_str(), L"rb");
-#else
 		FILE* f = std::fopen(path.c_str(), "rb");
-#endif
 		if (!f) {
 			err = "cannot open " + path;
 			return nullptr;
@@ -368,11 +361,7 @@ CtcModelPtr ctc_load(const std::string& path, bool use_gpu, int threads, std::st
 			ggml_tensor* t = ggml_get_tensor(m->wctx, gguf_get_tensor_name(g, i));
 			const size_t nbytes = ggml_nbytes(t);
 			buf.resize(nbytes);
-#ifdef _WIN32
-			_fseeki64(f, static_cast<int64_t>(data_off + gguf_get_tensor_offset(g, i)), SEEK_SET);
-#else
 			fseeko(f, static_cast<off_t>(data_off + gguf_get_tensor_offset(g, i)), SEEK_SET);
-#endif
 			if (std::fread(buf.data(), 1, nbytes, f) != nbytes) {
 				std::fclose(f);
 				err = "truncated model file " + path;

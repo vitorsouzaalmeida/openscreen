@@ -13,7 +13,6 @@ import {
 	type NativeBridgeErrorCode,
 	type NativeBridgeRequest,
 	type NativeBridgeResponse,
-	type NativePlatform,
 	type ProjectContext,
 	type ProjectFileResult,
 	type ProjectPathResult,
@@ -86,11 +85,6 @@ export async function requireNativeBridgeData<TData>(request: NativeBridgeReques
 export const nativeBridgeClient = {
 	rawInvoke: invokeNativeBridge,
 	system: {
-		getPlatform: () =>
-			requireNativeBridgeData<NativePlatform>({
-				domain: "system",
-				action: "getPlatform",
-			}),
 		getAssetBasePath: () =>
 			requireNativeBridgeData<string | null>({
 				domain: "system",

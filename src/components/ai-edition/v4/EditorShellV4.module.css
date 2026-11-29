@@ -43,11 +43,10 @@
 	--topbar-icon: 32px;
 	--topbar-project-w: 180px;
 	/* The topbar doubles as the window titlebar, so it keeps clear of the native
-	   window controls: the macOS traffic lights (--titlebar-inset-left, injected
-	   per-platform by the main process) on the left, and the Windows/Linux Window
-	   Controls Overlay on the right. `titlebar-area-width` is 100vw minus the
-	   overlay; without an overlay both terms fall back to a plain 18px gutter. */
-	padding-left: calc(18px + var(--titlebar-inset-left, 0px));
+	   window controls: the Window Controls Overlay on the right.
+	   `titlebar-area-width` is 100vw minus the overlay; without an overlay both
+	   terms fall back to a plain 18px gutter. */
+	padding-left: 18px;
 	padding-right: calc(
 		18px + 100vw - env(titlebar-area-width, 100vw) - env(titlebar-area-x, 0px)
 	);
@@ -437,7 +436,7 @@
 		--topbar-gap: 8px;
 		--topbar-icon: 30px;
 		--topbar-project-w: 100px;
-		padding-left: calc(12px + var(--titlebar-inset-left, 0px));
+		padding-left: 12px;
 		padding-right: calc(
 			12px + 100vw - env(titlebar-area-width, 100vw) - env(titlebar-area-x, 0px)
 		);
@@ -465,7 +464,7 @@
 	.topbar {
 		--topbar-gap: 6px;
 		--topbar-project-w: 80px;
-		padding-left: calc(8px + var(--titlebar-inset-left, 0px));
+		padding-left: 8px;
 		padding-right: calc(
 			8px + 100vw - env(titlebar-area-width, 100vw) - env(titlebar-area-x, 0px)
 		);

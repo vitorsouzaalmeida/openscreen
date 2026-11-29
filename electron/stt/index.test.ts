@@ -46,8 +46,6 @@ vi.mock("./modelManager", () => ({
 }));
 
 vi.mock("./gpuDetector", () => ({
-	detectGpuBackend: vi.fn(async () => ({ backend: "whispercpp-cpu", reason: "fake → cpu" })),
-	binaryNameForBackend: () => "whisper-stt-server",
 	candidateBinaryPaths: () => [] as string[],
 	resolveBinaryPath: vi.fn(async () => ({
 		path: "/fake/whisper-stt-server",

@@ -46,7 +46,6 @@ describe("CliRecordRunner camera isolation", () => {
 		window.electronAPI = {
 			getRecordingPrefs: vi.fn(async () => persistedPrefs),
 			onRecordingPrefsChanged: vi.fn(() => () => undefined),
-			getPlatform: vi.fn(() => "win32"),
 			getSelectedSource: vi.fn(async () => null),
 			cliGetRequest: vi.fn(
 				() =>

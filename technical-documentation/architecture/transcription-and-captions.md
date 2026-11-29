@@ -136,57 +136,46 @@ Audio extraction never runs in the renderer. There is no renderer decode to fall
 back on: it read the whole file on the UI thread, froze the editor at open, and
 the CLI's hidden runner was not even allowed to read the file. An install with
 no ffmpeg fails with "ffmpeg is missing", in the editor, the CLI and MCP alike;
-every package ships one, and `before-pack` refuses a macOS or Linux payload
+every package ships one, and `before-pack` refuses a payload
 without it.
 
 ## The STT engine
 
 The recogniser is **whisper.cpp**, embedded as a static library inside one
-helper executable per desktop platform. whisper.cpp picks the actual compute
-backend at runtime — Metal on Apple Silicon, Vulkan on Windows and Linux, CPU
+helper executable. whisper.cpp picks the actual compute
+backend at runtime — Vulkan, with a CPU
 fallback when no usable GPU or driver is present — so the renderer only knows
 which backend the helper bound by reading the response field at
 [`electron/stt/transcriptionContract.ts:35`](../../electron/stt/transcriptionContract.ts:35).
 There is no OS-side GPU probing; `electron/stt/gpuDetector.ts` resolves the
-per-platform binary name only, and the real backend is corrected from the
+binary name only, and the real backend is corrected from the
 helper's `/inference` JSON.
 
 Why whisper.cpp, in one paragraph: a single C++ dependency with native DTW
 token timestamps for word-level timing and portable runtime device selection
-that covers Metal, Vulkan and CPU in one binary. `whisper_full()` does its own
+that covers Vulkan and CPU in one binary. `whisper_full()` does its own
 long-form windowing over anything longer than 30 s, so no manual windowing is
 required on our side — OpenScreen chunks anyway, for progress and retry
 boundaries rather than for correctness (see § Long-form recordings). Validation
 data — backend-by-backend WER and real-time factors — lives in
 [`tools/stt-eval/whispercpp-dtw-poc/REPORT.md`](../../tools/stt-eval/whispercpp-dtw-poc/REPORT.md).
 
-### Per-platform backend
+### Backend
 
-The binary is named `whisper-stt-server` (`.exe` on Windows) on **every**
-platform — the backend is a build-time flag, not a file name, and
-`binaryNameForBackend`
-([`electron/stt/gpuDetector.ts:60`](../../electron/stt/gpuDetector.ts:60))
-returns that single name. What varies is which backend was compiled in:
-
-| Platform | Backend compiled in | Runtime device candidates |
-|---|---|---|
-| macOS arm64 | Metal (`-DOSC_ENABLE_METAL=ON`) | Metal, CPU |
-| macOS x64 | CPU only | CPU |
-| Windows x64 | Vulkan (`-DOSC_ENABLE_VULKAN=ON`) | Vulkan, CPU |
-| Linux x64 | Vulkan (`-DOSC_ENABLE_VULKAN=ON`) | Vulkan, CPU |
+The binary is named `whisper-stt-server` — the backend is a build-time flag, not a file
+name, and `binaryNameForBackend`
+([`electron/stt/gpuDetector.ts`](../../electron/stt/gpuDetector.ts))
+returns that single name. It is built with Vulkan (`-DOSC_ENABLE_VULKAN=ON`), so the runtime
+device candidates are Vulkan and the CPU.
 
 whisper.cpp chooses the device in `whisper_backend_init`; the helper reports
 what actually bound (via `ggml_backend_dev_name()`) and `SttManager` returns
 it verbatim in the response.
 
-> `ggml_backend_dev_name()` returns a *device* name carrying an index —
-> `Vulkan0`, `CUDA0`, `MTL0` — not the backend's title. Metal is the trap:
-> ggml-metal builds its device name from `GGML_METAL_NAME` (`"MTL"`), so the
-> string `"Metal"` appears nowhere in it. `detect_active_backend()` matched
-> `"Metal"` and therefore reported `whispercpp-cpu` on every Apple Silicon run
-> while the Metal backend was in fact bound. It now matches `MTL` and filters on
-> `ggml_backend_dev_type()` being GPU/IGPU, which also drops ggml-blas
-> (Accelerate on macOS, device type ACCEL) from consideration.
+> `ggml_backend_dev_name()` returns a *device* name carrying an index — `Vulkan0`, `CUDA0` —
+> not the backend's title. `detect_active_backend()` matches on that name and filters on
+> `ggml_backend_dev_type()` being GPU/IGPU, which drops the BLAS device (type ACCEL) from
+> consideration.
 
 ### Word-level alignment (DTW token timestamps, then a CTC aligner)
 
@@ -473,30 +462,26 @@ that need a permanent URL but are not a product version.
 | `electron/stt/ctcAlign.ts` | Re-times words on the CTC aligner's letter scores (step 5): spelling, Viterbi, calibration, fallback. |
 | `electron/stt/snapWordBoundaries.ts` | Anchors phrase edges on the VAD's speech (see step 6 above). |
 | `electron/stt/wav.ts` | WAV write + temp-file cleanup helpers. |
-| `electron/stt/gpuDetector.ts` | Per-platform binary resolver (no GPU probing). |
+| `electron/stt/gpuDetector.ts` | Binary resolver (no GPU probing). |
 | `electron/stt/modelManager.ts` | Model downloads (whisper, Silero VAD, the per-language aligners), SHA-256 verify, atomic write. |
 | `electron/stt/transcriptionContract.ts` | Shared IPC types (`SttBackend`, `SttWordSegment`, `SttPhraseSegment`, `SttStatusEvent`). |
 | `electron/stt/index.ts` | `SttManager` — IPC entry point; wires the pieces together. |
 | `electron/native/whisper-stt/src/main.cpp` | httplib HTTP server; cuts the silence out with Silero VAD and maps times back (step 0); calls `whisper_full()` with DTW; reports the device it bound via `ggml_backend_dev_name()`; `POST /emissions` for the aligner. |
 | `electron/native/whisper-stt/src/ctc_aligner.cpp` | wav2vec2-for-CTC forward pass on ggml (base and large layouts), in 20 s windows; loads the GGUF written by `scripts/convert-wav2vec2-gguf.mjs`. |
-| `electron/native/whisper-stt/CMakeLists.txt` | Pulls whisper.cpp via FetchContent; enables Metal (macOS arm64), Vulkan (Windows/Linux x64), CPU fallback everywhere; static backend linking into `whisper.dll`/`ggml.dll`. |
+| `electron/native/whisper-stt/CMakeLists.txt` | Pulls whisper.cpp via FetchContent; enables Vulkan, with the CPU fallback; the backends are shared libraries staged beside the helper. |
 
-The helper is one executable per platform; backends are baked in at build
+The helper is one executable; backends are baked in at build
 time and selected by whisper.cpp at load time.
 
 ### Build and run (dev)
 
 ```bash
-# All platforms — build the helper (installs platform SDK deps first if needed)
+# Build the helper (installs the SDK dependencies first if needed)
 bash scripts/build-whisper-stt.sh
 
-# Windows (local MSVC + Vulkan SDK already installed)
-# The script uses a short build path (C:/wstbuild by default) to avoid MAX_PATH
-# issues inside whisper.cpp's vulkan-shaders-gen sub-project.
-
 # Run the helper directly for manual testing
-set OPENSCREEN_WHISPER_MODEL=%APPDATA%\Electron\stt-models\whisper-ggml\ggml-small-q8_0.bin
-electron\native\bin\win32-x64\whisper-stt-server.exe --port 20199 --threads 8
+OPENSCREEN_WHISPER_MODEL=~/.config/openscreen/stt-models/whisper-ggml/ggml-small-q8_0.bin \
+  electron/native/bin/linux-x64/whisper-stt-server --port 20199 --threads 8
 
 # Test
 curl -X POST -F "file=@test.wav" -F "language=auto" -F "response_format=verbose_json" \
@@ -504,14 +489,13 @@ curl -X POST -F "file=@test.wav" -F "language=auto" -F "response_format=verbose_
 ```
 
 The helper's stderr logs the actual backend it bound
-(`whispercpp-vulkan` / `-metal` / `-cpu`).
+(`whispercpp-vulkan` / `-cpu`).
 
 `npm run test:whisper-stt` round-trips a real clip through a real helper and
 checks the response against the invariants below — segments and per-word
 timings present, the DTW guardrail passed, `backend` reporting GPU offload on a
 GPU-capable host, `detected_language` resolved rather than echoed, word times
-monotonic and inside the clip, and WER against a reference. On macOS it
-synthesizes its own clip with `say`, so it needs no fixture; elsewhere pass
+monotonic and inside the clip, and WER against a reference. Pass
 `--wav <file>` (and optionally `--ref "<expected text>"`). When the detected
 language's aligner is cached (or `OPENSCREEN_ALIGNER_MODEL` names one), it also
 calls `/emissions` and checks that the answer is well-formed log-probabilities,
@@ -522,37 +506,26 @@ against a hand-written fixture rather than the binary.
 
 #### What the staged directory has to contain
 
-`electron/native/bin/<os>-<arch>/` is not just the executable. whisper.cpp is
+`electron/native/bin/linux-<arch>/` is not just the executable. whisper.cpp is
 built as **shared** libraries, so the helper is dynamically linked against
 `whisper` plus the ggml backends, and every one of them has to sit next to the
-binary:
+binary: `libwhisper.so*` and `libggml{,-base,-cpu,-vulkan}.so*`, including the
+`.so.<major>` and `.so.<full>` links.
 
-- **Windows** — `whisper.dll`, `ggml.dll`, `ggml-base.dll`, `ggml-cpu.dll`,
-  `ggml-vulkan.dll`.
-- **macOS** — `libwhisper.*.dylib`, `libggml{,-base,-cpu,-blas,-metal}.*.dylib`,
-  plus the version symlink farm (`libggml.dylib` → `libggml.0.dylib` →
-  `libggml.0.15.1.dylib`).
-- **Linux** — the `.so` equivalents, including the `.so.<major>` and
-  `.so.<full>` links.
+Two hazards, both of which shipped silently:
 
-Two macOS/Linux-specific hazards, both of which shipped silently:
-
-1. **The sidecar glob.** CMake emits `ggml-base.dll` on Windows but
-   `libggml-base.dylib` / `libggml-base.so.0` elsewhere. A glob written as
-   `ggml*.*` matches only the Windows spelling, so the staging step copied
-   nothing but `libwhisper` on macOS and Linux and the helper died in dyld
-   before `main()`. `build_variant()` now globs the `lib`-prefixed and
-   `.so.<N>`-suffixed forms too, uses `cp -a` to keep the symlink farm intact
+1. **The sidecar glob.** CMake emits `libggml-base.so.0`, and a glob written as
+   `ggml*.*` matches none of it, so the staging step copied
+   nothing but `libwhisper` and the helper died in the loader
+   before `main()`. `build_variant()` globs the `lib`-prefixed and
+   `.so.<N>`-suffixed forms, uses `cp -a` to keep the symlink farm intact
    instead of dereferencing each link into a full copy, and **fails the build**
    when it stages zero libraries.
-2. **Absolute rpaths.** CMake bakes an `LC_RPATH` pointing at its own build
+2. **Absolute rpaths.** CMake bakes a run path pointing at its own build
    tree, which resolves on the machine that built it and nowhere else — delete
-   `.cache/`, or download the CI artifact onto a different runner, and the
-   helper aborts (SIGABRT, exit 134) in the loader.
-   `relocate_macos_rpaths()` strips every absolute `LC_RPATH` from the
-   executable and each dylib, adds `@loader_path`, and re-signs ad-hoc
-   (editing a Mach-O header invalidates its signature, and arm64 refuses to
-   execute a modified unsigned image).
+   `.cache/`, or move the binaries to another machine, and the
+   helper aborts in the loader. The staged binaries must find their libraries
+   beside themselves.
 
 ## The transcription contract
 
@@ -576,14 +549,14 @@ export interface SttTranscribeResponse {
   segments: SttPhraseSegment[];
   wordSegments: SttWordSegment[];
   detectedLanguage: string;
-  backend: SttBackend; // "whispercpp-metal" | "whispercpp-vulkan"
+  backend: SttBackend; // "whispercpp-vulkan"
                        // | "whispercpp-cuda" | "whispercpp-cpu"
   timing?: SttTiming;  // { elapsedSec, audioSec, rtf }, summed over the chunks
 }
 ```
 
 `backend` is the device whisper.cpp actually bound at runtime — not the
-platform default `gpuDetector` would have guessed — and `timing` is the
+default `gpuDetector` would have guessed — and `timing` is the
 helper's own measurement around `whisper_full`, summed over every chunk of
 the request. `rtf` keeps whisper.cpp's convention (wall-clock ÷ audio, so
 lower is faster); the "× real-time" figure the UI shows is its reciprocal,
@@ -938,8 +911,7 @@ carried over):
   displayed it verbatim, and `transcribe.ts` wrote it onto
   `AxcutTranscript.language`. It now reports `whisper_full_lang_id()` — the
   detected language under `"auto"`, the forced one otherwise.
-- **CUDA not built by default.** Vulkan already accelerates NVIDIA on Windows and
-  Linux. CMake still accepts `OSC_ENABLE_CUDA=ON`, so a CUDA-enabled
+- **CUDA not built by default.** Vulkan already accelerates NVIDIA. CMake still accepts `OSC_ENABLE_CUDA=ON`, so a CUDA-enabled
   helper can be built by passing that through to `cmake` — it installs
   under the ordinary `whisper-stt-server` name and reports
   `whispercpp-cuda` at runtime like any other backend. What was removed
@@ -948,15 +920,10 @@ carried over):
   looks for the plain name, so that build could not be selected at
   runtime no matter what the host had. Nothing in the script turns
   CUDA on today.
-- **No CoreML/ANE encoder.** Metal already covers Apple GPU; CoreML is
-  a future perf refinement.
 - **HTTP integration test is run by hand.** `npm run test:whisper-stt` does the
-  `POST /inference` round-trip and asserts the contract, but nothing runs it on
-  the macOS-ARM/Metal, Ubuntu-x64/Vulkan, Windows-x64/Vulkan matrix. Off macOS
-  the harness needs `--wav`. The three GPU paths are
-  verified only by whoever runs it locally: **macOS arm64/Metal was verified
-  this way on 2026-07-30 (WER 0.0000 on an English and a French clip, rtf
-  0.18–0.25 on an M1); Vulkan on Windows and Linux has not been re-checked
+  `POST /inference` round-trip and asserts the contract, but nothing runs it
+  automatically, and the harness needs `--wav`. The Vulkan path is
+  verified only by whoever runs it locally, and **has not been re-checked
   since the backend-detection fix.**
 - **No C++ unit tests.** The WAV reader and the DTW-inactive guardrail
   in `electron/native/whisper-stt/src/main.cpp` are exercised only at

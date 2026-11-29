@@ -1,29 +1,24 @@
 // Builds the native Vulkan compositor addon (crates/compositor-view-napi) and
-// vendors it to electron/native/bin/<platform>-<arch>/compositor_view.node, the
+// vendors it to electron/native/bin/linux-<arch>/compositor_view.node, the
 // first path compositorViewService.ts's candidate list resolves at runtime.
 //
-// The Linux counterpart of build-windows-compositor-addon.mjs. Two things
-// differ from Windows, and both are load-bearing:
+// Two things here are load-bearing:
 //
-//   1. FFMPEG_DIR is NOT supplied by crates/.cargo/config.toml. That file pins
-//      the win64 tree only (`[env]` has no per-target form in cargo), so on
-//      Linux the caller must vendor a Linux *shared* build and point at it. Note
-//      that scripts/fetch-ffmpeg.mjs vendors a *static* linux binary for the app
-//      itself — that one has no headers or import libs and cannot be used here.
+//   1. FFMPEG_DIR is supplied by this script, not by cargo's config: it points
+//      at a vendored Linux *shared* build (`npm run fetch:ffmpeg:sdk`). Note
+//      that a plain `npm run fetch:ffmpeg` also vendors a *static* ffmpeg
+//      binary — that one has no headers or import libs and cannot be used here.
 //
-//   2. Shared libraries are found by RUNPATH, not by PATH. Windows gets away
-//      with prepending the DLL dir to PATH at runtime
-//      (ensureFfmpegSharedDllsOnPath), but glibc reads LD_LIBRARY_PATH once at
-//      process start, so the equivalent trick cannot work after Electron is
+//   2. Shared libraries are found by RUNPATH. glibc reads LD_LIBRARY_PATH once
+//      at process start, so no environment trick can work after Electron is
 //      already running. Instead the addon is linked with `-rpath,$ORIGIN` and
 //      the six ffmpeg sonames are copied next to it, which makes the .node
 //      self-contained wherever it is installed — no env var, no PATH surgery.
 
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { run as spawnStep } from "./msvcEnv.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(__dirname, "..");
@@ -39,12 +34,19 @@ const FFMPEG_SONAMES = [
 	"libavfilter.so.11",
 ];
 
-const run = (command, args, options = {}) =>
-	spawnStep(command, args, { cwd: CRATES_DIR, ...options });
-
-if (process.platform !== "linux") {
-	console.log("Skipping native Vulkan compositor addon build: Linux-only.");
-	process.exit(0);
+/** spawn() as a promise, run from crates/ unless the caller says otherwise. */
+function run(command, args, options = {}) {
+	return new Promise((resolve, reject) => {
+		const child = spawn(command, args, { stdio: "inherit", cwd: CRATES_DIR, ...options });
+		child.once("error", reject);
+		child.once("exit", (code) => {
+			if (code === 0) {
+				resolve();
+			} else {
+				reject(new Error(`${command} ${args.join(" ")} failed with code ${code}`));
+			}
+		});
+	});
 }
 
 // `linux-x64` / `linux-arm64` — must match platformArchTag() in
@@ -54,8 +56,7 @@ const OUT_DIR = path.join(ROOT, "electron", "native", "bin", tag);
 
 /**
  * Resolve the ffmpeg shared tree: an explicit FFMPEG_DIR wins, otherwise fall
- * back to the conventional vendored location, mirroring how build.rs looks for
- * MAC_FFMPEG_DIR then thirdparty/ on macOS.
+ * back to the conventional vendored location.
  */
 function resolveFfmpegDir() {
 	const candidates = [
@@ -88,8 +89,7 @@ function resolveFfmpegDir() {
 const MULTIARCH = process.arch === "arm64" ? "aarch64-linux-gnu" : "x86_64-linux-gnu";
 
 /**
- * bindgen loads libclang at runtime. crates/.cargo/config.toml hardcodes a
- * Windows LLVM path, so on Linux we locate it ourselves rather than making
+ * bindgen loads libclang at runtime. We locate it ourselves rather than making
  * every contributor export LIBCLANG_PATH by hand.
  */
 function resolveLibclangDir() {

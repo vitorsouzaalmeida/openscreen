@@ -24,7 +24,6 @@ import { NativeBridgeRequestError } from "@/native/client";
 type Fn = (...args: unknown[]) => unknown;
 
 const state = vi.hoisted(() => ({
-	platform: "darwin" as string,
 	settings: null as EditorSettingsSnapshot | null,
 	set: null as unknown as Mock<Fn>,
 	presets: {
@@ -43,11 +42,6 @@ vi.mock("sonner", () => ({
 		success: (...args: unknown[]) => state.toastSuccess(...args),
 		error: vi.fn(),
 	},
-}));
-
-vi.mock("@/utils/platformUtils", () => ({
-	getPlatform: () => state.platform,
-	isMac: () => state.platform === "darwin",
 }));
 
 vi.mock("@/lib/ai-edition/store/useEditorSettings", () => ({
@@ -133,7 +127,6 @@ function openRowActions(name: string) {
 
 beforeEach(() => {
 	localStorage.clear();
-	state.platform = "darwin";
 	state.settings = DEFAULT_EDITOR_SETTINGS;
 	state.set = vi.fn<Fn>(async () => true);
 	state.toastSuccess = vi.fn<Fn>();
@@ -449,16 +442,11 @@ describe("Presets menu in the editor top bar", () => {
 		expect(await screen.findByText("No saved presets yet")).toBeInTheDocument();
 	});
 
-	it.each([
-		["darwin", "Show in Finder"],
-		["win32", "Show in Explorer"],
-		["linux", "Show in folder"],
-	])("names the reveal action for %s and reveals the file", async (platform, label) => {
-		state.platform = platform;
+	it("reveals the preset's file", async () => {
 		renderPane();
 		await openMenu();
 		openRowActions("Warm");
-		fireEvent.click(screen.getByRole("menuitem", { name: label }));
+		fireEvent.click(screen.getByRole("menuitem", { name: "Show in folder" }));
 		await waitFor(() => expect(state.presets.reveal).toHaveBeenCalledWith("Warm"));
 		expect(state.set).not.toHaveBeenCalled();
 	});

@@ -49,26 +49,17 @@ describe("KeytickClient", () => {
 	});
 
 	it("is unavailable when the socket does not exist", async () => {
-		const client = new KeytickClient({ socketPath, platform: "linux" });
+		const client = new KeytickClient({ socketPath });
 		expect(client.isInstalled()).toBe(false);
 		expect(await client.authorize()).toBe("unavailable");
 		expect(await client.start()).toBe("unavailable");
 		expect(client.stop()).toEqual([]);
 	});
 
-	it("is unavailable off Linux even if the path exists", async () => {
-		const service = fakeService(socketPath, { allow: true });
-		await service.listen();
-		const client = new KeytickClient({ socketPath, platform: "win32" });
-		expect(client.isInstalled()).toBe(false);
-		expect(await client.start()).toBe("unavailable");
-		await service.close();
-	});
-
 	it("collects key events between start and stop, in wall-clock time", async () => {
 		const service = fakeService(socketPath, { allow: true });
 		await service.listen();
-		const client = new KeytickClient({ socketPath, platform: "linux" });
+		const client = new KeytickClient({ socketPath });
 
 		expect(await client.authorize()).toBe("ok");
 		// Authorized but not started: an event now is not part of any take.
@@ -95,7 +86,7 @@ describe("KeytickClient", () => {
 	it("reports a dismissed prompt as denied", async () => {
 		const service = fakeService(socketPath, { allow: false });
 		await service.listen();
-		const client = new KeytickClient({ socketPath, platform: "linux" });
+		const client = new KeytickClient({ socketPath });
 		expect(await client.authorize()).toBe("denied");
 		expect(await client.start()).toBe("denied");
 		expect(client.isCapturing).toBe(false);
@@ -106,7 +97,7 @@ describe("KeytickClient", () => {
 	it("fails a pending command, and reconnects later, when the service goes away", async () => {
 		const service = fakeService(socketPath, { allow: true });
 		await service.listen();
-		const client = new KeytickClient({ socketPath, platform: "linux" });
+		const client = new KeytickClient({ socketPath });
 		expect(await client.start()).toBe("ok");
 		service.hangUp();
 		await settle();

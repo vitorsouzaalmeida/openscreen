@@ -42,13 +42,8 @@
 		"toggleFullScreen": "Toggle Full Screen",
 		"recordingStatus": "Recording: {{source}}",
 		"about": "About OpenScreen",
-		"services": "Services",
-		"hide": "Hide OpenScreen",
-		"hideOthers": "Hide Others",
-		"unhide": "Show All",
 		"saveDiagnostics": "Save Diagnostics",
 		"starOnGithub": "Star on GitHub",
-		"permissions": "Permissions…",
 		"closeNotification": "Close notification"
 	},
 	"updates": {
@@ -56,7 +51,6 @@
 		"current": "OpenScreen is up to date ({{currentVersion}}).",
 		"readyToInstall": "OpenScreen {{latestVersion}} has been downloaded. Restart to finish installing.",
 		"blockedRecording": "Finish your recording before installing the update.",
-		"blockedLocation": "Move OpenScreen to your Applications folder before updating.",
 		"failed": "Could not check for updates.",
 		"downloadFailed": "Could not download the update."
 	},
@@ -72,9 +66,5 @@
 		"screen": "Screen",
 		"virtual": "Virtual display",
 		"unknown": "Screen recording"
-	},
-	"presenterOverlay": {
-		"interruptedTitle": "Camera recording may be incomplete",
-		"interruptedDescription": "Presenter Overlay may have interrupted the camera. Turn it off and record again."
 	}
 }

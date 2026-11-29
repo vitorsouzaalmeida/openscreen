@@ -10,7 +10,7 @@
 // ponytail: Phase 1 surface area is intentionally narrow (list / get / create
 // / save / addAsset / removeAsset). ops/history/agent runtime land in Phase 6.
 
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import fs, { type FileHandle } from "node:fs/promises";
 import path from "node:path";
 import { createId } from "../../src/lib/ai-edition/document/ids";
@@ -27,7 +27,6 @@ import {
 	type StylePresetAppearance,
 	stylePresetLegacyEditor,
 } from "../../src/lib/ai-edition/stylePresets";
-import { renameSyncWithFallback, renameWithRetry } from "../atomic-rename";
 import { ensureDocumentExtensions } from "../media/extensionClip";
 import { relinkProjectMedia } from "../media/projectMediaRelinker";
 
@@ -311,9 +310,11 @@ export class DocumentService {
 						await fs.access(to);
 						await fs.unlink(from);
 					} catch {
-						await renameWithRetry(from, to).catch((err) =>
-							console.warn(`[ai-edition] failed to migrate ${from} -> ${to}:`, err),
-						);
+						await fs
+							.rename(from, to)
+							.catch((err) =>
+								console.warn(`[ai-edition] failed to migrate ${from} -> ${to}:`, err),
+							);
 					}
 				}),
 		);
@@ -354,7 +355,7 @@ export class DocumentService {
 			// Temp + rename: a reader never sees a half-written marker.
 			const temp = `${marker}.tmp-${process.pid}`;
 			writeFileSync(temp, JSON.stringify({ pid: process.pid, projectId }), "utf8");
-			renameSyncWithFallback(temp, marker);
+			renameSync(temp, marker);
 		} catch (error) {
 			console.warn("[document-service] could not record the project open in the editor:", error);
 		}
@@ -601,11 +602,11 @@ export class DocumentService {
 	async deleteProjectAfter(projectId: string, removeMedia: () => Promise<void>): Promise<void> {
 		const filePath = this.fileFor(projectId);
 		const parked = `${filePath}.deleting`;
-		await renameWithRetry(filePath, parked);
+		await fs.rename(filePath, parked);
 		try {
 			await removeMedia();
 		} catch (error) {
-			await renameWithRetry(parked, filePath);
+			await fs.rename(parked, filePath);
 			throw error;
 		}
 		// The project is gone from every list already: a parked file left behind is only clutter.
@@ -722,7 +723,7 @@ export class DocumentService {
 		await handle.close();
 
 		try {
-			await renameWithRetry(tempPath, filePath);
+			await fs.rename(tempPath, filePath);
 		} catch (error) {
 			await fs.unlink(tempPath).catch(() => undefined);
 			throw new ProjectFileError(

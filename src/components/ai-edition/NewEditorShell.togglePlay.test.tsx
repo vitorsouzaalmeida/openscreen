@@ -20,7 +20,6 @@ vi.mock("@/contexts/ShortcutsContext", async () => {
 	return {
 		useShortcuts: () => ({
 			shortcuts: DEFAULT_SHORTCUTS,
-			isMac: false,
 			isConfigOpen: false,
 			openConfig: vi.fn(),
 			closeConfig: vi.fn(),
@@ -146,7 +145,6 @@ describe("NewEditorShell togglePlay cross-asset replay", () => {
 			onRequestSaveBeforeClose: () => () => {},
 			sendCloseConfirmResponse: () => {},
 			findRecordingCamera: () => Promise.resolve(null),
-			preparePreviewAudioTrack: () => Promise.resolve({ success: false, path: null }),
 			readBinaryFile: () => Promise.resolve(new Uint8Array(0)),
 			isAppPackaged: () => false,
 		};

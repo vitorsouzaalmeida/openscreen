@@ -5,7 +5,7 @@ import { finalizeWebcamAsset } from "./useScreenRecorder";
 /**
  * The property under test is that a webcam track is never lost without a word.
  *
- * The native macOS/Linux paths used to buffer the whole camera clip in the
+ * The native path used to buffer the whole camera clip in the
  * renderer and flatten it into one ArrayBuffer at finalize. Past ~2 GB (a take
  * of roughly 20 minutes at BITRATE_BASE) that throws, the throw was swallowed,
  * and the session was written screen-only — the editor opened normally with the
@@ -38,7 +38,7 @@ describe("finalizeWebcamAsset", () => {
 			isStreaming: () => true,
 		});
 
-		const result = await finalizeWebcamAsset(handle, FILE_NAME, 1_381_500, "macOS");
+		const result = await finalizeWebcamAsset(handle, FILE_NAME, 1_381_500);
 
 		expect(result.error).toBeUndefined();
 		expect(result.asset).toEqual({ fileName: FILE_NAME, videoData: new ArrayBuffer(0) });
@@ -53,7 +53,7 @@ describe("finalizeWebcamAsset", () => {
 			isStreaming: () => true,
 		});
 
-		await expect(finalizeWebcamAsset(handle, FILE_NAME, 1_000, "Linux")).resolves.toMatchObject({
+		await expect(finalizeWebcamAsset(handle, FILE_NAME, 1_000)).resolves.toMatchObject({
 			asset: { fileName: FILE_NAME },
 		});
 	});
@@ -64,7 +64,7 @@ describe("finalizeWebcamAsset", () => {
 			recordedBlobPromise: Promise.resolve(new Blob(["webcam bytes"])),
 		});
 
-		const result = await finalizeWebcamAsset(handle, FILE_NAME, 6_400, "macOS");
+		const result = await finalizeWebcamAsset(handle, FILE_NAME, 6_400);
 
 		expect(result.error).toBeUndefined();
 		expect(
@@ -77,7 +77,7 @@ describe("finalizeWebcamAsset", () => {
 			recordedBlobPromise: Promise.resolve(new Blob([])),
 		});
 
-		const result = await finalizeWebcamAsset(handle, FILE_NAME, 1_000, "macOS");
+		const result = await finalizeWebcamAsset(handle, FILE_NAME, 1_000);
 
 		expect(result.asset).toBeUndefined();
 		expect(result.error).toBeTruthy();
@@ -91,7 +91,7 @@ describe("finalizeWebcamAsset", () => {
 			recordedBlobPromise: Promise.reject(new Error("Failed to write recording chunk to disk")),
 		});
 
-		const result = await finalizeWebcamAsset(handle, FILE_NAME, 1_000, "macOS");
+		const result = await finalizeWebcamAsset(handle, FILE_NAME, 1_000);
 
 		expect(result.asset).toBeUndefined();
 		expect(result.error).toBe("Failed to write recording chunk to disk");
@@ -100,11 +100,11 @@ describe("finalizeWebcamAsset", () => {
 
 	it("stops a still-running recorder, and leaves an already-stopped one alone", async () => {
 		const running = fakeHandle({ state: "recording", isStreaming: () => true });
-		await finalizeWebcamAsset(running.handle, FILE_NAME, 1_000, "macOS");
+		await finalizeWebcamAsset(running.handle, FILE_NAME, 1_000);
 		expect(running.stop).toHaveBeenCalledTimes(1);
 
 		const stopped = fakeHandle({ state: "inactive", isStreaming: () => true });
-		await finalizeWebcamAsset(stopped.handle, FILE_NAME, 1_000, "macOS");
+		await finalizeWebcamAsset(stopped.handle, FILE_NAME, 1_000);
 		expect(stopped.stop).not.toHaveBeenCalled();
 	});
 });

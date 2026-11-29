@@ -1,6 +1,6 @@
 // Hidden-window runner for `openscreen record`. Reuses the full recording
-// pipeline via useScreenRecorder (native macOS/Windows helpers with browser
-// fallback), driven by the CLI controller instead of the HUD.
+// pipeline via useScreenRecorder (the native helper with browser fallback),
+// driven by the CLI controller instead of the HUD.
 
 import { useEffect, useRef, useState } from "react";
 import {

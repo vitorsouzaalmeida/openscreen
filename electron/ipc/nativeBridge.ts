@@ -24,7 +24,6 @@ import { createNativeBridgeState } from "../native-bridge/store";
 import { ExportJobs, isExportId } from "./exportJobs";
 
 export interface NativeBridgeContext {
-	getPlatform: () => NodeJS.Platform;
 	getCurrentProjectPath: () => string | null;
 	getCurrentVideoPath: () => string | null;
 	saveProjectFile: (
@@ -48,27 +47,11 @@ export interface NativeBridgeContext {
 		videoPath: string,
 	) => Promise<import("../../src/native/contracts").CursorRecordingData>;
 	loadCursorTelemetry: (videoPath: string) => Promise<CursorTelemetryLoadResult>;
-	/**
-	 * returns the native (HWND / NSView / xcb_window) handle buffer
-	 * for the BrowserWindow that hosts the requesting renderer. Used by the
-	 * compositor domain's `createView` to wire the embedded native window
-	 * to its D3D11 parent. May return `null` if the sender has no live window
-	 * (e.g. mid-teardown), in which case `createView` fails with UNAVAILABLE.
-	 */
-	getNativeWindowHandle?: (sender: import("electron").WebContents) => Buffer | null;
 	getAiEditionDocuments: () => DocumentService;
 	/** OpenScreen's recordings folders, the current one first. Absent: deleting a project keeps its recordings. */
 	getRecordingsDirs?: () => { dirs: string[]; registryDir: string };
 	/** The one shared style preset service — it serialises writes per instance. */
 	getStylePresets: () => StylePresetService;
-}
-
-function normalizePlatform(platform: NodeJS.Platform): NativePlatform {
-	if (platform === "darwin" || platform === "win32") {
-		return platform;
-	}
-
-	return "linux";
 }
 
 function createMeta(requestId?: string) {
@@ -129,7 +112,7 @@ function isBridgeRequest(value: unknown): value is NativeBridgeRequest {
 export function registerNativeBridgeHandlers(context: NativeBridgeContext) {
 	ipcMain.removeHandler(NATIVE_BRIDGE_CHANNEL);
 
-	const platform = normalizePlatform(context.getPlatform());
+	const platform: NativePlatform = "linux";
 	const store = createNativeBridgeState(platform);
 	const projectService = new ProjectService({
 		store,
@@ -183,8 +166,6 @@ export function registerNativeBridgeHandlers(context: NativeBridgeContext) {
 				case "system": {
 					const action = request.action as string;
 					switch (request.action) {
-						case "getPlatform":
-							return createSuccessResponse(requestId, systemService.getPlatform());
 						case "getAssetBasePath":
 							return createSuccessResponse(requestId, systemService.getAssetBasePath());
 						case "getCapabilities":
@@ -315,20 +296,15 @@ export function registerNativeBridgeHandlers(context: NativeBridgeContext) {
 							// The renderer polls this every rAF tick. It passes the generation it
 							// last painted as `sinceGen`; native returns `null` when nothing newer
 							// exists (idle path — no buffer copy). On a new frame it returns
-							// `{ gen, width, height, data }`, or — for a view on shared textures —
-							// sends the texture to the asking frame and returns its receipt. The
-							// response wrapper does NOT JSON-stringify — `ipcMain.handle` round-trips
-							// via structured clone, which preserves the nested `Buffer` as binary.
-							const frame = await compositorViewService.readFrame(
+							// `{ gen, width, height, data }`. The response wrapper does NOT
+							// JSON-stringify — `ipcMain.handle` round-trips via structured clone,
+							// which preserves the nested `Buffer` as binary.
+							const frame = compositorViewService.readFrame(
 								request.payload.id,
 								request.payload.sinceGen,
-								event.senderFrame,
 							);
 							return createSuccessResponse(requestId, frame);
 						}
-						case "stopSharedFrames":
-							compositorViewService.stopSharedFrames(request.payload.id);
-							return createSuccessResponse(requestId, { ok: true });
 						case "setParam":
 							compositorViewService.setParam(
 								request.payload.id,

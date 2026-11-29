@@ -13,11 +13,6 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
-if (process.platform !== "linux") {
-	console.log("Skipping key timing service build: host platform is not Linux.");
-	process.exit(0);
-}
-
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "..");
 const binaryName = "openscreen-keytickd";

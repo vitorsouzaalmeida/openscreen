@@ -47,8 +47,8 @@ pub fn forced_allows_dmabuf(forced: Option<Backend>) -> bool {
 }
 
 impl Backend {
-    /// The name the app reports and the tests match on. Kept in the same
-    /// vocabulary as the Windows helper's `encoder-selection` event.
+    /// The name the app reports and the tests match on, in the
+    /// `encoder-selection` event.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Vaapi => "vaapi",
@@ -1290,9 +1290,8 @@ struct MuxTrack {
 
 /// The mov muxer options that make the output fragmented.
 ///
-/// A fragment is cut at a video keyframe once it holds at least one second, the
-/// same floor the Windows sink uses (`kFragmentDurationHns` in
-/// wgc-capture/src/mf_encoder.cpp). The GOP is half a second (see
+/// A fragment is cut at a video keyframe once it holds at least one second.
+/// The GOP is half a second (see
 /// `VideoEncoder::open_backend`), so a fragment is two GOPs and a kill loses at
 /// most about a second. `frag_keyframe` alone would cut every half second;
 /// `frag_duration` alone would cut mid-GOP, leaving fragments that open on a
@@ -1327,7 +1326,7 @@ const FRAGMENT_OPTIONS: [(&CStr, &CStr); 3] = [
 /// WHAT A RECORDING ACTUALLY USES IS TWO: one H.264 video stream and one AAC
 /// track carrying system audio and the microphone already mixed together
 /// (`AudioMix` in crate::capture). This wrote them as two separate audio tracks
-/// once, matching what the macOS helper did, on the grounds that the export path
+/// once, on the grounds that the export path
 /// mixes every track it finds (crates/compositor/src/audio.rs). The preview does
 /// not: it is an HTML5 `<video>`, which plays the default audio track and cannot
 /// be told to switch, because Chromium implements no `audioTracks` API — so a
@@ -1336,8 +1335,7 @@ const FRAGMENT_OPTIONS: [(&CStr, &CStr); 3] = [
 /// and it also removes the question of reconciling two capture clocks in the
 /// container: there is only one audio timeline now, built in `AudioMix::pump`.
 ///
-/// The file is a FRAGMENTED MP4, like the Windows and macOS helpers write
-/// (#338): a moov with no samples in front, then self-describing moof+mdat pairs. A plain
+/// The file is a FRAGMENTED MP4 (#338): a moov with no samples in front, then self-describing moof+mdat pairs. A plain
 /// MP4 has no index until the trailer, so a killed helper, a crash or a power
 /// loss used to leave gigabytes of frames and no way to read them (#944). Now it
 /// plays up to the last complete fragment. See [`FRAGMENT_OPTIONS`].

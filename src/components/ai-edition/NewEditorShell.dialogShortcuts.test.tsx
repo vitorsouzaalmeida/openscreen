@@ -25,7 +25,6 @@ vi.mock("@/contexts/ShortcutsContext", async () => {
 	return {
 		useShortcuts: () => ({
 			shortcuts: DEFAULT_SHORTCUTS,
-			isMac: false,
 			isConfigOpen: false,
 			openConfig,
 			closeConfig: () => {
@@ -97,7 +96,6 @@ beforeEach(() => {
 		// are user-driven, not mount-driven; they are here so a stray call is a no-op rather
 		// than a crash that reads as a failure of the thing under test.
 		findRecordingCamera: () => Promise.resolve(null),
-		preparePreviewAudioTrack: () => Promise.resolve(null),
 	};
 	Element.prototype.scrollTo = () => {
 		/* no scrolling in jsdom */

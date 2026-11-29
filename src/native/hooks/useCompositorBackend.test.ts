@@ -62,7 +62,7 @@ describe("useCompositorBackend", () => {
 		const b = renderHook(() => useIsCpuCompositor());
 		await waitFor(() => expect(a.result.current).toBe(true));
 		await waitFor(() => expect(b.result.current).toBe(true));
-		// Creating a D3D11 device is not free; the preview and the export dialog share one.
+		// Creating a GPU device is not free; the preview and the export dialog share one.
 		expect(mocks.probeCompositorBackend).toHaveBeenCalledTimes(1);
 	});
 });

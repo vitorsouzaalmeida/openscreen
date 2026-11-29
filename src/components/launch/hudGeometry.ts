@@ -1,32 +1,22 @@
 /**
  * Geometry for the HUD overlay window.
  *
- * The HUD lives in a transparent, click-through BrowserWindow whose size the
- * renderer drives over IPC. The old approach *discovered* the size it needed by
- * measuring whatever happened to be on screen and growing to fit, which closed a
- * feedback loop: a native resize changes the viewport, viewport-sized elements
- * re-layout, the ResizeObserver fires again, and another resize goes out. Ten
- * animation frames per resize turned that into visible flicker, and the first
- * open of every popover was a jump because its space had never been seen before.
+ * The HUD lives in a transparent BrowserWindow whose size the renderer drives over
+ * IPC. Measuring whatever is on screen against the viewport and growing to fit
+ * closes a feedback loop: a native resize changes the viewport, viewport-sized
+ * elements re-layout, the ResizeObserver fires again, and another resize goes out.
+ * So everything that floats above the bar has a fixed width and a capped,
+ * internally-scrolling height, and nothing here may depend on
+ * `window.innerWidth/innerHeight`: that is the edge the loop closes on.
+ * Screen-derived values (`screen.availHeight`) are fine — they don't change when
+ * the window does.
  *
- * So: reserve instead of discover. The bar is the only thing whose size can't be
- * predicted (localized labels, source names), so it alone is measured. Everything
- * that floats above it has a fixed width and a capped, internally-scrolling
- * height, and that space is reserved in the window from the very first frame.
- * Opening or closing a popover, or a device list changing length, then costs
- * exactly zero native resizes.
- *
- * Linux is the exception, and has to be: the HUD there cannot be made
- * click-through (see LaunchWindow.tsx), so reserve the bar does not need is a
- * transparent rectangle that intercepts desktop clicks. Its window follows the
- * measured stack instead — `openStackHeight` below — and resizes as a panel opens
- * or closes. Only on X11, though: a Wayland window cannot move itself, so it keeps
- * the reserve (`computeHudLinuxStack`). Tooltips are the one floating thing no measurement sees, so they get
- * a fixed floor (`HUD_TOOLTIP_STACK_HEIGHT`).
- *
- * Nothing here may depend on `window.innerWidth/innerHeight`: that is the edge
- * the loop used to close on. Screen-derived values (`screen.availHeight`) are
- * fine — they don't change when the window does.
+ * The HUD is not click-through, so room the bar does not need is a transparent
+ * rectangle that intercepts desktop clicks. Its window follows the measured stack
+ * — `openStackHeight` below — and resizes as a panel opens or closes. Only on X11,
+ * though: a Wayland window cannot move itself, so it keeps room for the tallest
+ * panel (`computeHudLinuxStack`). Tooltips are the one floating thing no
+ * measurement sees, so they get a fixed floor (`HUD_TOOLTIP_STACK_HEIGHT`).
  */
 
 /** Gap between the window's bottom edge and the bar's bottom edge. */
@@ -36,7 +26,7 @@ export const HUD_EDGE_SLACK = 24;
 /** Vertical gap between the bar and the popover stack floating above it. */
 export const HUD_POPOVER_GAP = 8;
 /**
- * The least room the window keeps above the bar on Linux while nothing is open.
+ * The least room the window keeps above the bar while nothing is open.
  *
  * Tooltips are portalled and never part of the stack the renderer measures, so the
  * window cannot discover their height the way it discovers a popover's. Sized for
@@ -46,55 +36,30 @@ export const HUD_POPOVER_GAP = 8;
  * Radix's collision handling rather than resizing the window on every hover.
  */
 export const HUD_TOOLTIP_STACK_HEIGHT = 86;
-/** Gap between stacked floating elements (popover, notices). */
+/** Gap between stacked floating elements (the panel, the toasts). */
 export const HUD_STACK_GAP = 10;
-/** Width of the device settings popover. */
+/** Width of a HUD menu. */
 export const HUD_POPOVER_WIDTH = 220;
-/** Width of the top notices (software-encoder fallback, presenter overlay). */
-export const HUD_NOTICE_WIDTH = 360;
+/** Width of the device settings panel. */
+export const HUD_MODAL_WIDTH = 360;
 /**
- * Widest thing that can ever float above the bar. Always reserved, so a popover
- * or a notice appearing never changes the window's width.
+ * Widest thing that can ever float above the bar. Always asked for, so a panel
+ * appearing never changes the window's width.
  */
-export const HUD_STACK_WIDTH = Math.max(HUD_POPOVER_WIDTH, HUD_NOTICE_WIDTH);
+export const HUD_STACK_WIDTH = Math.max(HUD_POPOVER_WIDTH, HUD_MODAL_WIDTH);
 /** Cap on any popover's height; past this it scrolls internally. */
 export const HUD_POPOVER_MAX_HEIGHT = 320;
 /** Floor for the popover cap on very short screens. */
 export const HUD_POPOVER_MIN_HEIGHT = 140;
 /**
- * The device-settings panel is the tallest floating surface, so it is what the
- * window reserves room for — permanently, whether or not it happens to be open.
- * Sizing the reserve to what is currently open would mean the window grows on
- * open, and because the stack is bottom-anchored, growing upward shifts all the
- * content down in window coordinates; the renderer repaints that a frame behind
- * the native resize, which reads as position judder. Its width matches
- * HUD_STACK_WIDTH so it never affects the window's width either.
+ * Cap on the device-settings panel's height: the tallest floating surface, so it
+ * is what a Wayland window keeps room for (`computeHudLinuxStack`). Its width
+ * matches HUD_STACK_WIDTH so it never affects the window's width.
  */
 export const HUD_MODAL_MAX_HEIGHT = 470;
 export const HUD_MODAL_MIN_HEIGHT = 200;
 /**
- * Slack granted *beyond* what is strictly required, on each axis. This is pure
- * hysteresis: the bar can grow by this much (recording controls appearing, a
- * longer source name) before the window has to resize at all, which is what
- * keeps the common interactions completely free of native window churn.
- */
-export const HUD_GROWTH_RESERVE = 120;
-/**
- * Growth reserve for a platform. Zero on Linux: there the HUD is not click-through
- * (see `setHudMouseEventsEnabled`), and a Wayland compositor treats the whole
- * toplevel as the window's allocation, so reserve the bar does not need is a large
- * transparent rectangle that still takes input — a dead zone around the bar rather
- * than the Windows/macOS overhang, which passes clicks through.
- *
- * The cost is that a bar growing past its current size resizes the window on
- * Linux; on a 3-pixel label change that is a discrete resize, not the per-frame
- * churn the reserve exists to absorb.
- */
-export function hudGrowthReserve(platform: string): number {
-	return platform === "linux" ? 0 : HUD_GROWTH_RESERVE;
-}
-/**
- * What the Linux HUD asks room for above the bar, as `openStackHeight` and `toastsHeight`
+ * What the HUD asks room for above the bar, as `openStackHeight` and `toastsHeight`
  * for `computeHudWindowSize`.
  *
  * X11 hugs the measured stack: the window grows when a panel opens and the main process
@@ -110,7 +75,7 @@ export function hudGrowthReserve(platform: string): number {
  */
 export function computeHudLinuxStack(input: {
 	wayland: boolean;
-	/** Measured stack above the bar (gap, open panel, notices), 0 when nothing is open. */
+	/** Measured stack above the bar (gap, open panel), 0 when nothing is open. */
 	openStackHeight: number;
 	toastsHeight: number;
 	/** Gap plus the tallest panel's cap: what the window keeps above the bar on Wayland. */
@@ -153,14 +118,10 @@ export const HUD_UNREPORTED_PANELS_ALLOWANCE = 128;
  * display's height, the window fits: it can be dragged fully on screen, and mutter puts a
  * flipped tray back on screen by itself when the window was inside the work area before.
  *
- * Linux only, and only when nothing was reported: on X11 the panels are in `availHeight`
- * already, and on Windows a full-height work area is an auto-hidden taskbar.
+ * Only when nothing was reported: on X11 the panels are in `availHeight` already.
  */
-export function computeHudAvailableHeight(
-	screen: { availHeight: number; height: number },
-	platform: string,
-): number {
-	if (platform === "linux" && screen.availHeight >= screen.height) {
+export function computeHudAvailableHeight(screen: { availHeight: number; height: number }): number {
+	if (screen.availHeight >= screen.height) {
 		return Math.max(0, screen.availHeight - HUD_UNREPORTED_PANELS_ALLOWANCE);
 	}
 	return screen.availHeight;
@@ -174,24 +135,16 @@ export interface HudSize {
 export interface HudSizeInput {
 	barWidth: number;
 	barHeight: number;
-	/** 0 when no notice is on screen. */
-	noticeHeight: number;
 	/** Work-area height of the display, NOT the window height. */
 	availableHeight: number;
-	/** Room reserved above the bar: the tallest surface that can float there. */
-	stackMaxHeight: number;
 	/**
-	 * Measured height of the stack open above the bar right now, the gap to the bar
-	 * included. When set it replaces `stackMaxHeight` and `noticeHeight`: the window
-	 * hugs what is visible instead of reserving the tallest panel. Linux does this
-	 * because its HUD is not click-through, so an empty reserve intercepts desktop
-	 * clicks; the window has to shrink again when a panel closes.
+	 * Height the window keeps above the bar, the gap to the bar included: see
+	 * `computeHudLinuxStack`. The HUD is not click-through, so empty room intercepts
+	 * desktop clicks; the window has to shrink again when a panel closes.
 	 */
-	openStackHeight?: number;
+	openStackHeight: number;
 	/** Height of the toast stack on screen, 0 when none. */
-	toastsHeight?: number;
-	/** Slack to grant on each axis; defaults to `HUD_GROWTH_RESERVE`. */
-	growthReserve?: number;
+	toastsHeight: number;
 }
 
 /** Room left above the bar for whatever is floating there. */
@@ -229,49 +182,26 @@ export function computeHudBarMaxHeight(availableHeight: number): number {
 	);
 }
 
-/**
- * `required` is the smallest window that shows everything without clipping;
- * `granted` is what we actually ask for. The gap between them is the hysteresis
- * that stops small content changes from resizing the window.
- */
-export function computeHudWindowSize(input: HudSizeInput): {
-	required: HudSize;
-	granted: HudSize;
-} {
+/** The smallest window that shows everything without clipping. */
+export function computeHudWindowSize(input: HudSizeInput): HudSize {
 	const stackWidth = Math.max(Math.ceil(input.barWidth), HUD_STACK_WIDTH);
-	const requiredWidth = Math.max(HUD_MIN_WINDOW_WIDTH, stackWidth + HUD_EDGE_SLACK * 2);
+	const width = Math.max(HUD_MIN_WINDOW_WIDTH, stackWidth + HUD_EDGE_SLACK * 2);
 
-	const noticeBlock = input.noticeHeight > 0 ? HUD_STACK_GAP + Math.ceil(input.noticeHeight) : 0;
 	// Toasts float above the whole stack, so they need room whenever one is on
-	// screen — on Linux with no growth reserve that room has to be asked for
-	// explicitly or the window cuts the toast off.
-	const toastBlock =
-		input.toastsHeight && input.toastsHeight > 0
-			? HUD_STACK_GAP + Math.ceil(input.toastsHeight)
-			: 0;
-	// `openStackHeight` already contains the gap to the bar and any notice, so it
-	// stands in for both the reserve and the notice block on its own.
-	const stackBlock =
-		input.openStackHeight !== undefined
-			? Math.max(0, Math.ceil(input.openStackHeight))
-			: HUD_POPOVER_GAP + Math.ceil(input.stackMaxHeight) + noticeBlock;
+	// screen: that room has to be asked for explicitly or the window cuts the
+	// toast off.
+	const toastBlock = input.toastsHeight > 0 ? HUD_STACK_GAP + Math.ceil(input.toastsHeight) : 0;
+	// `openStackHeight` already contains the gap to the bar.
+	const stackBlock = Math.max(0, Math.ceil(input.openStackHeight));
 	const rawHeight =
 		HUD_BAR_BOTTOM + Math.ceil(input.barHeight) + stackBlock + toastBlock + HUD_EDGE_SLACK;
 
-	// The main process clamps the whole window to the work area on Linux, so clamp here too:
+	// The main process clamps the whole window to the work area, so clamp here too:
 	// otherwise the caller would record an allocation the window never actually
 	// got, then skip a resize it genuinely needs later on.
 	const ceiling = input.availableHeight > 0 ? input.availableHeight : Number.POSITIVE_INFINITY;
-	const requiredHeight = Math.min(rawHeight, ceiling);
-	const reserve = input.growthReserve ?? HUD_GROWTH_RESERVE;
 
-	return {
-		required: { width: requiredWidth, height: requiredHeight },
-		granted: {
-			width: requiredWidth + reserve * 2,
-			height: Math.min(rawHeight + reserve, ceiling),
-		},
-	};
+	return { width, height: Math.min(rawHeight, ceiling) };
 }
 
 /** Sonner's toast width (its TOAST_WIDTH), which a centred toast takes whatever it says. */
@@ -287,8 +217,8 @@ export const HUD_TOAST_VISIBLE = 3;
  *
  * Sonner's default corner of the window is where the bar is, so a toast covered Record,
  * Pause and Stop, and since sonner holds a toast while the pointer is over it, it stayed as
- * long as the user was reaching for the controls under it (#1149). Above the stack is the
- * reserve the window keeps for floating surfaces anyway, in either orientation.
+ * long as the user was reaching for the controls under it (#1149). Above the stack is
+ * where the other floating surfaces go anyway, in either orientation.
  */
 export function computeHudToastBottom(stackHeight: number): number {
 	return HUD_BAR_BOTTOM + Math.ceil(stackHeight) + HUD_STACK_GAP;

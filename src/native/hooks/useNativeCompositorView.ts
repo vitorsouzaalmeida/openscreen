@@ -1,5 +1,5 @@
 /**
- * React hook that drives a canvas-based preview of the native D3D11
+ * React hook that drives a canvas-based preview of the native
  * compositor. The compositor renders OFFSCREEN (no OS window), so this hook:
  *   1. Allocates an offscreen compositor view sized to the canvas's device-pixel
  *      rect (measured via ResizeObserver + window resize/scroll, rAF-coalesced
@@ -8,14 +8,10 @@
  *   2. Polls `readCompositorFrame` on rAF ticks, passing the generation it last
  *      painted. Native answers ONLY when a newer frame exists — otherwise `null`, and
  *      the canvas is left untouched, so while the preview sits still (paused editing)
- *      nothing is cloned, sent over IPC, or repainted. A new frame comes one of two ways:
- *        - as a shared GPU texture (Windows), sent to `subscribeCompositorSharedFrames`
- *          ahead of the reply, which then only names its generation. Nothing is copied
- *          through RAM, so while frames keep coming it is pulled every 8 ms;
- *        - as RGBA pixels (`{ gen, width, height, data }`) everywhere else, pulled ~30
- *          times a second to bound the copies.
- *      Either way the canvas drawing buffer is sized from the frame's own dims, so pixels
- *      and canvas can never drift apart.
+ *      nothing is cloned, sent over IPC, or repainted. A new frame comes as RGBA pixels
+ *      (`{ gen, width, height, data }`), pulled ~30 times a second to bound the copies.
+ *      The canvas drawing buffer is sized from the frame's own dims, so pixels and canvas
+ *      can never drift apart.
  *   3. Follows the user's preview settings (`performance`): a frame rate that overrides the
  *      cadence above, and a resolution that scales the rect of step 1.
  *
@@ -34,8 +30,6 @@ import {
 	setCompositorParam,
 	setCompositorPlaying,
 	setCompositorRect,
-	stopSharedCompositorFrames,
-	subscribeCompositorSharedFrames,
 } from "../compositorViewClient";
 import type { CompositorParamValue, CompositorViewRect } from "../contracts";
 import { publishFootageQuad } from "../footageQuadStore";
@@ -66,7 +60,7 @@ export interface UseNativeCompositorViewResult {
 	setParam: (key: string, value: CompositorParamValue) => void;
 	setPlaying: (playing: boolean) => void;
 	/**
-	 * Native message from a render thread that died — no D3D11 device on this host,
+	 * Native message from a render thread that died — no GPU device on this host,
 	 * a decoder that refused the recording, etc. `null` while things work AND in every
 	 * environment without the native path (pure web `npm run dev`, jsdom): the pull
 	 * loop that produces this only runs once a real `viewId` exists, so an absent
@@ -97,9 +91,10 @@ function safelyCall(label: string, call: () => Promise<unknown>) {
  *  under-pulled read-back frames on 60 Hz, where a tick lost to a slow round trip pushed the
  *  next pull a whole tick further.
  *
- *  While shared-texture frames keep coming, a pull every 8 ms catches each one within half a
- *  60 fps frame. Anything else — read-back frames, each a GPU readback, a structured clone
- *  across IPC and a canvas upload, or a view with nothing new — is pulled ~30 times a second. */
+ *  A frame is a GPU readback, a structured clone across IPC and a canvas upload, so frames
+ *  are pulled ~30 times a second, and so is a view with nothing new. At a preview frame rate
+ *  of 60, a pull every 8 ms while frames keep coming catches each one within half a 60 fps
+ *  frame. */
 const PULL_INTERVAL_FLOWING_MS = 8;
 const PULL_INTERVAL_MS = 33;
 /** Frames still count as coming this long after the last one. A pull that lands between two
@@ -114,20 +109,15 @@ const PULL_INTERVAL_SLACK_MS = 1.5;
  *  A view with nothing new is pulled ~30 times a second whatever the setting, so an idle
  *  preview costs the same at 60 as at 30.
  *
- *  At 60, read-back frames are pulled as fast as shared ones. Whether they arrive that fast
- *  is the round trip's business, a copy of the whole frame: 18-24 ms at 1080p, under a frame
- *  period of 60 fps once the preview resolution brings it near 1100x620 (measured on
- *  Windows, see rendering-performance.md). At 30, shared frames are held to the slow
- *  interval too, for a machine that would rather spend less on the preview. */
+ *  At 60, frames are pulled at the fast interval. Whether they arrive that fast is the round
+ *  trip's business, a copy of the whole frame: 18-24 ms at 1080p, under a frame period of
+ *  60 fps once the preview resolution brings it near 1100x620 (see
+ *  rendering-performance.md). */
 export function pullIntervalMs(
 	frameRate: PreviewPerformance["frameRate"],
-	sharedTransport: boolean,
 	flowing: boolean,
 ): number {
-	if (!flowing || frameRate === 30) {
-		return PULL_INTERVAL_MS;
-	}
-	return frameRate === 60 || sharedTransport ? PULL_INTERVAL_FLOWING_MS : PULL_INTERVAL_MS;
+	return flowing && frameRate === 60 ? PULL_INTERVAL_FLOWING_MS : PULL_INTERVAL_MS;
 }
 
 const DEFAULT_PERFORMANCE: PreviewPerformance = { frameRate: "auto", resolution: 1 };
@@ -251,13 +241,8 @@ export function useNativeCompositorView(
 		// the next frame's. The generation actually on the canvas lets an older one be dropped,
 		// instead of bringing back its pixels and its buffer size until native sends another.
 		let paintedGen = 0;
-		// Whether frames arrive as shared GPU textures (see `subscribeCompositorSharedFrames`),
-		// and when the last frame came, on either transport: `pullIntervalMs` picks the loop's
-		// interval from the two.
-		let sharedTransport = false;
+		// When the last frame came: `pullIntervalMs` picks the loop's interval from it.
 		let lastFrameAt = Number.NEGATIVE_INFINITY;
-		// Whether this view's first shared frame was checked to have actually landed.
-		let sharedChecked = false;
 
 		/** Puts a frame on the canvas. The buffer takes the frame's size HERE, in the same task
 		 *  as the draw that refills it, never when the canvas box changes: anything awaited
@@ -265,47 +250,15 @@ export function useNativeCompositorView(
 		 *  browser presents empty. Meanwhile CSS stretches the previous frame over the new box.
 		 *  An Auto format reshapes that box on every padding tick, so an early resize blinked
 		 *  the footage out and back while the slider moved. */
-		const paint = (gen: number, width: number, height: number, draw: () => void): boolean => {
+		const paint = (gen: number, width: number, height: number, draw: () => void) => {
 			if (disposed || gen < paintedGen) {
-				return false;
+				return;
 			}
 			setBufferSize(width, height);
 			draw();
 			paintedGen = gen;
 			markPainted();
-			return true;
 		};
-
-		// Frames the main process hands over as shared GPU textures land here, ahead of the
-		// `readCompositorFrame` reply that names their generation.
-		const unsubscribeShared = subscribeCompositorSharedFrames((frame, meta) => {
-			try {
-				const id = viewIdRef.current;
-				const ctx = canvas.getContext("2d");
-				if (disposed || id == null || meta.viewId !== id || !ctx) {
-					return;
-				}
-				sharedTransport = true;
-				lastGen = Math.max(lastGen, meta.gen);
-				publishFootageQuad(meta.footage, meta.footageProjective);
-				publishNativePosition(meta);
-				const fresh = canvas.dataset.painted === undefined;
-				const drawn = paint(meta.gen, meta.width, meta.height, () => ctx.drawImage(frame, 0, 0));
-				if (drawn && fresh && !sharedChecked) {
-					sharedChecked = true;
-					// Chromium opens the texture in its own GPU process, and one it cannot open (a
-					// hybrid laptop's other adapter) draws as nothing at all. The composed frame is
-					// opaque everywhere, so a transparent pixel on this fresh canvas is that failure.
-					if (ctx.getImageData(meta.width >> 1, meta.height >> 1, 1, 1).data[3] === 0) {
-						sharedTransport = false;
-						safelyCall("stopSharedFrames", () => stopSharedCompositorFrames(id));
-					}
-				}
-				noteUiProbePreviewFrame();
-			} finally {
-				frame.close();
-			}
-		});
 
 		/** rAF pull loop: repaint ONLY when native reports a newer generation. A pixel packet
 		 *  is self-describing (`gen` + dims + pixels), so the canvas is sized from the packet —
@@ -317,7 +270,6 @@ export function useNativeCompositorView(
 			}
 			const interval = pullIntervalMs(
 				performanceRef.current.frameRate,
-				sharedTransport,
 				now - lastFrameAt < PULL_FLOWING_WINDOW_MS,
 			);
 			if (now - lastPullAt < interval - PULL_INTERVAL_SLACK_MS) {
@@ -336,23 +288,14 @@ export function useNativeCompositorView(
 			readCompositorFrame(id, lastGen)
 				.then((frame) => {
 					inFlight = false;
-					// Any frame keeps the fast cadence going, for the transport or the setting that
-					// has one (`pullIntervalMs`). Read-back pixels mean the view went back to read-back
-					// (a failed import or send).
+					// Any frame keeps the fast cadence going, for the setting that has one
+					// (`pullIntervalMs`).
 					if (frame) {
 						lastFrameAt = now;
-						if (!("shared" in frame)) {
-							sharedTransport = false;
-						}
 					}
 					// `null` = nothing newer than `lastGen` (idle path — no pixels
 					// crossed IPC) OR no frame yet. Either way, leave the canvas as-is.
 					if (disposed || !frame) {
-						return;
-					}
-					if ("shared" in frame) {
-						// Already drawn by the shared-frame listener: only the generation is news.
-						lastGen = Math.max(lastGen, frame.gen);
 						return;
 					}
 					const { gen, width, height, data } = frame;
@@ -448,7 +391,6 @@ export function useNativeCompositorView(
 		return () => {
 			disposed = true;
 			scheduleRectUpdateRef.current = null;
-			unsubscribeShared();
 			publishFootageQuad(null);
 			publishNativePosition(null);
 			if (rectRafHandle !== 0) {

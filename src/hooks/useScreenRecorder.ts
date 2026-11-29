@@ -9,30 +9,15 @@ import {
 	type NativeLinuxRecordingRequest,
 	portalOwnsSourceSelection,
 } from "@/lib/nativeLinuxRecording";
-import {
-	type NativeMacPresenterOverlayState,
-	type NativeMacRecordingRequest,
-	parseMacDisplayIdFromSourceId,
-	parseMacWindowIdFromSourceId,
-} from "@/lib/nativeMacRecording";
-import {
-	type NativeWindowsRecordingRequest,
-	parseWindowHandleFromSourceId,
-} from "@/lib/nativeWindowsRecording";
 import type { CursorCaptureMode, RecordedVideoAssetInput } from "@/lib/recordingSession";
-import { loadUserPreferences, saveUserPreferences } from "@/lib/userPreferences";
-import { canRecordMicrophone } from "@/utils/platformUtils";
 import { createRecorderHandle, type RecorderHandle } from "./recorderHandle";
 import {
 	DEFAULT_WEBCAM_QUALITY,
-	WEBCAM_TARGET_FRAME_RATE,
 	type WebcamQualityId,
-	webcamPresetFor,
 	webcamQualityFrom,
 	webcamVideoConstraints,
 } from "./webcamCaptureTarget";
-import { webcamDeviceIdentityFrom } from "./webcamDeviceIdentity";
-import { webcamRecorderOptions as cameraRecorderOptions } from "./webcamRecorderOptions";
+import { webcamRecorderOptions } from "./webcamRecorderOptions";
 
 const TARGET_FRAME_RATE = 60;
 const MIN_FRAME_RATE = 30;
@@ -64,26 +49,16 @@ const WEBCAM_FILE_SUFFIX = "-webcam";
  * The cursor mode a BROWSER-pipeline take can actually honour, which is not always the
  * one the user picked.
  *
- * Only win32 reaches that pipeline through `getDisplayMedia`, the sole browser API here
- * that can exclude the system cursor (`cursor: "never"`). Everywhere else the
- * desktop-capture stream bakes the real cursor into the pixels, so keeping
+ * The desktop-capture stream bakes the real cursor into the pixels, so keeping
  * "editable-overlay" would start cursor telemetry and have the editor composite a
- * SECOND, synthetic cursor on top of it.
+ * SECOND, synthetic cursor on top of it. This bites when a take falls back to browser
+ * capture with the editable cursor selected: the no-helper path.
  *
- * This only bites when a platform falls back to browser capture with the editable cursor
- * selected — on macOS 12 that is now the normal path (#515), and on Linux it is the
- * no-PipeWire path, where the same latent defect lives.
- *
- * One function rather than the expression inlined twice: the mode reported to the main
- * process at start and the mode persisted at finalize have to agree, and they are ~1200
- * lines apart.
+ * One constant rather than the literal written twice: the mode reported to the main
+ * process at start and the mode persisted at finalize have to agree, and they are far
+ * apart.
  */
-function effectiveBrowserCursorMode(
-	platform: string,
-	requested: CursorCaptureMode,
-): CursorCaptureMode {
-	return platform === "win32" ? requested : "system";
-}
+const BROWSER_CURSOR_CAPTURE_MODE: CursorCaptureMode = "system";
 
 const AUDIO_BITRATE_VOICE = 128_000;
 const AUDIO_BITRATE_SYSTEM = 192_000;
@@ -119,31 +94,7 @@ type UseScreenRecorderReturn = {
 	setWebcamEnabled: (enabled: boolean) => Promise<boolean>;
 	cursorCaptureMode: CursorCaptureMode;
 	setCursorCaptureMode: (mode: CursorCaptureMode) => void;
-	presenterOverlay: NativeMacPresenterOverlayState | null;
-	softwareEncoderFallbackNoticeVisible: boolean;
-	dismissSoftwareEncoderFallbackNotice: (dontShowAgain?: boolean) => void;
 	recordingPrefsLoaded: boolean;
-};
-
-type NativeWindowsRecordingHandle = {
-	recordingId: number;
-	finalizing: boolean;
-	paused: boolean;
-};
-
-type NativeMacRecordingHandle = {
-	recordingId: number;
-	finalizing: boolean;
-	paused: boolean;
-	/**
-	 * Milliseconds the browser-recorded webcam clip started before the native
-	 * macOS helper confirmed its screen recording actually began (negative --
-	 * the webcam MediaRecorder starts immediately in the renderer, but the
-	 * ScreenCaptureKit helper needs to spawn a process and start capturing
-	 * before its own recording truly starts). `null` if webcam wasn't
-	 * recorded via the browser sidecar for this session.
-	 */
-	webcamOffsetMs: number | null;
 };
 
 type NativeLinuxRecordingHandle = {
@@ -151,11 +102,12 @@ type NativeLinuxRecordingHandle = {
 	finalizing: boolean;
 	paused: boolean;
 	/**
-	 * As on macOS: the webcam MediaRecorder starts immediately in the renderer,
-	 * while the helper has to spawn, negotiate a portal session and WAIT FOR THE
-	 * USER to answer a picker before its first frame exists. That last part makes
-	 * the gap here unbounded rather than merely a process spawn, so trimming it
-	 * matters more than it does on macOS. `null` when no webcam was recorded.
+	 * Milliseconds the browser-recorded webcam clip started before the helper
+	 * confirmed its screen recording actually began (negative). The webcam
+	 * MediaRecorder starts immediately in the renderer, while the helper has to
+	 * spawn, negotiate a portal session and WAIT FOR THE USER to answer a picker
+	 * before its first frame exists. That last part makes the gap unbounded
+	 * rather than merely a process spawn. `null` when no webcam was recorded.
 	 */
 	webcamOffsetMs: number | null;
 };
@@ -197,8 +149,7 @@ export function webcamOffsetMsFrom(
 
 /**
  * Turn a finished webcam recorder into the asset the native attach IPC wants, or
- * into the reason it cannot be saved. Shared by the macOS and Linux finalizers,
- * which differ only in the name they log under.
+ * into the reason it cannot be saved.
  *
  * A streamed recording resolves an empty blob by design — its bytes are already
  * on disk — so it hands over the file name alone and the main process closes the
@@ -214,7 +165,6 @@ export async function finalizeWebcamAsset(
 	webcamRecorder: RecorderHandle,
 	fileName: string,
 	durationMs: number,
-	platformLabel: string,
 ): Promise<{ asset?: RecordedVideoAssetInput; error?: string }> {
 	try {
 		if (webcamRecorder.recorder.state !== "inactive") {
@@ -232,7 +182,7 @@ export async function finalizeWebcamAsset(
 		const fixedWebcamBlob = await fixWebmDuration(webcamBlob, durationMs);
 		return { asset: { videoData: await fixedWebcamBlob.arrayBuffer(), fileName } };
 	} catch (error) {
-		console.error(`Failed to finalize native ${platformLabel} webcam recording:`, error);
+		console.error("Failed to finalize native webcam recording:", error);
 		return { error: error instanceof Error ? error.message : String(error) };
 	}
 }
@@ -267,29 +217,6 @@ function discardUnstartedRecorder(handle: RecorderHandle) {
 
 export function useScreenRecorder(): UseScreenRecorderReturn {
 	const t = useScopedT("editor");
-	const tLaunch = useScopedT("launch");
-	/**
-	 * `t` through a ref, for the callbacks that must not be rebuilt when it
-	 * changes identity.
-	 *
-	 * `finalizeNativeWindowsRecording` is one of them: it sits in the dependency
-	 * array of the unmount effect below, whose cleanup bumps `countdownRunId` and
-	 * discards any native recording in flight. Recreating that callback therefore
-	 * re-runs the effect, and its cleanup silently cancels the countdown a
-	 * recording is starting from — the take never begins, with nothing logged.
-	 */
-	const tRef = useRef(t);
-	// In an effect, not during render: a render React discards still leaves a ref
-	// written there, and a later recording error would then be worded by a UI that
-	// never reached the screen.
-	useEffect(() => {
-		tRef.current = t;
-	}, [t]);
-	useEffect(() => {
-		return window.electronAPI?.onNativeMacSystemAudioUnavailable?.(() => {
-			toast.warning(tRef.current("recording.systemAudioUnavailable"));
-		});
-	}, []);
 	const [recording, setRecording] = useState(false);
 	const [paused, setPaused] = useState(false);
 	const [saving, setSaving] = useState(false);
@@ -303,8 +230,6 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 	const [systemAudioEnabled, setSystemAudioEnabled] = useState(false);
 	const [webcamEnabled, setWebcamEnabledState] = useState(false);
 	const [cursorCaptureMode, setCursorCaptureMode] = useState<CursorCaptureMode>("editable-overlay");
-	const [softwareEncoderFallbackNoticeVisible, setSoftwareEncoderFallbackNoticeVisible] =
-		useState(false);
 	const [recordingPrefsLoaded, setRecordingPrefsLoaded] = useState(false);
 
 	// Seed from the main-process recording-prefs SSOT on mount, so choices
@@ -332,9 +257,7 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 			cursorCaptureMode: CursorCaptureMode;
 		}) => {
 			if (cancelled) return;
-			// Not applied where a take cannot record the microphone (#700): it would ask
-			// for the microphone, for a take that comes out without it.
-			setMicrophoneEnabled(prefs.micEnabled && canRecordMicrophone());
+			setMicrophoneEnabled(prefs.micEnabled);
 			setMicrophoneDeviceId(prefs.micDeviceId ?? undefined);
 			setMicrophoneDeviceName(prefs.micDeviceName ?? undefined);
 			const isCliRecord =
@@ -394,27 +317,11 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 
 	const screenRecorder = useRef<RecorderHandle | null>(null);
 	const webcamRecorder = useRef<RecorderHandle | null>(null);
-	const nativeWindowsRecording = useRef<NativeWindowsRecordingHandle | null>(null);
-	const nativeMacRecording = useRef<NativeMacRecordingHandle | null>(null);
-	const startingNativeMacRecordingId = useRef<number | null>(null);
-	const [presenterOverlay, setPresenterOverlay] = useState<NativeMacPresenterOverlayState | null>(
-		null,
-	);
-	useEffect(
-		() =>
-			window.electronAPI?.onNativeMacPresenterOverlayChanged?.((event) => {
-				const id = nativeMacRecording.current?.recordingId ?? startingNativeMacRecordingId.current;
-				if (id !== event.recordingId) return;
-				setPresenterOverlay({ active: event.active, cameraInterrupted: event.cameraInterrupted });
-			}),
-		[],
-	);
 	const nativeLinuxRecording = useRef<NativeLinuxRecordingHandle | null>(null);
 	const stream = useRef<MediaStream | null>(null);
 	const screenStream = useRef<MediaStream | null>(null);
 	const microphoneStream = useRef<MediaStream | null>(null);
 	const webcamStream = useRef<MediaStream | null>(null);
-	const [webcamPreviewGeneration, setWebcamPreviewGeneration] = useState(0);
 	const [webcamPreviewStream, setWebcamPreviewStream] = useState<MediaStream | null>(null);
 	const mixingContext = useRef<AudioContext | null>(null);
 	const recordingId = useRef<number>(0);
@@ -432,16 +339,13 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 	 * grant the user had just given the first (#1340).
 	 */
 	const countdownStarting = useRef<object | null>(null);
-	const cursorAccessibilityWarningShown = useRef(false);
 	const [countdownActive, setCountdownActive] = useState(false);
 	const webcamReady = useRef(false);
 	const webcamAcquireId = useRef(0);
 	const canPauseRecording =
 		recording &&
 		Boolean(
-			(nativeWindowsRecording.current && !nativeWindowsRecording.current.finalizing) ||
-				(nativeMacRecording.current && !nativeMacRecording.current.finalizing) ||
-				(nativeLinuxRecording.current && !nativeLinuxRecording.current.finalizing) ||
+			(nativeLinuxRecording.current && !nativeLinuxRecording.current.finalizing) ||
 				(screenRecorder.current && screenRecorder.current.recorder.state !== "inactive"),
 		);
 
@@ -450,17 +354,6 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 			segmentStartedAt.current === null ? 0 : Date.now() - segmentStartedAt.current;
 		return accumulatedDurationMs.current + segmentDuration;
 	}, []);
-
-	/**
-	 * Recorder options for a webcam sidecar.
-	 *
-	 * The bitrate comes from the camera's own frame, never from the screen
-	 * recording. Repeated inline at each call site, that rule held in two of the
-	 * three and left the browser pipeline encoding a 2160p camera at the
-	 * monitor's rate, capped well below what the frame needs.
-	 */
-	const webcamRecorderOptions = (stream: MediaStream | null): MediaRecorderOptions =>
-		cameraRecorderOptions(stream, window.electronAPI.getPlatform());
 
 	const selectMimeType = () => {
 		// H.264 first: hardware-accelerated, so sharp real-time output. AV1/VP9 are
@@ -514,33 +407,6 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 		}
 	}, []);
 
-	/**
-	 * The camera to name in a native capture request. See
-	 * `webcamDeviceIdentityFrom` for why it is read off the live track rather than
-	 * off this hook's two separate pieces of state. Must be called before
-	 * `stopWebcamPreviewStream()`, which is why the Windows path captures it up
-	 * front instead of at the point of use.
-	 */
-	const readWebcamDeviceIdentity = useCallback(
-		() => webcamDeviceIdentityFrom(webcamStream.current, webcamDeviceId, webcamDeviceName),
-		[webcamDeviceId, webcamDeviceName],
-	);
-
-	const stopWebcamPreviewStream = useCallback(() => {
-		if (!webcamStream.current) {
-			return;
-		}
-
-		webcamAcquireId.current++;
-		webcamStream.current.getTracks().forEach((track) => {
-			track.onended = null;
-			track.stop();
-		});
-		webcamStream.current = null;
-		setWebcamPreviewStream(null);
-		webcamReady.current = true;
-	}, []);
-
 	const setWebcamEnabled = useCallback(
 		async (enabled: boolean) => {
 			if (!enabled) {
@@ -558,7 +424,6 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 		[t],
 	);
 
-	// biome-ignore lint/correctness/useExhaustiveDependencies: Cancel must reacquire the released Windows camera even when its settings are unchanged.
 	useEffect(() => {
 		if (!webcamEnabled) return;
 
@@ -637,7 +502,7 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 				setWebcamPreviewStream(null);
 			}
 		};
-	}, [webcamEnabled, webcamDeviceId, webcamDeviceName, webcamQuality, webcamPreviewGeneration, t]);
+	}, [webcamEnabled, webcamDeviceId, webcamDeviceName, webcamQuality, t]);
 
 	const finalizeRecording = useCallback(
 		(
@@ -723,15 +588,12 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 								: undefined,
 						createdAt: activeRecordingId,
 						// What this take actually did, not what was requested. Only the browser
-						// pipeline reaches this finalizer (stopRecording returns earlier for all
-						// three native paths), and off win32 it cannot exclude the system cursor
-						// — so the mode reported to the main process was forced to "system" and
-						// the stored metadata has to agree. It is user-visible: `openscreen
-						// project show` prints it.
-						cursorCaptureMode: effectiveBrowserCursorMode(
-							window.electronAPI.getPlatform(),
-							cursorCaptureMode,
-						),
+						// pipeline reaches this finalizer (stopRecording returns earlier for the
+						// native path), and it cannot exclude the system cursor — so the mode
+						// reported to the main process was forced to "system" and the stored
+						// metadata has to agree. It is user-visible: `openscreen project show`
+						// prints it.
+						cursorCaptureMode: BROWSER_CURSOR_CAPTURE_MODE,
 						durationMs: duration,
 					});
 
@@ -771,206 +633,12 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 				}
 			})();
 		},
-		[cursorCaptureMode, teardownMedia],
-	);
-
-	const finalizeNativeWindowsRecording = useCallback(async (discard = false) => {
-		const activeNativeRecording = nativeWindowsRecording.current;
-		if (!activeNativeRecording || activeNativeRecording.finalizing) {
-			return false;
-		}
-
-		activeNativeRecording.finalizing = true;
-		if (!discard) {
-			setSaving(true);
-		}
-
-		const clearNativeRecordingState = () => {
-			nativeWindowsRecording.current = null;
-			setRecording(false);
-			setPaused(false);
-			setElapsedSeconds(0);
-			accumulatedDurationMs.current = 0;
-			segmentStartedAt.current = null;
-		};
-
-		try {
-			const result = await window.electronAPI.stopNativeWindowsRecording(discard);
-			if (discard || result.discarded) {
-				clearNativeRecordingState();
-				return true;
-			}
-			if (!result.success) {
-				console.error("Failed to stop native Windows recording:", result.error);
-				toast.error(result.error ?? "Failed to stop native Windows recording");
-				// Clear anyway. The main process releases its helper handle
-				// unconditionally, so holding on here left the two sides
-				// disagreeing about whether anything was recording: the HUD kept
-				// showing a stop button, and pressing it sent a second stop that
-				// came back "Native Windows capture is not running." (issue #252).
-				// Reaching here now means the take really is unreadable -- a failed
-				// stop that left a playable fragmented file comes back `success`
-				// with a session and takes the editor path below, so this branch no
-				// longer decides the fate of a recoverable recording.
-				clearNativeRecordingState();
-				return true;
-			}
-
-			clearNativeRecordingState();
-			// The other way a camera goes missing, and the quieter one: the device
-			// opened, so nothing warned at start, but it never produced a frame and
-			// the file it left behind was empty. Say so before the editor opens
-			// without a camera and leaves the user to work out why. Through `tRef`
-			// because this callback has to stay referentially stable — see the ref's
-			// own comment.
-			if (result.webcamDropped) {
-				toast.error(tRef.current("recording.cameraCaptureUnavailable"));
-			}
-			if (result.session) {
-				await window.electronAPI.setCurrentRecordingSession(result.session);
-			} else if (result.path) {
-				await window.electronAPI.setCurrentVideoPath(result.path);
-			}
-
-			await window.electronAPI.switchToEditor();
-			return true;
-		} catch (error) {
-			console.error("Error saving native Windows recording:", error);
-			toast.error(
-				error instanceof Error ? error.message : "Failed to save native Windows recording",
-			);
-			clearNativeRecordingState();
-			return true;
-		} finally {
-			if (discardRecordingId.current === activeNativeRecording.recordingId) {
-				discardRecordingId.current = null;
-			}
-			setSaving(false);
-		}
-	}, []);
-
-	const finalizeNativeMacRecording = useCallback(
-		async (discard = false) => {
-			const activeNativeRecording = nativeMacRecording.current;
-			if (!activeNativeRecording || activeNativeRecording.finalizing) {
-				return false;
-			}
-
-			activeNativeRecording.finalizing = true;
-			if (!discard) {
-				setSaving(true);
-			}
-			const duration = Math.max(0, getRecordingDurationMs());
-			const activeWebcamRecorder = webcamRecorder.current;
-			if (activeWebcamRecorder && webcamRecorder.current === activeWebcamRecorder) {
-				webcamRecorder.current = null;
-			}
-			// The webcam MediaRecorder started before the native recording did (see
-			// webcamOffsetMs on NativeMacRecordingHandle), so its real content is
-			// longer than the screen's active `duration` by that same head start.
-			// Patching the WebM's declared duration to the screen's shorter duration
-			// would make that extra leading footage unseekable in a standard <video>
-			// element (which trusts the container's declared duration/seek range) --
-			// exactly the footage the editor needs to skip into to compensate for
-			// webcamOffsetMs, so it must stay reachable.
-			const webcamHeadStartMs = Math.max(0, -(activeNativeRecording.webcamOffsetMs ?? 0));
-			const webcamDurationMs = duration + webcamHeadStartMs;
-			const webcamFileName = `${RECORDING_FILE_PREFIX}${activeNativeRecording.recordingId}${WEBCAM_FILE_SUFFIX}${VIDEO_FILE_EXTENSION}`;
-			const webcamResultPromise: Promise<{
-				asset?: RecordedVideoAssetInput;
-				error?: string;
-			}> = activeWebcamRecorder
-				? finalizeWebcamAsset(activeWebcamRecorder, webcamFileName, webcamDurationMs, "macOS")
-				: Promise.resolve({});
-
-			const clearNativeRecordingState = () => {
-				nativeMacRecording.current = null;
-				setRecording(false);
-				setPaused(false);
-				setElapsedSeconds(0);
-				accumulatedDurationMs.current = 0;
-				segmentStartedAt.current = null;
-			};
-
-			let webcamSaved = false;
-			try {
-				const result = await window.electronAPI.stopNativeMacRecording(discard);
-				const webcamResult = await webcamResultPromise;
-				if (discard || result.discarded) {
-					clearNativeRecordingState();
-					return true;
-				}
-				if (!result.success) {
-					console.error("Failed to stop native macOS recording:", result.error);
-					toast.error(result.error ?? "Failed to stop native macOS recording");
-					// See the Windows finalizer: the main process has already
-					// released its helper handle, so keeping ours leaves the HUD
-					// stuck in a recording state the app can never be stopped out
-					// of (issue #252).
-					clearNativeRecordingState();
-					return true;
-				}
-
-				if (webcamResult.asset && result.path) {
-					const attachResult = await window.electronAPI.attachNativeMacWebcamRecording({
-						screenVideoPath: result.path,
-						recordingId: activeNativeRecording.recordingId,
-						webcam: webcamResult.asset,
-						cursorCaptureMode,
-						durationMs: webcamDurationMs,
-						...(typeof activeNativeRecording.webcamOffsetMs === "number"
-							? { webcamOffsetMs: activeNativeRecording.webcamOffsetMs }
-							: {}),
-					});
-					if (attachResult.success) {
-						result.session = attachResult.session;
-						webcamSaved = true;
-					} else {
-						console.error("Failed to attach native macOS webcam recording:", attachResult.error);
-						toast.error(attachResult.error ?? "Failed to store webcam recording");
-					}
-				} else if (webcamResult.error) {
-					// The screen recording still saves, so without this the editor just
-					// opens with the camera missing and nothing said about it (#253).
-					toast.error(`Webcam not saved (${webcamResult.error}). The screen recording was kept.`);
-				}
-
-				clearNativeRecordingState();
-				if (result.session) {
-					await window.electronAPI.setCurrentRecordingSession(result.session);
-				} else if (result.path) {
-					await window.electronAPI.setCurrentVideoPath(result.path);
-				}
-
-				await window.electronAPI.switchToEditor();
-				return true;
-			} catch (error) {
-				console.error("Error saving native macOS recording:", error);
-				toast.error(
-					error instanceof Error ? error.message : "Failed to save native macOS recording",
-				);
-				clearNativeRecordingState();
-				return true;
-			} finally {
-				// A webcam stream that wasn't folded into a saved session has to be closed
-				// and its partial file removed, or a discarded or failed take orphans a
-				// half-written .webm now that the bytes go to disk as they arrive.
-				if (activeWebcamRecorder && !webcamSaved) {
-					await activeWebcamRecorder.discard().catch(() => undefined);
-				}
-				if (discardRecordingId.current === activeNativeRecording.recordingId) {
-					discardRecordingId.current = null;
-				}
-				setSaving(false);
-			}
-		},
-		[cursorCaptureMode, getRecordingDurationMs],
+		[teardownMedia],
 	);
 
 	/**
-	 * The Linux twin of `finalizeNativeMacRecording`. Same shape, because the two
-	 * platforms make the same split: helper owns screen and audio, renderer owns
-	 * the webcam, and the two are reconciled here.
+	 * Ends a native take. The helper owns screen and audio, the renderer owns the
+	 * webcam, and the two are reconciled here.
 	 */
 	const finalizeNativeLinuxRecording = useCallback(
 		async (discard = false) => {
@@ -988,9 +656,13 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 			if (activeWebcamRecorder && webcamRecorder.current === activeWebcamRecorder) {
 				webcamRecorder.current = null;
 			}
-			// See the identical comment in finalizeNativeMacRecording: the
-			// leading footage recorded while the portal picker was up must
-			// stay seekable, so the declared duration includes it.
+			// The webcam MediaRecorder started before the native recording did (see
+			// webcamOffsetMs on NativeLinuxRecordingHandle), so its real content is
+			// longer than the screen's active `duration` by that same head start.
+			// Patching the WebM's declared duration to the screen's shorter one would
+			// make the leading footage, recorded while the portal picker was up,
+			// unseekable in a standard <video> element -- exactly the footage the
+			// editor skips into to compensate for webcamOffsetMs.
 			const webcamHeadStartMs = Math.max(0, -(activeNativeRecording.webcamOffsetMs ?? 0));
 			const webcamDurationMs = duration + webcamHeadStartMs;
 			const webcamFileName = `${RECORDING_FILE_PREFIX}${activeNativeRecording.recordingId}${WEBCAM_FILE_SUFFIX}${VIDEO_FILE_EXTENSION}`;
@@ -998,7 +670,7 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 				asset?: RecordedVideoAssetInput;
 				error?: string;
 			}> = activeWebcamRecorder
-				? finalizeWebcamAsset(activeWebcamRecorder, webcamFileName, webcamDurationMs, "Linux")
+				? finalizeWebcamAsset(activeWebcamRecorder, webcamFileName, webcamDurationMs)
 				: Promise.resolve({});
 
 			const clearNativeRecordingState = () => {
@@ -1021,10 +693,9 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 				if (!result.success) {
 					console.error("Failed to stop native Linux recording:", result.error);
 					toast.error(result.error ?? "Failed to stop native Linux recording");
-					// See the Windows finalizer: the main process has already
-					// released its helper handle, so keeping ours leaves the HUD
-					// stuck in a recording state the app can never be stopped out
-					// of (issue #252).
+					// Clear anyway. The main process releases its helper handle
+					// unconditionally, so keeping ours leaves the HUD stuck in a
+					// recording state the app can never be stopped out of (issue #252).
 					clearNativeRecordingState();
 					return true;
 				}
@@ -1090,14 +761,6 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 	);
 
 	const stopRecording = useRef(() => {
-		if (nativeWindowsRecording.current) {
-			void finalizeNativeWindowsRecording(false);
-			return;
-		}
-		if (nativeMacRecording.current) {
-			void finalizeNativeMacRecording(false);
-			return;
-		}
 		if (nativeLinuxRecording.current) {
 			void finalizeNativeLinuxRecording(false);
 			return;
@@ -1168,12 +831,6 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 			allowAutoFinalize.current = false;
 			restarting.current = false;
 			discardRecordingId.current = null;
-			if (nativeWindowsRecording.current) {
-				void finalizeNativeWindowsRecording(true);
-			}
-			if (nativeMacRecording.current) {
-				void finalizeNativeMacRecording(true);
-			}
 			if (nativeLinuxRecording.current) {
 				void finalizeNativeLinuxRecording(true);
 			}
@@ -1202,13 +859,7 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 			webcamRecorder.current = null;
 			teardownMedia();
 		};
-	}, [
-		teardownMedia,
-		safeHideCountdownOverlay,
-		finalizeNativeWindowsRecording,
-		finalizeNativeMacRecording,
-		finalizeNativeLinuxRecording,
-	]);
+	}, [teardownMedia, safeHideCountdownOverlay, finalizeNativeLinuxRecording]);
 
 	const safeShowCountdownOverlay = async (value: number, runId: number) => {
 		try {
@@ -1257,333 +908,11 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 		});
 	};
 
-	const startNativeWindowsRecordingIfAvailable = async (
-		selectedSource: ProcessedDesktopSource,
-		recordMicrophone: boolean,
-		countdownRunToken?: number,
-	) => {
-		let releasedCamera = false;
-		try {
-			const platform = window.electronAPI.getPlatform();
-			if (platform !== "win32") {
-				return false;
-			}
-
-			const availability = await window.electronAPI.isNativeWindowsCaptureAvailable();
-			if (!availability.success || !availability.available) {
-				if (availability.reason === "unsupported-os") {
-					return false;
-				}
-				if (availability.reason === "missing-helper") {
-					console.warn("Native Windows capture helper is not available; using browser capture.");
-					return false;
-				}
-
-				throw new Error(availability.error ?? "Native Windows capture is not available.");
-			}
-
-			if (!isCountdownRunActive(countdownRunToken)) {
-				return true;
-			}
-
-			const activeRecordingId = Date.now();
-			const displayId = Number(selectedSource.display_id);
-			const sourceType = selectedSource.id.startsWith("window:") ? "window" : "display";
-			const windowHandle = parseWindowHandleFromSourceId(selectedSource.id);
-			let webcamIdentity = { deviceId: webcamDeviceId, deviceName: webcamDeviceName };
-			if (webcamEnabled) {
-				await waitForWebcamReady();
-				if (!isCountdownRunActive(countdownRunToken)) {
-					return true;
-				}
-				// Read the device off the live track before letting go of it: this is
-				// the only moment where the id and the name are known to describe the
-				// same camera (see readWebcamDeviceIdentity).
-				webcamIdentity = readWebcamDeviceIdentity();
-				// Release the renderer-side validation stream before asking the native
-				// helper to open the same device: most webcams only allow one exclusive
-				// capture session, and native (Media Foundation/DirectShow) now owns
-				// webcam capture directly, sharing the same recording-start clock as
-				// screen video and audio instead of racing a separately-started browser
-				// MediaRecorder against the helper's own process-spawn/WGC-init latency.
-				stopWebcamPreviewStream();
-				releasedCamera = true;
-			}
-			const request: NativeWindowsRecordingRequest = {
-				recordingId: activeRecordingId,
-				preferSoftwareEncoder: loadUserPreferences().preferSoftwareEncoder,
-				source: {
-					type: sourceType,
-					sourceId: selectedSource.id,
-					...(Number.isFinite(displayId) ? { displayId } : {}),
-					...(windowHandle ? { windowHandle } : {}),
-				},
-				video: {
-					fps: TARGET_FRAME_RATE,
-					width: TARGET_WIDTH,
-					height: TARGET_HEIGHT,
-				},
-				audio: {
-					system: {
-						enabled: systemAudioEnabled,
-					},
-					microphone: {
-						enabled: recordMicrophone,
-						deviceId: microphoneDeviceId,
-						deviceName: microphoneDeviceName,
-						// Boosted only when the mic has to sit over system audio.
-						gain: nativeMicrophoneGain(systemAudioEnabled),
-					},
-				},
-				webcam: {
-					enabled: webcamEnabled,
-					deviceId: webcamIdentity.deviceId,
-					deviceName: webcamIdentity.deviceName,
-					width: webcamPresetFor(webcamQuality).width,
-					height: webcamPresetFor(webcamQuality).height,
-					fps: WEBCAM_TARGET_FRAME_RATE,
-				},
-				cursor: {
-					mode: cursorCaptureMode,
-				},
-			};
-			const result = await window.electronAPI.startNativeWindowsRecording(request);
-			if (!result.success || !result.recordingId) {
-				throw new Error(result.error ?? "Native Windows capture failed.");
-			}
-
-			// The take goes on without the camera rather than failing, so this is the
-			// only moment the user can learn about it while it is still cheap to stop
-			// and retry. Left unsaid, the camera's absence was discovered in the
-			// editor, long after the moment was gone.
-			if (result.webcamUnavailable) {
-				toast.error(t("recording.cameraCaptureUnavailable"));
-			}
-			if (result.microphoneDefaulted) {
-				toast.error(t("recording.microphoneDefaulted"));
-			}
-
-			// Tell the user when the helper silently switched away from the default
-			// GPU encoder; an explicit software-preferred selection needs no notice.
-			setSoftwareEncoderFallbackNoticeVisible(
-				result.videoEncoderSelection === "software-fallback" &&
-					!loadUserPreferences().hideSoftwareEncoderFallbackNotice,
-			);
-
-			recordingId.current = result.recordingId;
-			nativeWindowsRecording.current = {
-				recordingId: result.recordingId,
-				finalizing: false,
-				paused: false,
-			};
-			accumulatedDurationMs.current = 0;
-			segmentStartedAt.current = Date.now();
-			allowAutoFinalize.current = true;
-			setRecording(true);
-			setPaused(false);
-			setElapsedSeconds(0);
-			return true;
-		} catch (error) {
-			console.error("Native Windows capture failed:", error);
-			// The main process answers only once the failed helper is gone, so the camera is free.
-			if (releasedCamera) setWebcamPreviewGeneration((generation) => generation + 1);
-			throw error;
-		}
-	};
-
-	const startNativeMacRecordingIfAvailable = async (
-		selectedSource: ProcessedDesktopSource,
-		recordMicrophone: boolean,
-		countdownRunToken?: number,
-	) => {
-		// Out here so the `finally` sees it: a recorder not handed over to a take is discarded.
-		let nativeWebcamRecorder: RecorderHandle | null = null;
-		try {
-			const platform = window.electronAPI.getPlatform();
-			if (platform !== "darwin") {
-				return false;
-			}
-
-			const availability = await window.electronAPI.isNativeMacCaptureAvailable();
-			if (!availability.success || !availability.available) {
-				if (availability.reason === "unsupported-platform") {
-					return false;
-				}
-
-				throw new Error(
-					availability.reason === "missing-helper"
-						? "Native macOS capture helper is not available."
-						: (availability.error ?? "Native macOS capture is not available."),
-				);
-			}
-
-			if (!isCountdownRunActive(countdownRunToken)) {
-				return true;
-			}
-
-			const activeRecordingId = Date.now();
-			startingNativeMacRecordingId.current = activeRecordingId;
-			setPresenterOverlay(null);
-			const sourceType = selectedSource.id.startsWith("window:") ? "window" : "display";
-			const displayId =
-				Number(selectedSource.display_id) || parseMacDisplayIdFromSourceId(selectedSource.id);
-			const windowId = parseMacWindowIdFromSourceId(selectedSource.id);
-			// createRecorderHandle() calls MediaRecorder.start() synchronously, so the
-			// webcam clip's first frame is captured right now -- before the native
-			// ScreenCaptureKit helper below has even been spawned. Stamp that instant
-			// so the gap to the helper's confirmed start can be trimmed from the
-			// webcam asset later instead of leaving the camera looking like it lags
-			// behind screen/audio (see webcamOffsetMs on NativeMacRecordingHandle).
-			let nativeWebcamRecorderStartedAtMs: number | null = null;
-			if (webcamEnabled) {
-				if (!webcamReady.current) {
-					await new Promise<void>((resolve) => {
-						const interval = setInterval(() => {
-							if (webcamReady.current) {
-								clearInterval(interval);
-								resolve();
-							}
-						}, 50);
-						setTimeout(() => {
-							clearInterval(interval);
-							resolve();
-						}, 5000);
-					});
-				}
-				if (!isCountdownRunActive(countdownRunToken)) {
-					return true;
-				}
-				if (webcamStream.current) {
-					nativeWebcamRecorderStartedAtMs = performance.now();
-					// Stream to disk. Buffered in memory, a long take had to be flattened
-					// into one ArrayBuffer at finalize -- past ~2GB that throws, and the
-					// camera was dropped without a word (#253). The main process reuses the
-					// recordingId we send here, so this name is the one finalize rebuilds.
-					nativeWebcamRecorder = createRecorderHandle(
-						webcamStream.current,
-						webcamRecorderOptions(webcamStream.current),
-						`${RECORDING_FILE_PREFIX}${activeRecordingId}${WEBCAM_FILE_SUFFIX}${VIDEO_FILE_EXTENSION}`,
-					);
-				} else {
-					webcamAcquireId.current++;
-					setWebcamEnabledState(false);
-				}
-			}
-			if (!isCountdownRunActive(countdownRunToken)) {
-				return true;
-			}
-			const request: NativeMacRecordingRequest = {
-				schemaVersion: 1,
-				recordingId: activeRecordingId,
-				source: {
-					type: sourceType,
-					sourceId: selectedSource.id,
-					...(displayId ? { displayId } : {}),
-					...(windowId ? { windowId } : {}),
-				},
-				video: {
-					fps: TARGET_FRAME_RATE,
-					width: TARGET_WIDTH,
-					height: TARGET_HEIGHT,
-					// No bitrate, as on Linux: TARGET_WIDTH/HEIGHT are the 4K ceiling,
-					// not the capture size, and the ceiling's 76.5 Mbit/s went out for a
-					// 1080p take too (#924). The helper derives it from the size it got.
-					hideSystemCursor: cursorCaptureMode === "editable-overlay",
-				},
-				audio: {
-					system: {
-						enabled: systemAudioEnabled,
-					},
-					microphone: {
-						enabled: recordMicrophone,
-						deviceId: microphoneDeviceId,
-						deviceName: microphoneDeviceName,
-						// Boosted only over system audio, like the Windows request above.
-						gain: nativeMicrophoneGain(systemAudioEnabled),
-					},
-				},
-				webcam: {
-					// Report an independent camera only when its recorder actually started.
-					// The UI toggle can remain on after camera startup fails or is unavailable.
-					enabled: Boolean(nativeWebcamRecorder),
-					// Same pairing rule as the Windows path; here the stream is still
-					// open, so the identity can be read at the point of use.
-					...readWebcamDeviceIdentity(),
-					width: webcamPresetFor(webcamQuality).width,
-					height: webcamPresetFor(webcamQuality).height,
-					fps: WEBCAM_TARGET_FRAME_RATE,
-				},
-				cursor: {
-					mode: cursorCaptureMode,
-				},
-				outputs: {
-					screenPath: "",
-				},
-			};
-			const result = await window.electronAPI.startNativeMacRecording(request);
-			if (!result.success || !result.recordingId) {
-				throw new Error(result.error ?? "Native macOS capture failed.");
-			}
-			if (!isCountdownRunActive(countdownRunToken)) {
-				await window.electronAPI.stopNativeMacRecording(true);
-				return true;
-			}
-			if (result.presenterOverlay) {
-				// A live transition received while start was pending is newer than this snapshot.
-				setPresenterOverlay((current) => current ?? result.presenterOverlay ?? null);
-			}
-			if (result.microphoneDefaulted) {
-				toast.error(t("recording.microphoneDefaulted"));
-			}
-			if (result.microphoneUnavailable) {
-				toast.error(t("recording.microphoneUnavailable"));
-			}
-			if (result.microphoneNotFound) {
-				toast.error(t("rec.noMicrophoneFound"));
-			}
-
-			// The IPC call above only resolves once the helper's stdout confirms its
-			// screen capture has truly started (see waitForNativeMacCaptureStart in
-			// electron/ipc/handlers.ts), so this is a reliable proxy for the native
-			// recording's real t=0 in the same clock the webcam timestamp used above.
-			const nativeRecordingConfirmedStartedAtMs = performance.now();
-			recordingId.current = result.recordingId;
-			nativeMacRecording.current = {
-				recordingId: result.recordingId,
-				finalizing: false,
-				paused: false,
-				webcamOffsetMs: webcamOffsetMsFrom(
-					nativeWebcamRecorder,
-					nativeWebcamRecorderStartedAtMs,
-					nativeRecordingConfirmedStartedAtMs,
-				),
-			};
-			webcamRecorder.current = nativeWebcamRecorder;
-			nativeWebcamRecorder = null;
-			accumulatedDurationMs.current = 0;
-			// From the file's first frame, not from this reply, so the timer reads what the
-			// file holds however late the reply arrives (#901).
-			segmentStartedAt.current = result.startedAtMs ?? Date.now();
-			allowAutoFinalize.current = true;
-			setRecording(true);
-			setPaused(false);
-			setElapsedSeconds(0);
-			return true;
-		} catch (error) {
-			setPresenterOverlay(null);
-			console.error("Native macOS capture failed:", error);
-			throw error;
-		} finally {
-			startingNativeMacRecordingId.current = null;
-			if (nativeWebcamRecorder) discardUnstartedRecorder(nativeWebcamRecorder);
-		}
-	};
-
 	/**
 	 * The Linux native path.
 	 *
-	 * Two things make it shorter than its Windows and macOS siblings, and both
-	 * come from Wayland rather than from anything being unfinished:
+	 * Two things shape it, and both come from Wayland rather than from anything
+	 * being unfinished:
 	 *
 	 *   * No `source`. The ScreenCast portal raises its OWN picker and the
 	 *     compositor decides what it hands over. `selectedSource` is a
@@ -1624,7 +953,7 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 				// microphone get the empty headphone jack recorded, because the
 				// helper then fell back to the session default source.
 				...(microphoneDeviceName ? { deviceName: microphoneDeviceName } : {}),
-				// Boosted only over system audio, like the Windows request above.
+				// Boosted only when the mic has to sit over system audio.
 				gain: nativeMicrophoneGain(systemAudioEnabled),
 			},
 		},
@@ -1639,16 +968,8 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 		// Out here so the `finally` sees it: a recorder not handed over to a take is discarded.
 		let nativeWebcamRecorder: RecorderHandle | null = null;
 		try {
-			const platform = window.electronAPI.getPlatform();
-			if (platform !== "linux") {
-				return false;
-			}
-
 			const availability = await window.electronAPI.isNativeLinuxCaptureAvailable();
 			if (!availability.success || !availability.available) {
-				if (availability.reason === "unsupported-platform") {
-					return false;
-				}
 				if (availability.reason === "missing-helper") {
 					// The browser path still works, just without hardware encode,
 					// cursor telemetry or a single picker. Falling back beats
@@ -1676,8 +997,10 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 				}
 				if (webcamStream.current) {
 					nativeWebcamRecorderStartedAtMs = performance.now();
-					// See the identical comment in the macOS path: stream to disk so a long
-					// take is never flattened into one ArrayBuffer at finalize (#253).
+					// Stream to disk. Buffered in memory, a long take had to be flattened
+					// into one ArrayBuffer at finalize -- past ~2GB that throws, and the
+					// camera was dropped without a word (#253). The main process reuses the
+					// recordingId we send here, so this name is the one finalize rebuilds.
 					nativeWebcamRecorder = createRecorderHandle(
 						webcamStream.current,
 						webcamRecorderOptions(webcamStream.current),
@@ -1780,34 +1103,6 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 			}
 			alert(t("recording.selectSource"));
 			return;
-		}
-
-		try {
-			const platform = window.electronAPI.getPlatform();
-			if (platform === "darwin" && cursorCaptureMode === "editable-overlay") {
-				// Accessibility only improves cursor shape hints. Keep recording when
-				// the grant is pending or the helper is unavailable; the cursor session
-				// falls back to position-only telemetry when needed.
-				const access = await window.electronAPI.requestNativeMacCursorAccess();
-				if (
-					!access.granted &&
-					access.status === "not-determined" &&
-					!cursorAccessibilityWarningShown.current
-				) {
-					cursorAccessibilityWarningShown.current = true;
-					toast.warning(t("recording.cursorAccessibilityUnavailable"), {
-						duration: 10_000,
-						action: {
-							label: tLaunch("permissions.actions.openSettings"),
-							onClick: () => {
-								void window.electronAPI?.permissions.openSettings("accessibility");
-							},
-						},
-					});
-				}
-			}
-		} catch (error) {
-			console.warn("Failed to preflight macOS cursor accessibility before countdown:", error);
 		}
 
 		// The disk goes before the picker and the countdown: a take the disk has no room
@@ -1927,8 +1222,6 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 		countdownRunToken?: number,
 		preparedRecordingId?: number | null,
 	): Promise<RecordingStartOutcome> => {
-		const platform = window.electronAPI.getPlatform();
-		const browserCursorCaptureMode = effectiveBrowserCursorMode(platform, cursorCaptureMode);
 		let browserStartClaimed = false;
 		let browserRecorderStarted = false;
 		let browserPreviewCaptureToken: number | undefined;
@@ -1976,49 +1269,13 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 				return { kind: "failed", message: "No screen or window was selected" };
 			}
 
-			if (
-				await startNativeWindowsRecordingIfAvailable(
-					selectedSource,
-					recordMicrophone,
-					countdownRunToken,
-				)
-			) {
-				return { kind: "started" };
-			}
-			if (
-				await startNativeMacRecordingIfAvailable(
-					selectedSource,
-					recordMicrophone,
-					countdownRunToken,
-				)
-			) {
-				return { kind: "started" };
-			}
-
-			// The browser fallback cannot exclude a Linux preview from a monitor stream.
-			if (platform === "linux") {
-				browserPreviewCaptureToken = await window.electronAPI.prepareCameraPreviewCapture?.();
-			}
+			// The browser fallback cannot exclude the camera preview from a monitor stream.
+			browserPreviewCaptureToken = await window.electronAPI.prepareCameraPreviewCapture?.();
 
 			// Capture screen + microphone in parallel: the gap between the two
 			// `getUserMedia` calls is the dominant source of the mic-vs-video lag at the
 			// start of the recording (issue #57).
 			const screenCapture = (async (): Promise<MediaStream> => {
-				if (platform === "win32") {
-					// getDisplayMedia + setDisplayMediaRequestHandler (main.ts) supplies the
-					// pre-selected source. Editable cursor mode excludes the system cursor so
-					// the editor can render a replacement; system mode bakes it into the video.
-					return navigator.mediaDevices.getDisplayMedia({
-						video: {
-							cursor: cursorCaptureMode === "editable-overlay" ? "never" : "always",
-							width: { max: TARGET_WIDTH },
-							height: { max: TARGET_HEIGHT },
-							frameRate: { ideal: TARGET_FRAME_RATE },
-						} as MediaTrackConstraints,
-						audio: systemAudioEnabled,
-					} as DisplayMediaStreamOptions);
-				}
-
 				const videoConstraints = {
 					mandatory: {
 						chromeMediaSource: CHROME_MEDIA_SOURCE,
@@ -2204,7 +1461,7 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 			const claim = await window.electronAPI.setRecordingState(
 				true,
 				undefined,
-				browserCursorCaptureMode,
+				BROWSER_CURSOR_CAPTURE_MODE,
 				true,
 			);
 			if (!claim.success) throw new Error(claim.error ?? "The recording could not start.");
@@ -2252,7 +1509,7 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 			setPaused(false);
 			setElapsedSeconds(0);
 			browserRecorderStarted = true;
-			window.electronAPI?.setRecordingState(true, recordingId.current, browserCursorCaptureMode);
+			window.electronAPI?.setRecordingState(true, recordingId.current, BROWSER_CURSOR_CAPTURE_MODE);
 
 			const activeScreenRecorder = screenRecorder.current;
 			const activeWebcamRecorder = webcamRecorder.current;
@@ -2317,79 +1574,6 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 	};
 
 	const togglePaused = () => {
-		const activeNativeWindowsRecording = nativeWindowsRecording.current;
-		if (activeNativeWindowsRecording && !activeNativeWindowsRecording.finalizing) {
-			void (async () => {
-				try {
-					if (activeNativeWindowsRecording.paused) {
-						const result = await window.electronAPI.resumeNativeWindowsRecording();
-						if (!result.success) {
-							throw new Error(result.error ?? "Failed to resume native Windows recording");
-						}
-						activeNativeWindowsRecording.paused = false;
-						segmentStartedAt.current = Date.now();
-						setPaused(false);
-						return;
-					}
-
-					const pausedAtMs = getRecordingDurationMs();
-					const result = await window.electronAPI.pauseNativeWindowsRecording();
-					if (!result.success) {
-						throw new Error(result.error ?? "Failed to pause native Windows recording");
-					}
-					activeNativeWindowsRecording.paused = true;
-					accumulatedDurationMs.current = pausedAtMs;
-					segmentStartedAt.current = null;
-					setElapsedSeconds(Math.floor(accumulatedDurationMs.current / 1000));
-					setPaused(true);
-				} catch (error) {
-					console.error("Failed to toggle native Windows pause state:", error);
-					toast.error(error instanceof Error ? error.message : "Failed to toggle pause state");
-				}
-			})();
-			return;
-		}
-
-		const activeNativeMacRecording = nativeMacRecording.current;
-		if (activeNativeMacRecording && !activeNativeMacRecording.finalizing) {
-			void (async () => {
-				const activeWebcamRecorder = webcamRecorder.current?.recorder;
-				try {
-					if (activeNativeMacRecording.paused) {
-						const result = await window.electronAPI.resumeNativeMacRecording();
-						if (!result.success) {
-							throw new Error(result.error ?? "Failed to resume native macOS recording");
-						}
-						if (activeWebcamRecorder?.state === "paused") {
-							activeWebcamRecorder.resume();
-						}
-						activeNativeMacRecording.paused = false;
-						segmentStartedAt.current = Date.now();
-						setPaused(false);
-						return;
-					}
-
-					const pausedAtMs = getRecordingDurationMs();
-					const result = await window.electronAPI.pauseNativeMacRecording();
-					if (!result.success) {
-						throw new Error(result.error ?? "Failed to pause native macOS recording");
-					}
-					if (activeWebcamRecorder?.state === "recording") {
-						activeWebcamRecorder.pause();
-					}
-					activeNativeMacRecording.paused = true;
-					accumulatedDurationMs.current = pausedAtMs;
-					segmentStartedAt.current = null;
-					setElapsedSeconds(Math.floor(accumulatedDurationMs.current / 1000));
-					setPaused(true);
-				} catch (error) {
-					console.error("Failed to toggle native macOS pause state:", error);
-					toast.error(error instanceof Error ? error.message : "Failed to toggle pause state");
-				}
-			})();
-			return;
-		}
-
 		const activeNativeLinuxRecording = nativeLinuxRecording.current;
 		if (activeNativeLinuxRecording && !activeNativeLinuxRecording.finalizing) {
 			void (async () => {
@@ -2491,12 +1675,7 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 	 */
 	const startRecordingAfterRestart = async () => {
 		await startRecording();
-		if (
-			!nativeWindowsRecording.current &&
-			!nativeMacRecording.current &&
-			!nativeLinuxRecording.current &&
-			!screenRecorder.current
-		) {
+		if (!nativeLinuxRecording.current && !screenRecorder.current) {
 			toast.error(t("recording.restartFailed"));
 		}
 	};
@@ -2504,30 +1683,6 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 	const restartRecording = async () => {
 		if (restarting.current) return;
 
-		if (nativeWindowsRecording.current) {
-			const activeRecordingId = recordingId.current;
-			restarting.current = true;
-			discardRecordingId.current = activeRecordingId;
-			try {
-				await finalizeNativeWindowsRecording(true);
-				await startRecordingAfterRestart();
-			} finally {
-				restarting.current = false;
-			}
-			return;
-		}
-		if (nativeMacRecording.current) {
-			const activeRecordingId = recordingId.current;
-			restarting.current = true;
-			discardRecordingId.current = activeRecordingId;
-			try {
-				await finalizeNativeMacRecording(true);
-				await startRecordingAfterRestart();
-			} finally {
-				restarting.current = false;
-			}
-			return;
-		}
 		if (nativeLinuxRecording.current) {
 			const activeRecordingId = recordingId.current;
 			restarting.current = true;
@@ -2598,24 +1753,6 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 	}, [getRecordingDurationMs, paused, recording]);
 
 	const cancelRecording = () => {
-		if (nativeWindowsRecording.current) {
-			const activeRecordingId = recordingId.current;
-			discardRecordingId.current = activeRecordingId;
-			allowAutoFinalize.current = false;
-			void finalizeNativeWindowsRecording(true).then((stopped) => {
-				// Only Cancel returns to an idle camera. Restart hands it straight back
-				// to the helper, so it must not open a competing renderer session.
-				if (stopped) setWebcamPreviewGeneration((generation) => generation + 1);
-			});
-			return;
-		}
-		if (nativeMacRecording.current) {
-			const activeRecordingId = recordingId.current;
-			discardRecordingId.current = activeRecordingId;
-			allowAutoFinalize.current = false;
-			void finalizeNativeMacRecording(true);
-			return;
-		}
 		if (nativeLinuxRecording.current) {
 			const activeRecordingId = recordingId.current;
 			discardRecordingId.current = activeRecordingId;
@@ -2641,13 +1778,6 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 			cancelCountdown();
 			return;
 		}
-	};
-
-	const dismissSoftwareEncoderFallbackNotice = (dontShowAgain = false) => {
-		if (dontShowAgain) {
-			saveUserPreferences({ hideSoftwareEncoderFallbackNotice: true });
-		}
-		setSoftwareEncoderFallbackNoticeVisible(false);
 	};
 
 	return {
@@ -2680,9 +1810,6 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 		setWebcamEnabled,
 		cursorCaptureMode,
 		setCursorCaptureMode,
-		presenterOverlay,
-		softwareEncoderFallbackNoticeVisible,
-		dismissSoftwareEncoderFallbackNotice,
 		recordingPrefsLoaded,
 	};
 }

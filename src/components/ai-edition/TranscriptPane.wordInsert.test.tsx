@@ -298,7 +298,7 @@ describe("the native edits the block does not handle", () => {
 		);
 	}
 
-	// Ctrl/Cmd+B, I and U: let through, they styled the words in the DOM and `words` never
+	// Ctrl+B, I and U: let through, they styled the words in the DOM and `words` never
 	// knew (#1038). Undo and redo belong to the document, never to the browser's text history.
 	it.each([
 		"formatBold",

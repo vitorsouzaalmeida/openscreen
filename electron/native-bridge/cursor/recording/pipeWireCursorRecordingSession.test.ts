@@ -99,11 +99,8 @@ function flushStdout() {
 	return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-const realPlatform = process.platform;
-
 beforeEach(() => {
 	// The cursor-only session is Wayland's alone (#1491); pin one for the session tests.
-	Object.defineProperty(process, "platform", { value: "linux" });
 	vi.stubEnv("XDG_SESSION_TYPE", "wayland");
 	vi.stubEnv("WAYLAND_DISPLAY", undefined);
 	helper = new FakeHelper();
@@ -120,7 +117,6 @@ beforeEach(() => {
 afterEach(() => {
 	vi.restoreAllMocks();
 	vi.unstubAllEnvs();
-	Object.defineProperty(process, "platform", { value: realPlatform });
 });
 
 describe("X11 session (#1491)", () => {

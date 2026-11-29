@@ -1,17 +1,10 @@
 //! La marche de timeline partagée par tous les exports composités.
 //!
-//! Ce module ne contient QUE du code portable : il ne parle qu'au `Decoder` et au
-//! `Compositor` ré-exportés par `lib.rs` (`crate::pipeline`, `crate::compositor`), donc
-//! D3D11VA sur Windows et VideoToolbox sur macOS sans une seule ligne de `cfg`.
-//!
-//! Il vivait dans `pipeline_windows.rs`, ce qui n'était pas tenable une fois le port
-//! macOS entré : `gif_export.rs` importe `crate::pipeline::walk_composited_timeline`, et
-//! `crate::pipeline` pointe sur `pipeline_macos` sur un Mac — l'export GIF ne compilait
-//! donc pas du tout côté macOS. Les deux réponses possibles étaient recopier ~170 lignes
-//! dans `pipeline_macos.rs`, ou les sortir ici. La duplication est précisément ce que la
-//! doc de `walk_composited_timeline` interdit — « a GIF driven by its own loop is how the
-//! slow-motion truncation bug happened » — et l'argument vaut autant entre deux
-//! plateformes qu'entre deux formats de sortie.
+//! Ce module ne parle qu'au `Decoder` et au `Compositor` ré-exportés par `lib.rs`
+//! (`crate::pipeline`, `crate::compositor`). Il est à part parce que l'export MP4 et
+//! l'export GIF doivent marcher la timeline par la MÊME boucle : la dupliquer est
+//! précisément ce que la doc de `walk_composited_timeline` interdit — « a GIF driven by
+//! its own loop is how the slow-motion truncation bug happened ».
 
 use crate::compositor::Compositor;
 use crate::config::Cfg;

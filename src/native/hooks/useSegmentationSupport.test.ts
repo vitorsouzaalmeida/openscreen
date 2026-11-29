@@ -7,9 +7,8 @@
  * the user would click a setting, watch it persist and highlight, and see nothing change —
  * in the preview and in the exported file alike.
  *
- * This replaced a `process.platform` guess that was wrong in both directions: it hid the
- * control on Linux builds that could segment, and showed it on Intel Macs, for which
- * upstream publishes no ONNX Runtime binary at all.
+ * This replaced a guess from the platform, which says nothing about whether the ONNX
+ * Runtime is there.
  */
 
 import { renderHook, waitFor } from "@testing-library/react";
@@ -40,7 +39,7 @@ describe("useSegmentationSupport", () => {
 	});
 
 	// The three ways it silently cannot, each of which has actually happened: no ONNX Runtime
-	// (Intel Mac, dev checkout, `--dir` build), no model (not lifted out of app.asar), no addon
+	// (dev checkout, `--dir` build), no model (not lifted out of app.asar), no addon
 	// (pure-web dev). None of them fails loudly, which is exactly why the probe exists.
 	it.each([
 		"no-runtime",

@@ -6,7 +6,7 @@ timeline : on peut le relire, le régler, le déplacer et le supprimer, que l'on
 ou un agent.
 
 Ce document fixe le modèle, le contrat, le DSL, le rendu et l'interface, puis découpe les PR.
-Il part du spike Windows (branche `worktree-custom-shader-fx-spike`, commits `9cb30018d` et
+Il part du spike (branche `worktree-custom-shader-fx-spike`, commits `9cb30018d` et
 `42728e335`).
 
 **Ce que le spike a établi**
@@ -209,8 +209,8 @@ par nom de paramètre, une liste de 1 à 64 images clés `{ atSec, value, ease? 
   par l'outil.
 - **Pourquoi.** Un minutage (un fondu, une pulsation à une seconde donnée) reste réglable sans
   réécrire le shader, qui lit `params.<nom>` comme d'habitude.
-- **Évalué sur le CPU, à chaque frame,** dans `pack_params` (`shader_fx.rs`), que les trois
-  backends appellent avec `ctx.region.z`. Aucun changement du prélude ni des bindings ; la preview
+- **Évalué sur le CPU, à chaque frame,** dans `pack_params` (`shader_fx.rs`), que le
+  backend appelle avec `ctx.region.z`. Aucun changement du prélude ni des bindings ; la preview
   et l'export passent par `compose_frame` et restent identiques. Les courbes nommées deviennent
   des cubic-bezier dans la projection de scène, résolues par le solveur des zooms (`regions.rs`).
 - **Additif, sans montée de `schemaVersion`** (K.1) : un document sans `animate` se lit et
@@ -260,8 +260,7 @@ libre, et les erreurs pointent ainsi les lignes que l'agent a écrites.
 | `fx_hash(p)` | `f32` | Hasard déterministe dans [0, 1) pour un `vec2<u32>`, identique sur tous les GPU (PCG). |
 
 - **Tout ce qui est en uv de sortie** est déjà passé par le zoom, le layout, le cadre et le
-  tilt. Ces valeurs viennent de `plan_frame` et `effect_pointer` (`frame_geometry.rs`), que les
-  trois backends partagent.
+  tilt. Ces valeurs viennent de `plan_frame` et `effect_pointer` (`frame_geometry.rs`).
 - **Le plan de l'enregistrement** suit le warp que le compositeur dessine : bilinéaire sous un
   angle fixe, homographie sous la caméra réelle (`FootageQuad`, `quad_inverse` des shaders).
   L'effet choisit son repère : l'image de sortie, ou ce plan. Le contrat ne décide pas lequel
@@ -315,7 +314,7 @@ comprend ce qu'il lit, et l'inspecteur sait quel contrôle afficher.
 - **Boucles à borne littérale.** Toute boucle s'arrête sur un compteur comparé à un littéral
   (`for (var i = 0; i < 16; i++)`). Une boucle dont la borne n'est pas un littéral est refusée.
   C'est la seule règle ferme du contrat, et ce n'est pas un budget : une boucle qui ne finit pas
-  bloque le GPU, le TDR de Windows le réinitialise, et l'app perd son device sans retour (G.2).
+  bloque le GPU, le pilote le réinitialise, et l'app perd son device sans retour (G.2).
   La valeur de la borne, elle, est libre : elle compte dans le palier de coût (C.7).
 - **Un plafond de sécurité sur le travail par pixel :** 4 096 itérations, toutes boucles
   imbriquées comprises. L'ordre de grandeur visé est le seuil du TDR (2 s par frame) sur un GPU
@@ -388,14 +387,11 @@ refusé parce que la machine qui l'écrit est modeste.
   1080p et 17 µs en 4K, au-dessus d'un fixe de 0,03 ms. Un effet léger coûte au plus 0,06 ms par
   frame en 1080p, un moyen 0,14 ms, un lourd 0,54 ms, 512 lectures 2,1 ms. Le détail est dans
   [rendering-performance.md](../technical-documentation/engineering/rendering-performance.md).
-- **Mesuré sur lavapipe** (le repli CPU de Linux, 16 threads) : environ 1,4 ms par lecture en
+- **Mesuré sur lavapipe** (le repli CPU, 16 threads) : environ 1,4 ms par lecture en
   1080p, 350 fois la RTX. Un effet léger y ajoute jusqu'à 11 ms à une frame qui en coûte 7,5 ;
   un lourd, 234 ms. L'ordre des paliers tient, mais sans GPU même un effet léger double le
   temps d'export.
-- **Mesuré sur un Apple M1** (GPU intégré, Metal, même banc) : environ 0,12 ms par lecture en
-  1080p et 0,5 ms en 4K, au-dessus d'un fixe de 0,3 ms. Un effet léger coûte au plus 1,3 ms par
-  frame en 1080p, un moyen 4,3 ms, un lourd 16 ms, 512 lectures 49 ms : trente fois la RTX. Les
-  lectures y dominent aussi : sans les `sin`/`cos` du banc, 128 lectures coûtent encore 10,5 ms.
+
 - **Le Radeon 610M** des mesures Linux reste à mesurer. La description de l'outil donnera les
   paliers en ms sur la RTX et sur le M1, pour que l'agent raisonne en temps et non en lectures.
 - **Rien n'est refusé au coût.** Le palier et sa recommandation reviennent à l'agent (E.3), qui
@@ -490,49 +486,46 @@ Il y a deux compilations, à deux moments :
 
 1. **À l'écriture.** Quand un outil pose ou change un code (`addEffect`,
    `setEffectDefinition`), le processus principal appelle `checkShaderEffect(code, params)` de l'addon.
-   - **La compilation est réelle,** pour le backend de la machine, en plus de la validation
-     naga. « Accepté » veut donc dire « se dessinera ».
-   - **Elle tourne sur le pool de libuv** (une `AsyncTask`) : la compilation Metal d'un code neuf
-     prend 120 ms, et jusqu'à 375 ms pour la première du processus. `runDocumentTool` attend la
-     réponse, puis la passe à l'exécuteur des outils, qui reste synchrone.
+   - **La validation va jusqu'au SPIR-V :** `check_for_agent` traduit l'effet par naga, comme
+     wgpu le fera. La compilation par le pilote Vulkan n'a lieu qu'à `set_scene`, faute de
+     device dans l'outil.
+   - **Elle tourne sur le pool de libuv** (une `AsyncTask`), hors du thread principal.
+     `runDocumentTool` attend la réponse, puis la passe à l'exécuteur des outils, qui reste synchrone.
    - **Le coût est estimé** depuis le code (C.7), sans rendu ni mesure sur la machine.
    - **L'erreur revient à l'agent** avec la ligne et la colonne de SON code.
 2. **À la pose de la scène** (`Compositor::set_scene`). Chaque code nouveau part compiler sur un
    thread de fond.
    - **La preview** saute l'effet le temps de la compilation, puis recompose la frame en pause
-     (`shader_fx_landed`). Environ 10 ms avec FXC ; avec Metal, 120 ms pour une source neuve et
-     jusqu'à 375 ms pour la première du processus (H.3).
+     (`shader_fx_landed`). Sur lavapipe, l'effet est prêt 18 ms après `set_scene` (H.2).
    - **L'export** attend le binaire, et ne rend jamais une frame sans son effet. C'est le mode
      par défaut du compositeur : seule la vue live le coupe.
 
 Le cache est en mémoire, par compositeur.
 - **La clé** est le hash de (contrat, layout des paramètres, code).
 - **L'éviction** est LRU au-delà de 64 entrées : un agent qui itère en crée une par version.
-- **Pas de cache disque en v1.** 10 ms par effet ne le justifient pas, et Metal comme Mesa gardent
-  déjà leur propre cache de shaders : sur le M1, une source déjà vue se recompile en 0,4 ms dans le
-  même processus, en 3 ms dans un autre. L'app ne passe d'ailleurs aujourd'hui aucun dossier
+- **Pas de cache disque en v1.** Quelques millisecondes par effet ne le justifient pas, et Mesa
+  garde déjà son propre cache de shaders. L'app ne passe d'ailleurs aujourd'hui aucun dossier
   inscriptible au natif : il faudrait une variable d'environnement sur le modèle de
   `OPENSCREEN_FONTS_DIR`.
 
-### D.5 Par plateforme
+### D.5 La passe wgpu
 
-Une seule source WGSL, traduite par naga au moment de compiler.
+Une seule source WGSL, donnée telle quelle à wgpu.
 
-| | Windows | macOS | Linux |
-|---|---|---|---|
-| Traduction | naga vers HLSL SM 5.0 | naga vers MSL | aucune : WGSL tel quel |
-| Compilation | `D3DCompile` (FXC) vers DXBC, puis `CreateVertexShader`/`CreatePixelShader` | `new_library_with_source`, puis `make_pipeline(…, Blend::Replace)` | `create_shader_module`, puis `create_render_pipeline` |
-| Thread de fond | naga et FXC (fait) | naga, bibliothèque et pipeline, sous `autoreleasepool` (fait) | module et pipeline (fait) |
-| Copie du RT | `CopySubresourceRegion` vers `ann_copy` (fait) | blit vers `ann_copy` dans le command buffer de la frame (fait) | `copy_texture_to_texture` vers le niveau 0 d'`ann_copy` (fait) |
-| Insertion | fin de `compose_frame` (fait) | fin de `compose_frame`, avant `submit` (fait) | `image` entre la passe caméra et l'ann-pass, `text` et `both` après (fait) |
-| Uniforms | `Map(WRITE_DISCARD)` (fait) | `set_fragment_bytes` (fait) | `create_buffer_init(UNIFORM)` par passe (fait) |
-| `footage()` | `fill_footage_copy`, liée en t4 | `fill_footage_copy`, liée en `texture(1)` | `encode_footage_copy`, binding 4 (une texture vide sinon) |
+| | |
+|---|---|
+| Compilation | `create_shader_module`, puis `create_render_pipeline` |
+| Thread de fond | module et pipeline |
+| Copie du RT | `copy_texture_to_texture` vers le niveau 0 d'`ann_copy` |
+| Insertion | `image` entre la passe caméra et l'ann-pass, `text` et `both` après |
+| Uniforms | `create_buffer_init(UNIFORM)` par passe |
+| `footage()` | `encode_footage_copy`, binding 4 (une texture vide sinon) |
 
 **`footage()` : la copie de l'enregistrement** (ajoutée le 25/10/2026)
 - **Pourquoi.** `frame()` porte l'image à la résolution de la sortie : un enregistrement montré
   plus petit que ses pixels y a perdu son détail, et un effet qui grossit (une loupe, une lentille)
   ne grossissait que du flou. C'est ce que seul le compositeur a, donc il entre au contrat (A.5).
-- **Comment.** Chaque backend peint la coupe du métrage (`content_cut`, le repère de
+- **Comment.** Le backend peint la coupe du métrage (`content_cut`, le repère de
   `fx_to_footage`) dans une cible RGBA à la résolution de la texture décodeur, bornée à 4 096 de
   côté (`shader_fx::footage_copy_px`), en UN draw du mode 0 : la même conversion YUV que l'écran
   dessiné, sur le modèle du remplissage de la pyramide de profondeur de champ.
@@ -542,28 +535,7 @@ Une seule source WGSL, traduite par naga au moment de compiler.
 - **Ce qu'elle ne contient pas.** Le curseur, la webcam et les annotations sont dessinés à part :
   un effet qui doit les montrer les lit dans `frame()`.
 
-**macOS en détail**
-- **Activer `msl-out`.** Le dépôt l'obtient aujourd'hui par unification des features de wgpu ; le
-  déclarer explicitement sous `cfg(target_os = "macos")`.
-- **Pas d'objet sampler.** Les shaders Metal du dépôt utilisent des `constexpr sampler` :
-  passer le sampler en `inline_samplers` de naga (`BindSamplerTarget::Inline`).
-- **Lier les bindings explicitement.** Remplir `per_entry_point_map` pour `fx_fs` : texture,
-  sampler, buffer. Sinon `fake_missing_bindings` émet `[[user(fake0)]]`, qui n'est pas du MSL
-  valide.
-- **Lire les noms de fonctions** dans `TranslationInfo.entry_point_names`.
-- **Le thread de fond.** `Device`, `Library` et `RenderPipelineState` de metal-rs sont `Send` et
-  `Sync`, et `live.rs` déplace déjà un `Gpu` vers un thread de préchargement.
-- **Pas de garde de boucle.** naga borne sinon chaque boucle par une lecture `volatile` à chaque
-  tour (`force_loop_bounding`). La validation a déjà prouvé que toute boucle finit (C.4) : la garde
-  coûtait 7 à 10 % de la passe sur le M1.
-- **Le calque des textes.** `draw_annotations` ouvre sa propre passe : elle prend désormais sa
-  cible, le RT ou le calque. Le calque est effacé dans une passe à part, puisque
-  `draw_annotations` n'en ouvre aucune quand rien n'est visible, puis posé sur le RT par
-  `pipeline_fs_tex` (« over » prémultiplié).
-- **La passe charge sa cible** au lieu de l'ignorer : un effet peut faire `discard`, et le pixel
-  doit alors rester celui de la composition.
-
-**Linux en détail**
+**En détail**
 - **Un bind group layout explicite,** jamais `layout: None`. Sinon un effet qui n'appelle pas
   `frame()`, ou ne lit pas `ctx`, perd ces bindings, et le bind group échoue à la validation.
 - **Le thread de fond.** `wgpu::Device` est `Send`, `Sync` et `Clone` : le pipeline peut se
@@ -572,16 +544,11 @@ Une seule source WGSL, traduite par naga au moment de compiler.
   wgpu fait paniquer. La pré-validation (`shader_fx::analyze`) en protège : naga 24, celui de
   wgpu 24, et le refus de tout binding que le prélude ne déclare pas. Si wgpu panique malgré tout,
   seul le thread de compilation meurt, et l'effet ne se dessine pas (D.6).
-- **« Accepté » sous Linux.** `check_for_agent` traduit l'effet en SPIR-V par naga, comme wgpu le
+- **« Accepté ».** `check_for_agent` traduit l'effet en SPIR-V par naga, comme wgpu le
   fera. La compilation par le pilote Vulkan n'a lieu qu'à `set_scene`, faute de device dans
   l'outil.
 - **Le calque des textes** est une texture RGBA8 transparente, posée sur le RT par la passe qui
   recopie déjà `accum` (`pipeline_copy`, « over » prémultiplié).
-
-**naga reste en 24.** À partir de la 25, sa sortie HLSL déclare les samplers dans un tas D3D12
-(`register(s0, space0)`), que FXC refuse en `ps_5_0` (erreur X3721). Le test
-`a_valid_effect_becomes_hlsl_that_d3d11_accepts` garde cette frontière : il doit passer avant tout
-bump de naga ou de wgpu.
 
 ### D.6 Un effet qui ne compile pas au rendu
 
@@ -783,8 +750,8 @@ BT.709 : 2,2 à 2,6 / 255, dans la région d'effet comme hors d'elle. C'est le b
 
 ### G.2 Un GPU qui ne répond plus
 
-Le seul vrai risque d'un code écrit par un agent est une boucle qui ne finit pas. Le TDR de
-Windows réinitialise alors le GPU, et l'app perd son device. Rien ne gère ce cas dans le dépôt :
+Le seul vrai risque d'un code écrit par un agent est une boucle qui ne finit pas. Le pilote
+réinitialise alors le GPU, et l'app perd son device. Rien ne gère ce cas dans le dépôt :
 le thread de rendu s'arrête sur son erreur (`fatal`, `live.rs`) et ne redémarre pas.
 
 La protection est statique, posée à la validation : la borne littérale de toute boucle et le
@@ -813,38 +780,16 @@ qu'on n'a pas écrit.
 - **Une cible `text`** ajoute un calque transparent et sa composition, seulement aux frames
   qu'elle couvre.
 
-### H.2 Mesuré par le spike (RTX 4070 Ti, D3D11)
+### H.2 Mesuré
 
-| Mesure | Résultat |
-|---|---|
-| Compilation (naga + FXC) d'un effet de 60 lignes | 10 ms, sur un thread de fond |
-| Passe d'un effet lourd, 1080p | +0,04 ms par frame |
-| Passe d'un effet lourd, 4K | +0,12 ms par frame |
-| Export de 180 frames en 1752×1080 : sans effet, avec effet, avec effet lourd | 520, 523 et 521 ms |
-| Preview en lecture, source à 30 i/s | 30 i/s avec et sans effet |
+Sur lavapipe (sous WSL, 16 threads) : effet prêt en 18 ms après `set_scene`, module et pipeline
+compris ; les paliers en C.7.
 
-Mesuré à la passe Linux (lavapipe sous WSL, 16 threads) : effet prêt en 18 ms après `set_scene`,
-module et pipeline compris ; les paliers en C.7.
-
-À mesurer à l'implémentation :
+À mesurer :
 - le Radeon 610M des mesures Linux.
 
-### H.3 Mesuré sur macOS (Apple M1, Metal)
-
-| Mesure | Résultat |
-|---|---|
-| Compilation (naga + Metal + pipeline) d'une source neuve, le ripple de C.6 | 120 ms en médiane, 160 à 375 ms pour la première du processus, sur le thread de fond |
-| Recompilation d'une source que Metal a déjà vue | 0,4 ms dans le même processus, 3 ms dans un autre |
-| `addEffect` accepté, compilation réelle comprise (CLI `mcp`) | 152 ms ; refusé à la ligne de l'agent en 6 ms |
-| Passe d'un effet de 1 lecture, 1080p et 4K | +0,41 ms et +1,2 ms par frame |
-| Passe d'un effet de 128 lectures, 1080p et 4K | +16 ms et +63 ms par frame |
-| Export de 180 frames en 1752×1080 : sans effet, ripple, effet lourd du spike | 2 469, 2 428 et 2 375 ms : dans le bruit, l'export est limité par l'encodeur |
-| Preview en lecture, source à 30 i/s | 29,7 i/s avec et sans effet |
-| Vue live contre MP4 (BT.709), image entière | 3,1 / 255 avec effet, 3,0 sans |
-| Vue live contre MP4, sur les pixels où l'effet agit | 13 à 16 / 255 avec effet, 14 à 16 sans effet sur les mêmes pixels : le bruit du codec sur des bords nets |
-
-La compilation, dix fois plus lente qu'avec FXC, reste hors du rendu. Elle tourne aussi à
-l'écriture (`checkShaderEffect`), d'où le pool de libuv plutôt que le thread principal (D.4).
+La compilation reste hors du rendu. La validation tourne aussi à l'écriture
+(`checkShaderEffect`), d'où le pool de libuv plutôt que le thread principal (D.4).
 
 Le détail est dans
 [rendering-performance.md](../technical-documentation/engineering/rendering-performance.md).
@@ -856,7 +801,7 @@ Le détail est dans
 | Niveau | Ce qu'il couvre |
 |---|---|
 | Rust, `shader_fx.rs` | Prélude et struct générée ; packer de paramètres contre les offsets de naga ; borne littérale et plafond d'itérations ; estimation du coût et paliers (boucles imbriquées, fonctions dépliées) ; erreurs aux lignes de l'agent ; sélection des régions (fenêtre, `underTrim`) ; `ctx.region` sur une pilule coupée. |
-| Rust, par backend | Une passe repeint la frame dans sa région et nulle part ailleurs ; les trois cibles (`text` laisse l'image intacte, `image` laisse les textes intacts) ; preview non bloquante puis `shader_fx_landed` ; effet cassé = frame intacte. Windows (fait), macOS (fait, sur le runner CI, avec en plus une vraie annotation entre une cible `image` et une cible `text`), Linux sur lavapipe. |
+| Rust, rendu | Une passe repeint la frame dans sa région et nulle part ailleurs ; les trois cibles (`text` laisse l'image intacte, `image` laisse les textes intacts) ; preview non bloquante puis `shader_fx_landed` ; effet cassé = frame intacte. Sur lavapipe. |
 | Rust, `frame_geometry.rs` | `ctx.clicks`, `ctx.footage`, `ctx.camera` en uv de sortie, sous zoom et sous tilt. |
 | TS, schéma | Parse, bornes des `values`, définition orpheline retirée, document ancien inchangé. |
 | TS, timeline | La région suit `moveClip`, `removeClip`, `replaceTimeline` et les trims (`timelineMap.test.ts`, `timeline.test.ts`). |
@@ -906,28 +851,26 @@ Le détail est dans
 Le spike n'est pas fusionné tel quel : les PR 1 et 2 reprennent son code, et il est stocké
 ailleurs (`legacyEditor`, sans ancre).
 
-1. **Contrat v1 et passe Windows (Rust).**
+1. **Contrat v1 (Rust).**
    - `shader_fx.rs` : struct `FxParams` générée et packer ; `ctx.region`, `ctx.clicks`,
      `ctx.footage`, `ctx.camera`, `fx_px`, `fx_hash` ; borne littérale des boucles et plafond
      d'itérations ; estimation du coût et paliers, calibrés en ms sur le GPU intégré de
      référence.
    - `check_shader_effect` compile pour le backend et rend le palier.
-   - `scene.rs` lit la nouvelle forme ; la passe Windows gère les trois cibles (calque de textes
+   - `scene.rs` lit la nouvelle forme ; la passe gère les trois cibles (calque de textes
      à part pour `text`) et l'éviction LRU.
 2. **Modèle de données et DSL (TS).**
    - Schéma (B.2) et `RegionKind` dans tout le pipeline (B.3) ;
    - outils (E.1), snapshot (E.2), projection de scène (B.5) ;
    - validateur branché sur le serveur MCP (E.6) ;
    - descriptions, consignes d'édition, ressource MCP du contrat, skill, `openscreen info`.
-3. **Passe macOS.** naga `msl-out`, samplers inline, bindings explicites, thread de fond, tests
-   sur le runner CI.
-4. **Passe Linux.** WGSL direct, bind group layout explicite, thread de fond, test lavapipe.
-5. **`getFrames` depuis le document.** Rendu de frames sans export quand celui-ci manque ou est
+3. **Passe de rendu (wgpu).** WGSL direct, bind group layout explicite, thread de fond, test lavapipe.
+4. **`getFrames` depuis le document.** Rendu de frames sans export quand celui-ci manque ou est
    périmé (E.4).
-6. **Interface.** Piste, inspecteur, copier-coller, i18n.
+5. **Interface.** Piste, inspecteur, copier-coller, i18n.
 
-La PR 2 dépend de la 1. Les PR 3, 4 et 5 dépendent de la 1 et peuvent avancer en parallèle. La
-PR 6 dépend de la 2.
+La PR 2 dépend de la 1. Les PR 3 et 4 dépendent de la 1 et peuvent avancer en parallèle. La
+PR 5 dépend de la 2.
 
 Chaque PR met à jour la documentation qu'elle rend fausse, dans le même changement :
 - `native-compositor.md` ;

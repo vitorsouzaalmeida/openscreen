@@ -1,17 +1,13 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { StrictMode } from "react";
 import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { nativeBridgeClient } from "@/native";
-import type { NativePlatform } from "@/native/contracts";
 import { TooltipProvider } from "../ui/tooltip";
 import {
 	HUD_BAR_BOTTOM,
 	HUD_EDGE_SLACK,
 	HUD_POPOVER_GAP,
-	HUD_POPOVER_MAX_HEIGHT,
 	HUD_STACK_GAP,
 	HUD_TOAST_WIDTH,
 	HUD_TOOLTIP_STACK_HEIGHT,
@@ -23,10 +19,12 @@ type SelectedSourceChangedListener = Parameters<
 	Window["electronAPI"]["onSelectedSourceChanged"]
 >[0];
 
-const platformState = vi.hoisted(() => ({ value: "darwin" as NativePlatform }));
-// A macOS whose ScreenCaptureKit captures the microphone, unless a test says otherwise.
-const systemVersionState = vi.hoisted(() => ({ value: "15.5" }));
-const linuxHelperAvailable = vi.hoisted(() => ({ value: true }));
+// What the capture helper answers. The X11 backend by default: it takes the source the app
+// picked, so the HUD keeps its source button. "pipewire" hands the choice to the portal.
+const captureState = vi.hoisted(() => ({
+	available: true,
+	backend: "x11" as "x11" | "pipewire",
+}));
 const resizeCallbacks = vi.hoisted(() => [] as Array<ResizeObserverCallback>);
 
 class StubResizeObserver {
@@ -75,17 +73,12 @@ const recorderState = vi.hoisted(() => ({
 		setSystemAudioEnabled: vi.fn(),
 		cursorCaptureMode: "editable-overlay",
 		setCursorCaptureMode: vi.fn(),
-		presenterOverlay: null as { active: boolean; cameraInterrupted: boolean } | null,
-		softwareEncoderFallbackNoticeVisible: false,
-		dismissSoftwareEncoderFallbackNotice: vi.fn(),
 		recordingPrefsLoaded: true,
 	},
 }));
 
-let hudCursorListeners: Array<(x: number, y: number) => void> = [];
 let selectedSourceChangedListeners: SelectedSourceChangedListener[] = [];
 let sourceSelectorClosedListeners: Array<() => void> = [];
-let lastPickedSourceName: string | null = null;
 
 vi.mock("../../hooks/useScreenRecorder", () => ({
 	useScreenRecorder: () => recorderState.value,
@@ -139,18 +132,6 @@ vi.mock("../../hooks/useCameraPreviewStream", () => ({
 	useCameraPreviewStream: () => ({ stream: null, error: null }),
 }));
 
-vi.mock("../../lib/requestCameraAccess", () => ({
-	requestCameraAccess: vi.fn(async () => ({ success: true, granted: true, status: "granted" })),
-}));
-
-vi.mock("@/native", () => ({
-	nativeBridgeClient: {
-		system: {
-			getPlatform: vi.fn(async () => platformState.value),
-		},
-	},
-}));
-
 const appInfoState = vi.hoisted(() => ({
 	value: { version: "1.9.6", canCheckForUpdates: true },
 }));
@@ -201,11 +182,6 @@ vi.mock("@/contexts/I18nContext", () => ({
 			"tooltips.closeApp": "Close App",
 			"tooltips.restartRecording": "Delete this recording and start a new one",
 			"tooltips.cancelRecording": "Stop and delete this recording",
-			"softwareEncoderFallback.title": "Switched to software encoding",
-			"softwareEncoderFallback.description":
-				"The default GPU encoder failed to start, so OpenScreen fell back to software H.264 encoding. Recording should continue as normal, but CPU usage may be higher.",
-			"softwareEncoderFallback.dismiss": "Got it",
-			"softwareEncoderFallback.dontShowAgain": "Don't show again",
 		};
 		const value = translations[key] ?? key;
 		if (!vars) return value;
@@ -249,32 +225,15 @@ function stubElectronAPI(getSelectedSource: Window["electronAPI"]["getSelectedSo
 		...window.electronAPI,
 		getSelectedSource,
 		openSourceSelector: vi.fn(async () => ({ opened: true })),
-		getLastPickedSource: vi.fn(async () => lastPickedSourceName),
-		// Follows the platform under test. Pinned to "darwin" before, which was
-		// invisible while only `nativeBridgeClient` was consulted for it — and
-		// silently wrong the moment anything read the platform through here.
-		getPlatform: vi.fn(() => platformState.value),
-		getSystemVersion: vi.fn(() => systemVersionState.value),
-		// Only the Linux tests read this; the helper being present is what hands
-		// source selection to the portal.
 		isNativeLinuxCaptureAvailable: vi.fn(async () => ({
 			success: true,
-			available: linuxHelperAvailable.value,
+			available: captureState.available,
+			backend: captureState.backend,
 		})),
 		getAppInfo: vi.fn(async () => appInfoState.value),
 		checkForUpdates: updateCheckMock,
 		setHudOverlaySize: vi.fn(),
 		setHudOverlayContent: vi.fn(),
-		setHudOverlayIgnoreMouseEvents: vi.fn(),
-		onHudOverlayCursor: vi.fn((callback) => {
-			hudCursorListeners.push(callback);
-			return () => {
-				hudCursorListeners = hudCursorListeners.filter((listener) => listener !== callback);
-			};
-		}),
-		beginHudOverlayDrag: vi.fn(),
-		dragHudOverlayTo: vi.fn(),
-		endHudOverlayDrag: vi.fn(),
 		hudOverlayHide: vi.fn(),
 		hudOverlayClose: vi.fn(),
 		setRecordingPrefs: vi.fn(async (prefs) => prefs),
@@ -335,9 +294,6 @@ function resetLaunchMocks() {
 	recorderState.value.systemAudioEnabled = false;
 	recorderState.value.setSystemAudioEnabled.mockClear();
 	recorderState.value.setCursorCaptureMode.mockClear();
-	recorderState.value.softwareEncoderFallbackNoticeVisible = false;
-	recorderState.value.dismissSoftwareEncoderFallbackNotice.mockClear();
-	recorderState.value.presenterOverlay = null;
 	recorderState.value.recording = false;
 	recorderState.value.canPauseRecording = false;
 	recorderState.value.microphoneEnabled = false;
@@ -350,16 +306,11 @@ function resetLaunchMocks() {
 	cameraDevicesState.devices = [];
 	micDevicesState.value = [];
 	micDevicesState.enabled = undefined;
-	systemVersionState.value = "15.5";
 	audioLevelMeter.call.mockClear();
-	hudCursorListeners = [];
 	selectedSourceChangedListeners = [];
 	sourceSelectorClosedListeners = [];
-	lastPickedSourceName = null;
-	linuxHelperAvailable.value = true;
-	vi.mocked(nativeBridgeClient.system.getPlatform).mockImplementation(
-		async () => platformState.value,
-	);
+	captureState.available = true;
+	captureState.backend = "x11";
 	appInfoState.value = { version: "1.9.6", canCheckForUpdates: true };
 	updateCheckMock.mockReset();
 	updateCheckMock.mockResolvedValue(undefined);
@@ -368,7 +319,6 @@ function resetLaunchMocks() {
 
 describe("LaunchWindow record button", () => {
 	beforeEach(() => {
-		platformState.value = "darwin";
 		resetLaunchMocks();
 	});
 
@@ -414,50 +364,6 @@ describe("LaunchWindow record button", () => {
 		);
 	});
 
-	it("names the last pick in Apple's picker without treating it as selected", async () => {
-		lastPickedSourceName = "Studio Display";
-		renderLaunchWindow();
-
-		const sourceButton = screen.getByTestId("launch-source-selector-button");
-		await waitFor(() => expect(sourceButton).toHaveTextContent("Studio Display"));
-		expect(sourceButton).toHaveAttribute("data-remembered", "true");
-		// Nothing is live, so Record still asks first and only records once a source is chosen.
-		expect(screen.getByTestId("launch-record-button")).toHaveAttribute(
-			"aria-label",
-			"Please select a source to record",
-		);
-		fireEvent.click(screen.getByTestId("launch-record-button"));
-		await waitFor(() => expect(window.electronAPI.openSourceSelector).toHaveBeenCalledTimes(1));
-		expect(recorderState.value.toggleRecording).not.toHaveBeenCalled();
-	});
-
-	it("shows a live pick in place of the remembered name, and the name again once it is gone", async () => {
-		lastPickedSourceName = "Studio Display";
-		renderLaunchWindow();
-		await waitForSourceSelectionSubscription();
-		const sourceButton = screen.getByTestId("launch-source-selector-button");
-		await waitFor(() => expect(sourceButton).toHaveTextContent("Studio Display"));
-
-		emitSelectedSourceChanged(displayOneSource);
-		await waitFor(() => expect(sourceButton).toHaveTextContent("Display 1"));
-		expect(sourceButton).not.toHaveAttribute("data-remembered");
-
-		act(() => {
-			selectedSourceChangedListeners.forEach((listener) => listener(null));
-		});
-		await waitFor(() => expect(sourceButton).toHaveTextContent("Studio Display"));
-		expect(sourceButton).toHaveAttribute("data-remembered", "true");
-	});
-
-	it("keeps the default name when nothing was picked before", async () => {
-		renderLaunchWindow();
-
-		const sourceButton = screen.getByTestId("launch-source-selector-button");
-		await waitFor(() => expect(window.electronAPI.getLastPickedSource).toHaveBeenCalled());
-		expect(sourceButton).toHaveTextContent("Screen");
-		expect(sourceButton).not.toHaveAttribute("data-remembered");
-	});
-
 	it("does not record after manual source selection", async () => {
 		renderLaunchWindow();
 		await waitForSourceSelectionSubscription();
@@ -475,7 +381,7 @@ describe("LaunchWindow record button", () => {
 
 	it("names the idle HUD icon controls for assistive technology", async () => {
 		renderLaunchWindow();
-		await screen.findByTestId("launch-record-button");
+		await screen.findByTestId("launch-cursor-mode-button");
 
 		expect(screen.getByTestId("launch-system-audio-button")).toHaveAttribute(
 			"aria-label",
@@ -708,11 +614,10 @@ describe("LaunchWindow record button", () => {
 		}
 	});
 
-	// Chromium records the pointer itself on these platforms once the native helper is missing,
-	// so the toggle would change nothing. An option that changes nothing is not shown.
+	// Chromium records the pointer itself once the native helper is missing, so the toggle
+	// would change nothing. An option that changes nothing is not shown.
 	it("hides the cursor toggle when capture falls back to the browser", async () => {
-		platformState.value = "linux";
-		linuxHelperAvailable.value = false;
+		captureState.available = false;
 		recorderState.value.cursorCaptureMode = "system";
 		renderLaunchWindow();
 
@@ -728,17 +633,15 @@ describe("LaunchWindow record button", () => {
 	});
 
 	it("shows the cursor toggle once the native helper is confirmed", async () => {
-		platformState.value = "linux";
-		linuxHelperAvailable.value = true;
+		captureState.backend = "pipewire";
 		renderLaunchWindow();
 
 		expect(await screen.findByTestId("launch-cursor-mode-button")).toBeInTheDocument();
 	});
 
-	it("offers Notes on Linux, which opens the Notes window", async () => {
-		platformState.value = "linux";
+	it("offers Notes, which opens the Notes window", async () => {
 		renderLaunchWindow();
-		// The cursor toggle waits for the platform answer, so Notes is checked after it.
+		// The cursor toggle waits for the helper's answer, so Notes is checked after it.
 		await screen.findByTestId("launch-cursor-mode-button");
 
 		const notes = screen.getByRole("button", { name: "Open Notes: text to read while you record" });
@@ -747,32 +650,25 @@ describe("LaunchWindow record button", () => {
 	});
 
 	it("waits for the native helper's answer before offering the cursor toggle", async () => {
-		platformState.value = "darwin";
 		let answer: (value: { success: boolean; available: boolean }) => void = () => undefined;
-		window.electronAPI.isNativeMacCaptureAvailable = vi.fn(
-			() =>
-				new Promise<{ success: boolean; available: boolean }>((resolve) => {
-					answer = resolve;
-				}),
-		) as unknown as Window["electronAPI"]["isNativeMacCaptureAvailable"];
+		const pending = new Promise<{ success: boolean; available: boolean }>((resolve) => {
+			answer = resolve;
+		});
+		window.electronAPI.isNativeLinuxCaptureAvailable = vi.fn(
+			() => pending,
+		) as unknown as Window["electronAPI"]["isNativeLinuxCaptureAvailable"];
 
-		try {
-			renderLaunchWindow();
+		renderLaunchWindow();
 
-			await waitFor(() =>
-				expect(window.electronAPI.isNativeMacCaptureAvailable).toHaveBeenCalled(),
-			);
-			expect(screen.queryByTestId("launch-cursor-mode-button")).toBeNull();
+		await waitFor(() =>
+			expect(window.electronAPI.isNativeLinuxCaptureAvailable).toHaveBeenCalled(),
+		);
+		expect(screen.queryByTestId("launch-cursor-mode-button")).toBeNull();
 
-			await act(async () => {
-				answer({ success: true, available: true });
-			});
-			expect(screen.getByTestId("launch-cursor-mode-button")).toBeInTheDocument();
-		} finally {
-			// `stubElectronAPI` spreads the previous object, so a leftover probe would keep every
-			// later macOS test waiting for an answer that never comes.
-			Reflect.deleteProperty(window.electronAPI, "isNativeMacCaptureAvailable");
-		}
+		await act(async () => {
+			answer({ success: true, available: true });
+		});
+		expect(screen.getByTestId("launch-cursor-mode-button")).toBeInTheDocument();
 	});
 
 	// Cancel and restart have no confirmation, so the tooltip is the only place the loss can be said.
@@ -1004,115 +900,12 @@ describe("LaunchWindow record button", () => {
 		expect(firstToggle).not.toHaveBeenCalled();
 	});
 
-	// The #385 regression, and #266 before it. A HUD that has gone click-through
-	// receives no pointer event of any kind, so every DOM route back — pointerenter,
-	// pointerdown, pointermove — is unreachable by construction. This test therefore
-	// fires NO pointer events at all: it delivers only the cursor position the main
-	// process pushes, which is the one signal that survives input-transparency, and
-	// requires that to be enough to make the bar clickable again.
-	it("leaves click-through on a pushed cursor position alone, with no pointer event", async () => {
-		platformState.value = "win32";
-
-		renderLaunchWindow();
-
-		await waitFor(() => {
-			expect(window.electronAPI.setHudOverlayIgnoreMouseEvents).toHaveBeenLastCalledWith(true);
-		});
-		expect(hudCursorListeners).not.toHaveLength(0);
-
-		// jsdom has no layout and does not implement elementFromPoint at all, so it is
-		// defined here to return what each point resolves to in a browser. The assertion
-		// is that the pushed cursor drives the hit test, not that jsdom can hit-test.
-		const bar = document.querySelector("[data-hud-interactive='true']");
-		expect(bar).not.toBeNull();
-		const elementFromPoint = vi.fn((_x: number, _y: number): Element | null => document.body);
-		Object.defineProperty(document, "elementFromPoint", {
-			value: elementFromPoint,
-			configurable: true,
-		});
-		const setIgnore = vi.mocked(window.electronAPI.setHudOverlayIgnoreMouseEvents);
-
-		try {
-			// The transparent reserve goes FIRST, while the window is still click-through.
-			// Do it after the bar has claimed input back and the assertion is vacuous: the
-			// renderer dedupes, so a point that wrongly enabled input would send no IPC at
-			// all and "still false" would hold either way. Here a wrong answer is an IPC.
-			setIgnore.mockClear();
-			for (const listener of hudCursorListeners) listener(10, 10);
-			expect(setIgnore).not.toHaveBeenCalled();
-
-			// And the bar hands input back.
-			elementFromPoint.mockReturnValue(bar);
-			for (const listener of hudCursorListeners) listener(410, 540);
-
-			expect(elementFromPoint).toHaveBeenCalledWith(410, 540);
-			expect(setIgnore).toHaveBeenCalledWith(false);
-		} finally {
-			Reflect.deleteProperty(document, "elementFromPoint");
-		}
-	});
-
-	// The mount effect's cleanup used to send `ignore=false` straight down the
-	// bridge, bypassing the wrapper that owns `hudIgnoreMouseEventsRef`. That left
-	// the mirror claiming the HUD was click-through while the main process had just
-	// been told the opposite, and the next run then deduped against the stale value
-	// and sent nothing at all — so the HUD stayed interactive with no way for the
-	// renderer to ask again. StrictMode runs mount → cleanup → mount on every mount,
-	// which makes dev the one environment where the click-through path never ran.
-	it("keeps the main process and the renderer's mirror in step across a remount", async () => {
-		platformState.value = "win32";
-
-		render(
-			<StrictMode>
-				<TooltipProvider>
-					<LaunchWindow />
-				</TooltipProvider>
-			</StrictMode>,
-		);
-
-		// The whole sequence, not its tail: because the wrapper dedupes, a cleanup
-		// that is deleted outright and a cleanup that asks for the wrong value both
-		// collapse to a lone [true] and would satisfy an assertion on the last call.
-		// Only mount → hand input back → mount again distinguishes the three.
-		await waitFor(() => {
-			expect(vi.mocked(window.electronAPI.setHudOverlayIgnoreMouseEvents).mock.calls).toEqual([
-				[true],
-				[false],
-				[true],
-			]);
-		});
-	});
-
-	it("unsubscribes from the pushed cursor when the HUD unmounts", async () => {
-		platformState.value = "win32";
-
-		const { unmount } = renderLaunchWindow();
-
-		await waitFor(() => {
-			expect(hudCursorListeners).not.toHaveLength(0);
-		});
-
-		unmount();
-
-		expect(hudCursorListeners).toHaveLength(0);
-	});
-
-	it("keeps the HUD interactive on Linux so the drag handle can receive pointer events", async () => {
-		platformState.value = "linux";
-
-		renderLaunchWindow();
-
-		await waitFor(() => {
-			expect(window.electronAPI.setHudOverlayIgnoreMouseEvents).toHaveBeenLastCalledWith(false);
-		});
-	});
-
 	// The ScreenCast portal has no parameter naming a source, so nothing this
 	// picker returned could ever reach the capture — it only raised a second
-	// portal dialog whose grant was discarded. On Linux the compositor's own
-	// picker, shown when recording starts, is the only thing that decides.
-	it("hides the in-app source button on Linux", async () => {
-		platformState.value = "linux";
+	// portal dialog whose grant was discarded. The compositor's own picker,
+	// shown when recording starts, is the only thing that decides.
+	it("hides the in-app source button when the portal owns the source", async () => {
+		captureState.backend = "pipewire";
 
 		renderLaunchWindow();
 
@@ -1123,8 +916,8 @@ describe("LaunchWindow record button", () => {
 		});
 	});
 
-	it("records straight away on Linux instead of demanding a source that cannot be selected", async () => {
-		platformState.value = "linux";
+	it("records straight away instead of demanding a source that cannot be selected", async () => {
+		captureState.backend = "pipewire";
 
 		renderLaunchWindow();
 
@@ -1150,9 +943,8 @@ describe("LaunchWindow record button", () => {
 	 * DOES consume a source id. Hiding the picker there would leave no way to
 	 * start a recording at all.
 	 */
-	it("keeps the in-app source button on Linux when the native helper is missing", async () => {
-		platformState.value = "linux";
-		linuxHelperAvailable.value = false;
+	it("keeps the in-app source button when the native helper is missing", async () => {
+		captureState.available = false;
 
 		renderLaunchWindow();
 
@@ -1165,16 +957,15 @@ describe("LaunchWindow record button", () => {
 
 	/**
 	 * `portalOwnsSource` is resolved over IPC, so for a moment after mount it
-	 * still reads false on Linux. A Record click landing in that window opened a
+	 * still reads false. A Record click landing in that window opened a
 	 * selector the main process refuses — and the click used to be swallowed,
 	 * doing nothing at all. The refusal is authoritative and answers immediately,
 	 * so it starts the recording instead.
 	 */
 	it("records when the picker refuses because the portal owns the choice", async () => {
-		platformState.value = "linux";
 		// Forces the click down the open-the-selector path, as an unresolved
 		// portal check does.
-		linuxHelperAvailable.value = false;
+		captureState.available = false;
 		window.electronAPI.openSourceSelector = vi.fn(async () => ({
 			opened: false,
 			reason: "portal-owns-selection",
@@ -1188,8 +979,8 @@ describe("LaunchWindow record button", () => {
 		});
 	});
 
-	it("does not name a source while recording on Linux", async () => {
-		platformState.value = "linux";
+	it("does not name a source while recording a portal take", async () => {
+		captureState.backend = "pipewire";
 		recorderState.value.recording = true;
 
 		renderLaunchWindow();
@@ -1226,16 +1017,23 @@ async function flushResizeObservers() {
 	});
 }
 
-function lastRequestedHudSize(): [number, number] {
+type HudRect = { x: number; y: number; width: number; height: number };
+
+/** The last size asked of the main process, and the content rect sent with it. */
+function lastRequestedHud(): [number, number, HudRect] {
 	const sizeMock = window.electronAPI.setHudOverlaySize as unknown as {
-		mock: { calls: Array<[number, number]> };
+		mock: { calls: Array<[number, number, HudRect]> };
 	};
 	return sizeMock.mock.calls[sizeMock.mock.calls.length - 1];
 }
 
+function lastRequestedHudSize(): [number, number] {
+	const [width, height] = lastRequestedHud();
+	return [width, height];
+}
+
 describe("LaunchWindow overlay sizing", () => {
 	beforeEach(() => {
-		platformState.value = "darwin";
 		resetLaunchMocks();
 		resizeCallbacks.length = 0;
 		vi.stubGlobal("ResizeObserver", CapturingResizeObserver);
@@ -1246,29 +1044,7 @@ describe("LaunchWindow overlay sizing", () => {
 		vi.unstubAllGlobals();
 	});
 
-	it("reserves room for a popover before one is ever opened", async () => {
-		renderLaunchWindow();
-
-		const bar = (await screen.findByTestId("hud-drag-handle")).closest(
-			"[data-tray-layout]",
-		) as HTMLElement;
-		stubBox(bar, 400, 56);
-		await flushResizeObservers();
-
-		await waitFor(() => {
-			expect(window.electronAPI.setHudOverlaySize).toHaveBeenCalled();
-		});
-
-		const [, height] = lastRequestedHudSize();
-		// The window is already tall enough for a full-height popover, so opening one
-		// costs no native resize -- that is what stops the HUD jumping on first open.
-		expect(height).toBeGreaterThanOrEqual(
-			HUD_BAR_BOTTOM + 56 + HUD_POPOVER_GAP + HUD_POPOVER_MAX_HEIGHT,
-		);
-	});
-
-	it("grants the bar no growth reserve on Linux", async () => {
-		platformState.value = "linux";
+	it("grants the bar no growth reserve", async () => {
 		renderLaunchWindow();
 
 		const bar = (await screen.findByTestId("hud-drag-handle")).closest(
@@ -1282,7 +1058,7 @@ describe("LaunchWindow overlay sizing", () => {
 		});
 
 		const [width, height] = lastRequestedHudSize();
-		// The bar plus the edge slack, and nothing more: on Linux the HUD is not
+		// The bar plus the edge slack, and nothing more: the HUD is not
 		// click-through, so extra width is a transparent dead zone around the bar.
 		expect(width).toBe(400 + HUD_EDGE_SLACK * 2);
 		// The height keeps room for the tallest tooltip (portalled, so never measured)
@@ -1290,8 +1066,7 @@ describe("LaunchWindow overlay sizing", () => {
 		expect(height).toBe(HUD_BAR_BOTTOM + 56 + HUD_TOOLTIP_STACK_HEIGHT + HUD_EDGE_SLACK);
 	});
 
-	it("shrinks back to the bar on Linux once a wider bar narrows", async () => {
-		platformState.value = "linux";
+	it("shrinks back to the bar once a wider bar narrows", async () => {
 		renderLaunchWindow();
 
 		const bar = (await screen.findByTestId("hud-drag-handle")).closest(
@@ -1310,8 +1085,7 @@ describe("LaunchWindow overlay sizing", () => {
 		expect(lastRequestedHudSize()[0]).toBe(400 + HUD_EDGE_SLACK * 2);
 	});
 
-	it("grows for an open panel on Linux and shrinks back once it closes", async () => {
-		platformState.value = "linux";
+	it("grows for an open panel and shrinks back once it closes", async () => {
 		renderLaunchWindow();
 
 		const bar = (await screen.findByTestId("hud-drag-handle")).closest(
@@ -1335,8 +1109,7 @@ describe("LaunchWindow overlay sizing", () => {
 		expect(lastRequestedHudSize()[1]).toBe(collapsed);
 	});
 
-	it("counts a toast in the Linux window height and gives the room back", async () => {
-		platformState.value = "linux";
+	it("counts a toast in the window height and gives the room back", async () => {
 		renderLaunchWindow();
 
 		const bar = (await screen.findByTestId("hud-drag-handle")).closest(
@@ -1369,7 +1142,7 @@ describe("LaunchWindow overlay sizing", () => {
 		});
 	});
 
-	it("reclaims the overlay once the content drops well below what was granted", async () => {
+	it("reclaims the overlay once the content shrinks", async () => {
 		renderLaunchWindow();
 
 		const bar = (await screen.findByTestId("hud-drag-handle")).closest(
@@ -1387,38 +1160,6 @@ describe("LaunchWindow overlay sizing", () => {
 		const [width, height] = lastRequestedHudSize();
 		expect(width).toBeLessThan(inflatedWidth);
 		expect(height).toBeLessThan(inflatedHeight);
-	});
-
-	it("does not resize the overlay when the device-settings panel opens", async () => {
-		renderLaunchWindow();
-
-		const bar = (await screen.findByTestId("hud-drag-handle")).closest(
-			"[data-tray-layout]",
-		) as HTMLElement;
-		stubBox(bar, 400, 56);
-		await flushResizeObservers();
-
-		const sizeMock = window.electronAPI.setHudOverlaySize as unknown as {
-			mockClear: () => void;
-		};
-		sizeMock.mockClear();
-
-		// The panel is the tallest floating surface, so the window reserves room for
-		// it up front. Growing on open would shift the bottom-anchored stack and
-		// show up as position judder — the exact thing the reserve model prevents.
-		fireEvent.click(screen.getByTestId("launch-device-settings-button"));
-		await screen.findByTestId("hud-device-settings");
-		await flushResizeObservers();
-
-		expect(window.electronAPI.setHudOverlaySize).not.toHaveBeenCalled();
-
-		fireEvent.click(screen.getByTestId("launch-device-settings-button"));
-		await waitFor(() => {
-			expect(screen.queryByTestId("hud-device-settings")).not.toBeInTheDocument();
-		});
-		await flushResizeObservers();
-
-		expect(window.electronAPI.setHudOverlaySize).not.toHaveBeenCalled();
 	});
 
 	it("reports an opened popover as part of the rect kept on screen", async () => {
@@ -1442,13 +1183,8 @@ describe("LaunchWindow overlay sizing", () => {
 		// window. The reported position must come from the allocation, not the
 		// measurement: a measured one can belong to a viewport the main process has
 		// already resized, and anchoring the next layout flip on it walks the bar (#951).
-		const sizeCalls = (
-			window.electronAPI.setHudOverlaySize as unknown as {
-				mock: { calls: [number, number, unknown][] };
-			}
-		).mock.calls;
-		const [allocatedWidth, allocatedHeight] = sizeCalls[sizeCalls.length - 1];
-		expect(window.electronAPI.setHudOverlayContent).toHaveBeenLastCalledWith({
+		const [allocatedWidth, allocatedHeight, content] = lastRequestedHud();
+		expect(content).toEqual({
 			x: (allocatedWidth - 400) / 2,
 			y: allocatedHeight - HUD_BAR_BOTTOM - stackHeight,
 			width: 400,
@@ -1456,9 +1192,8 @@ describe("LaunchWindow overlay sizing", () => {
 		});
 	});
 
-	it("keeps a tall tray below a Linux display whose whole height is reported free (Wayland)", async () => {
+	it("keeps a tall tray below a display whose whole height is reported free (Wayland)", async () => {
 		// What Chromium reports on GNOME Wayland: no panels at all, top bar and dock included.
-		platformState.value = "linux";
 		Object.defineProperty(window.screen, "height", { value: 1080, configurable: true });
 		Object.defineProperty(window.screen, "availHeight", { value: 1080, configurable: true });
 		try {
@@ -1481,37 +1216,10 @@ describe("LaunchWindow overlay sizing", () => {
 			Reflect.deleteProperty(window.screen, "availHeight");
 		}
 	});
-
-	it("grows the HUD overlay tall enough to fit a notice", async () => {
-		recorderState.value.softwareEncoderFallbackNoticeVisible = true;
-
-		renderLaunchWindow();
-
-		expect(await screen.findByText("Switched to software encoding")).toBeInTheDocument();
-
-		const bar = (await screen.findByTestId("hud-drag-handle")).closest(
-			"[data-tray-layout]",
-		) as HTMLElement;
-		stubBox(bar, 400, 56);
-		const noticeHeight = 130;
-		stubBox(screen.getByTestId("hud-notice-column"), 360, noticeHeight);
-		await flushResizeObservers();
-
-		await waitFor(() => {
-			expect(window.electronAPI.setHudOverlaySize).toHaveBeenCalled();
-		});
-
-		const [, height] = lastRequestedHudSize();
-		// Bar + popover reserve + the notice stacked above it, all of it on screen.
-		expect(height).toBeGreaterThanOrEqual(
-			HUD_BAR_BOTTOM + 56 + HUD_POPOVER_GAP + HUD_POPOVER_MAX_HEIGHT + noticeHeight,
-		);
-	});
 });
 
 describe("LaunchWindow popover dismissal", () => {
 	beforeEach(() => {
-		platformState.value = "darwin";
 		resetLaunchMocks();
 	});
 
@@ -1555,8 +1263,8 @@ describe("LaunchWindow popover dismissal", () => {
 		renderLaunchWindow();
 		await openDeviceSettings();
 
-		// The HUD window is mostly empty reserve above the bar; a press there is a
-		// real DOM pointerdown on the root, and it has to dismiss.
+		// A press on the window's transparent margin is a real DOM pointerdown on
+		// the root, and it has to dismiss.
 		fireEvent.pointerDown(document.body);
 
 		await waitFor(() => {
@@ -1600,7 +1308,6 @@ describe("LaunchWindow popover dismissal", () => {
 
 describe("LaunchWindow device buttons", () => {
 	beforeEach(() => {
-		platformState.value = "darwin";
 		resetLaunchMocks();
 	});
 
@@ -1620,8 +1327,8 @@ describe("LaunchWindow device buttons", () => {
 		expect(screen.queryByTestId("hud-device-settings")).not.toBeInTheDocument();
 	});
 
-	// The camera toggle refuses a camera the OS does not list (#967); the microphone let a Mac
-	// with no input turn it on, and the take after a Restart never started (#995).
+	// The camera toggle refuses a camera the OS does not list (#967); the microphone let a
+	// machine with no input turn it on, and the take after a Restart never started (#995).
 	it("keeps the microphone off, and never stores it on, when the OS lists no input (#995)", async () => {
 		Object.defineProperty(navigator, "mediaDevices", {
 			configurable: true,
@@ -1840,7 +1547,6 @@ describe("LaunchWindow device buttons", () => {
 
 describe("LaunchWindow device settings", () => {
 	beforeEach(() => {
-		platformState.value = "darwin";
 		resetLaunchMocks();
 	});
 
@@ -1916,8 +1622,8 @@ describe("LaunchWindow device settings", () => {
 	});
 
 	// Changing the capture resolution re-runs the webcam acquisition effect, whose cleanup stops
-	// every track of the live stream — the same stream the browser, macOS and Linux paths hand to
-	// the webcam MediaRecorder. Mid-take that ends the camera partway through, without a word.
+	// every track of the live stream — the same stream the take hands to the webcam
+	// MediaRecorder. Mid-take that ends the camera partway through, without a word.
 	it("ignores a camera quality change made in a panel left open by a recording", async () => {
 		cameraDevicesState.devices = [{ deviceId: "cam-1", label: "Logitech BRIO" }];
 		const { rerender } = renderLaunchWindow();
@@ -1962,7 +1668,7 @@ describe("LaunchWindow device settings", () => {
 		expect(updateCheckMock).toHaveBeenCalledTimes(1);
 	});
 
-	// A Microsoft Store, Flathub, Snap or Nix copy is kept current by its package manager, and
+	// A Flathub, Snap or Nix copy is kept current by its package manager, and
 	// pointing its user at a GitHub download starts a second, parallel install that then drifts
 	// forever. The version still shows — it is the answer to "what am I running?", not an offer.
 	it("offers no update check where a package manager owns the update", async () => {
@@ -2008,190 +1714,12 @@ describe("LaunchWindow device settings", () => {
 	});
 });
 
-// ScreenCaptureKit captures the microphone from macOS 15 only; on 13 and 14 every take
-// came out without the voice, and without a word (#700).
-describe("LaunchWindow microphone before macOS 15", () => {
-	beforeEach(() => {
-		platformState.value = "darwin";
-		resetLaunchMocks();
-		micDevicesState.value = [{ deviceId: "mic-a", label: "Mic A", groupId: "g" }];
-	});
-
-	afterEach(() => {
-		cleanup();
-		vi.unstubAllGlobals();
-	});
-
-	async function openDeviceSettings() {
-		renderLaunchWindow();
-		fireEvent.click(await screen.findByTestId("launch-device-settings-button"));
-		return screen.findByTestId("hud-device-settings");
-	}
-
-	it("offers no microphone on macOS 14: no button, no picker, no meter", async () => {
-		systemVersionState.value = "14.6.1";
-
-		const panel = await openDeviceSettings();
-
-		expect(screen.queryByTestId("launch-microphone-button")).toBeNull();
-		expect(within(panel).queryByText("Input device")).toBeNull();
-		expect(within(panel).queryByRole("menuitemradio", { name: /Mic A/ })).toBeNull();
-		// Nothing asks for the microphone: enumerating it is what raises the prompt.
-		expect(micDevicesState.enabled).toBe(false);
-		expect(audioLevelMeter.call).toHaveBeenLastCalledWith(
-			expect.objectContaining({ enabled: false }),
-		);
-		expect(screen.getByTestId("launch-webcam-button")).toBeInTheDocument();
-	});
-
-	it("offers it from macOS 15", async () => {
-		systemVersionState.value = "15.0";
-
-		const panel = await openDeviceSettings();
-
-		expect(screen.getByTestId("launch-microphone-button")).toBeInTheDocument();
-		expect(within(panel).getByText("Input device")).toBeInTheDocument();
-		expect(within(panel).getByRole("menuitemradio", { name: /Mic A/ })).toBeInTheDocument();
-		expect(micDevicesState.enabled).toBe(true);
-	});
-});
-
-describe("LaunchWindow HUD drag", () => {
-	beforeEach(() => {
-		platformState.value = "darwin";
-		resetLaunchMocks();
-		resizeCallbacks.length = 0;
-		vi.stubGlobal("ResizeObserver", CapturingResizeObserver);
-		// jsdom doesn't implement the Pointer Capture API; stub it so the drag handlers
-		// (which call set/has/releasePointerCapture) don't throw.
-		HTMLElement.prototype.setPointerCapture = vi.fn();
-		HTMLElement.prototype.hasPointerCapture = vi.fn(() => true);
-		HTMLElement.prototype.releasePointerCapture = vi.fn();
-	});
-
-	afterEach(() => {
-		cleanup();
-		vi.unstubAllGlobals();
-	});
-
-	it("sends the pointer's total travel, not per-frame deltas", async () => {
-		renderLaunchWindow();
-
-		const dragHandle = await screen.findByTestId("hud-drag-handle");
-
-		fireEvent.pointerDown(dragHandle, { screenX: 100, screenY: 100 });
-		expect(window.electronAPI.beginHudOverlayDrag).toHaveBeenCalledTimes(1);
-
-		fireEvent.pointerMove(dragHandle, { screenX: 140, screenY: 130 });
-		fireEvent.pointerMove(dragHandle, { screenX: 150, screenY: 140 });
-
-		// Absolute offsets from the drag origin: the main process applies them to the
-		// position it pinned at pointerdown, so nothing accumulates or drifts.
-		expect(window.electronAPI.dragHudOverlayTo).toHaveBeenNthCalledWith(1, 40, 30);
-		expect(window.electronAPI.dragHudOverlayTo).toHaveBeenNthCalledWith(2, 50, 40);
-
-		fireEvent.pointerUp(dragHandle, { screenX: 150, screenY: 140 });
-		expect(window.electronAPI.endHudOverlayDrag).toHaveBeenCalledTimes(1);
-	});
-
-	it("suppresses ResizeObserver-driven measurement while dragging, and measures once on release", async () => {
-		renderLaunchWindow();
-
-		const dragHandle = await screen.findByTestId("hud-drag-handle");
-
-		// A bar wide enough that it genuinely outgrows the reserved window width, so a
-		// measurement would produce a `setHudOverlaySize` call if it weren't suppressed.
-		const bar = dragHandle.closest("[data-tray-layout]") as HTMLElement;
-		stubBox(bar, 900, 56);
-
-		const sizeMock = window.electronAPI.setHudOverlaySize as unknown as {
-			mockClear: () => void;
-		};
-		sizeMock.mockClear();
-
-		fireEvent.pointerDown(dragHandle, { screenX: 100, screenY: 100 });
-
-		await flushResizeObservers();
-		expect(window.electronAPI.setHudOverlaySize).not.toHaveBeenCalled();
-
-		fireEvent.pointerMove(dragHandle, { screenX: 140, screenY: 130 });
-		fireEvent.pointerUp(dragHandle, { screenX: 140, screenY: 130 });
-
-		// Content is re-measured once the drag ends, so a real size change made mid-drag
-		// still gets picked up promptly.
-		await waitFor(() => {
-			expect(window.electronAPI.setHudOverlaySize).toHaveBeenCalled();
-		});
-	});
-});
-
-describe("LaunchWindow software encoder fallback notice", () => {
-	beforeEach(() => {
-		platformState.value = "darwin";
-		resetLaunchMocks();
-	});
-
-	afterEach(() => {
-		cleanup();
-		vi.unstubAllGlobals();
-	});
-
-	it("stays hidden while the recorder reports no fallback", () => {
-		renderLaunchWindow();
-
-		expect(screen.queryByText("Switched to software encoding")).not.toBeInTheDocument();
-	});
-
-	it("shows the notice when the recorder reports a software fallback", async () => {
-		recorderState.value.softwareEncoderFallbackNoticeVisible = true;
-
-		renderLaunchWindow();
-
-		expect(await screen.findByText("Switched to software encoding")).toBeInTheDocument();
-		expect(screen.getByText(/fell back to software H\.264 encoding/)).toBeInTheDocument();
-	});
-
-	it("dismisses the notice without persisting when Got it is clicked", async () => {
-		recorderState.value.softwareEncoderFallbackNoticeVisible = true;
-
-		renderLaunchWindow();
-
-		fireEvent.click(await screen.findByRole("button", { name: "Got it" }));
-
-		expect(recorderState.value.dismissSoftwareEncoderFallbackNotice).toHaveBeenCalledTimes(1);
-		expect(recorderState.value.dismissSoftwareEncoderFallbackNotice).toHaveBeenCalledWith();
-	});
-
-	it("persists the suppression when Don't show again is clicked", async () => {
-		recorderState.value.softwareEncoderFallbackNoticeVisible = true;
-
-		renderLaunchWindow();
-
-		fireEvent.click(await screen.findByRole("button", { name: "Don't show again" }));
-
-		expect(recorderState.value.dismissSoftwareEncoderFallbackNotice).toHaveBeenCalledTimes(1);
-		expect(recorderState.value.dismissSoftwareEncoderFallbackNotice).toHaveBeenCalledWith(true);
-	});
-
-	it("leaves Enter alone", async () => {
-		recorderState.value.softwareEncoderFallbackNoticeVisible = true;
-
-		renderLaunchWindow();
-		await screen.findByRole("button", { name: "Got it" });
-		fireEvent.keyDown(document.body, { key: "Enter" });
-
-		expect(recorderState.value.dismissSoftwareEncoderFallbackNotice).not.toHaveBeenCalled();
-	});
-});
-
 // #1149: sonner's default corner of the HUD window is where the bar is, so a toast covered
-// Record, Pause and Stop, and the window being click-through there passed a click on its
-// close button to the app behind.
+// Record, Pause and Stop.
 describe("LaunchWindow toasts", () => {
 	const DISK_SPACE = "Not enough disk space to start recording (only 298 MB free).";
 
 	beforeEach(() => {
-		platformState.value = "darwin";
 		resetLaunchMocks();
 		resizeCallbacks.length = 0;
 		vi.stubGlobal("ResizeObserver", CapturingResizeObserver);
@@ -2254,33 +1782,6 @@ describe("LaunchWindow toasts", () => {
 		);
 	});
 
-	it("marks a toast interactive, so the pushed cursor over it lifts click-through", async () => {
-		renderLaunchWindow();
-		await waitFor(() => {
-			expect(window.electronAPI.setHudOverlayIgnoreMouseEvents).toHaveBeenLastCalledWith(true);
-		});
-		const { item } = await showToast();
-
-		expect(item.closest("[data-hud-interactive='true']")).toBe(screen.getByTestId("hud-toaster"));
-
-		// jsdom has no hit test: the point resolves to the toast's close button, as it
-		// would in the browser.
-		const closeButton = item.querySelector("[data-close-button]");
-		expect(closeButton).not.toBeNull();
-		Object.defineProperty(document, "elementFromPoint", {
-			value: vi.fn(() => closeButton),
-			configurable: true,
-		});
-		const setIgnore = vi.mocked(window.electronAPI.setHudOverlayIgnoreMouseEvents);
-		try {
-			setIgnore.mockClear();
-			for (const listener of hudCursorListeners) listener(450, 300);
-			expect(setIgnore).toHaveBeenCalledWith(false);
-		} finally {
-			Reflect.deleteProperty(document, "elementFromPoint");
-		}
-	});
-
 	it("keeps the toasts in the rect the main process holds on screen", async () => {
 		renderLaunchWindow();
 		// A vertical bar, narrower than a toast.
@@ -2291,11 +1792,10 @@ describe("LaunchWindow toasts", () => {
 		// has no layout, so the measurement is written here.
 		list.style.setProperty("--front-toast-height", "64px");
 
-		const sizeCalls = vi.mocked(window.electronAPI.setHudOverlaySize).mock.calls;
-		const [allocatedWidth, allocatedHeight] = sizeCalls[sizeCalls.length - 1];
 		const height = 480 + HUD_STACK_GAP + 64;
 		await waitFor(() => {
-			expect(window.electronAPI.setHudOverlayContent).toHaveBeenLastCalledWith({
+			const [allocatedWidth, allocatedHeight, content] = lastRequestedHud();
+			expect(content).toEqual({
 				x: (allocatedWidth - HUD_TOAST_WIDTH) / 2,
 				y: allocatedHeight - HUD_BAR_BOTTOM - height,
 				width: HUD_TOAST_WIDTH,
@@ -2308,7 +1808,8 @@ describe("LaunchWindow toasts", () => {
 			toast.dismiss();
 		});
 		await waitFor(() => {
-			expect(window.electronAPI.setHudOverlayContent).toHaveBeenLastCalledWith({
+			const [allocatedWidth, allocatedHeight, content] = lastRequestedHud();
+			expect(content).toEqual({
 				x: (allocatedWidth - 48) / 2,
 				y: allocatedHeight - HUD_BAR_BOTTOM - 480,
 				width: 48,
@@ -2316,36 +1817,10 @@ describe("LaunchWindow toasts", () => {
 			});
 		});
 	});
-	it("does not show an informational notice when only the system overlay is active", () => {
-		recorderState.value.recording = true;
-		recorderState.value.presenterOverlay = { active: true, cameraInterrupted: false };
-		renderLaunchWindow();
-		expect(screen.queryByTestId("presenter-overlay-notice")).not.toBeInTheDocument();
-	});
-
-	it("keeps the camera warning visible after the system overlay stops", async () => {
-		recorderState.value.recording = true;
-		recorderState.value.presenterOverlay = { active: false, cameraInterrupted: true };
-		renderLaunchWindow();
-		await waitFor(() =>
-			expect(screen.getByTestId("presenter-overlay-notice")).toHaveTextContent(
-				"presenterOverlay.interruptedDescription",
-			),
-		);
-		expect(recorderState.value.toggleRecording).not.toHaveBeenCalled();
-		expect(recorderState.value.cancelRecording).not.toHaveBeenCalled();
-	});
-
-	it("does not keep the in-take warning after recording ends", () => {
-		recorderState.value.presenterOverlay = { active: false, cameraInterrupted: true };
-		renderLaunchWindow();
-		expect(screen.queryByTestId("presenter-overlay-notice")).not.toBeInTheDocument();
-	});
 });
 
 describe("floating camera preview control", () => {
 	beforeEach(() => {
-		platformState.value = "darwin";
 		resetLaunchMocks();
 	});
 
@@ -2385,7 +1860,6 @@ describe("floating camera preview control", () => {
 	});
 
 	it("hides the preview control while a take cannot exclude the preview", async () => {
-		platformState.value = "linux";
 		recorderState.value.webcamEnabled = true;
 		const original = window.electronAPI.onCameraPreviewAvailability;
 		window.electronAPI.onCameraPreviewAvailability = (callback) => {
@@ -2402,8 +1876,7 @@ describe("floating camera preview control", () => {
 		}
 	});
 
-	it.each(["win32", "linux"] as const)("offers the preview on %s", async (platform) => {
-		platformState.value = platform;
+	it("offers the preview", async () => {
 		recorderState.value.webcamEnabled = true;
 		renderLaunchWindow();
 		await waitFor(() =>

@@ -27,8 +27,8 @@ vi.mock("node:fs", async (importOriginal) => {
 });
 
 // No real file behind the fake helper: what a killed take left on disk is stubbed.
-vi.mock("../../recording/nativeMacCaptureSalvage", () => ({
-	salvageNativeMacCapture: vi.fn(async () => ({ ok: false, reason: "no file in a test" })),
+vi.mock("../../recording/nativeCaptureSalvage", () => ({
+	salvageNativeCapture: vi.fn(async () => ({ ok: false, reason: "no file in a test" })),
 }));
 
 import { spawn } from "node:child_process";
@@ -36,7 +36,7 @@ import {
 	linuxCaptureBackend,
 	resetLinuxCaptureBackendProbe,
 } from "../../recording/linuxCaptureBackend";
-import { salvageNativeMacCapture } from "../../recording/nativeMacCaptureSalvage";
+import { salvageNativeCapture } from "../../recording/nativeCaptureSalvage";
 import { findLinuxCaptureHelperPath } from "../cursor/recording/pipeWireCursorRecordingSession";
 import { isPortalCancelled, LinuxNativeCaptureSession } from "./linuxNativeCaptureSession";
 
@@ -985,7 +985,7 @@ describe("LinuxNativeCaptureSession", () => {
 		});
 
 		it("hands back the part of the take it wrote, marked interrupted", async () => {
-			vi.mocked(salvageNativeMacCapture).mockResolvedValueOnce({
+			vi.mocked(salvageNativeCapture).mockResolvedValueOnce({
 				ok: true,
 				screenVideoPath: "/tmp/recording.mp4",
 				videoSamples: 640,
@@ -999,7 +999,7 @@ describe("LinuxNativeCaptureSession", () => {
 
 			const result = await session.stop();
 
-			expect(salvageNativeMacCapture).toHaveBeenCalledWith("/tmp/recording.mp4");
+			expect(salvageNativeCapture).toHaveBeenCalledWith("/tmp/recording.mp4");
 			expect(result).toMatchObject({
 				path: "/tmp/recording.mp4",
 				durationMs: 21_500,
@@ -1017,7 +1017,7 @@ describe("LinuxNativeCaptureSession", () => {
 		});
 
 		it("keeps the take but does not call it interrupted when it fails after the user's Stop", async () => {
-			vi.mocked(salvageNativeMacCapture).mockResolvedValueOnce({
+			vi.mocked(salvageNativeCapture).mockResolvedValueOnce({
 				ok: true,
 				screenVideoPath: "/tmp/recording.mp4",
 				videoSamples: 300,
@@ -1041,8 +1041,8 @@ describe("LinuxNativeCaptureSession", () => {
 	});
 
 	/**
-	 * Save Diagnostics' `helperOutput.linux`. Before it, a Linux bundle had no entry for
-	 * the helper at all, where Windows and macOS keep their helper's raw output.
+	 * Save Diagnostics' `helperOutput.linux`. Before it, a bundle had no entry for the
+	 * helper at all.
 	 */
 	describe("helper output", () => {
 		it("keeps the helper's stderr and events past its exit, without cursor samples", async () => {

@@ -41,12 +41,11 @@ That is also the fix when a new test dies on `document is not defined` or
 `ReferenceError: window is not defined`. Every `*.test.tsx` needs it; a `*.test.ts` needs
 it only if it renders a component, uses `renderHook`, or reaches for a browser global.
 
-### Platform-conditional code
+### Session-conditional code
 
-The suite is run on Linux here. A test covering a `process.platform`-gated path must pin the
-platform itself, or it passes vacuously on Linux and fails on every Windows and macOS
-machine. `electron/recording/webm-seek-index.test.ts` sets `process.platform` in
-`beforeEach` and restores it in `afterEach` — copy that shape.
+A test covering a path gated on the session, X11 or Wayland (`XDG_SESSION_TYPE`,
+`WAYLAND_DISPLAY`), must pin the session itself, or it passes in one session and fails in
+the other.
 
 ### File placement
 
@@ -116,4 +115,4 @@ npm run test                           # everything (~80s), once, before committ
 | GPU rendering (the native compositor) | Rust test in `crates/`, or the manual checklist |
 | A full export producing a real file | `tests/e2e/`, or the manual checklist |
 
-Automated suites do not exercise every hardware, permission, codec, signing, and packaged-app combination. Use the [manual end-to-end checklist](manual-e2e-checklist.md) for those release and platform checks.
+Automated suites do not exercise every hardware, permission, codec, signing, and packaged-app combination. Use the [manual end-to-end checklist](manual-e2e-checklist.md) for those release and desktop checks.

@@ -1,19 +1,11 @@
-//! Verifie que le port Linux reconciliie sur v1.8.0 REND une frame :
-//! `d3d::Gpu` -> `compositor::Compositor` -> `pipeline::Decoder` (les modules
-//! Linux, via les alias cfg) -> `compose_frame` (geometrie partagee
+//! Verifie que le compositeur REND une frame :
+//! `d3d::Gpu` -> `compositor::Compositor` -> `pipeline::Decoder` -> `compose_frame` (geometrie
 //! `plan_frame`) -> `readback_direct`. Bypass le render-thread de `live.rs`
 //! pour isoler la chaine de rendu elle-meme.
 //!
 //! Opt-in (rend sur GPU) : `OPENSCREEN_LINUX_COMPOSE=1` + la fixture
 //! `crates/fixture/screen.mp4`. Sinon skip (le teardown Vulkan/Mesa segfault a
 //! l'exit apres le rendu -- verifier via la sortie, pas l'exit code).
-
-// Linux UNIQUEMENT, comme `warp_device_cannot_decode.rs` l'est a Windows. Les
-// fichiers de `tests/` sont compiles quelle que soit la plateforme : sans cette
-// porte, `cargo check` sous Windows resout `pipeline::Decoder` vers
-// `pipeline_windows::Decoder`, qui est `pub(crate)` -- et le check Windows casse
-// sur un test qui ne s'y executera jamais.
-#![cfg(target_os = "linux")]
 
 use std::path::Path;
 
@@ -1491,7 +1483,7 @@ fn compose_linux_animation_texte() {
 /// l'element qui porte la transform, donc les sous-titres tiennent en place
 /// pendant que la video zoome dessous — et c'est celui que ce backend violait :
 /// il ancrait les annotations sur `s_dst`, la boite ecran, au lieu de `s_ann`.
-/// Windows et macOS avaient ete corriges a l'issue #179, Linux non. Le natif
+/// Le natif
 /// etant la SEULE source de pixels de l'apercu (le DOM ne peint que la poignee
 /// de selection, cf. `AnnotationOverlay.tsx`), la derive se voyait des l'edition
 /// sur cette plateforme, pas seulement a l'export.

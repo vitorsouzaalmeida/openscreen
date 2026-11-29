@@ -1,20 +1,13 @@
-//! Le backend CPU Linux (lavapipe) est ATTEIGNABLE, et se declare comme tel.
+//! Le backend CPU (lavapipe) est ATTEIGNABLE, et se declare comme tel.
 //!
-//! Pendant Linux de `warp_device_cannot_decode.rs` cote Windows. Ce que ce fichier
-//! epingle est la propriete que PR #162 a etablie sur Windows et que Linux n'avait
-//! que par accident : sur un hote qui possede un GPU, on doit pouvoir DEMANDER le
-//! rasteriseur logiciel et l'obtenir.
+//! Ce que ce fichier epingle : sur un hote qui possede un GPU, on doit pouvoir DEMANDER
+//! le rasteriseur logiciel et l'obtenir.
 //!
 //! Pourquoi ca vaut un test plutot qu'une note : sans ce forcage, le seul moyen
 //! d'exercer le chemin CPU etait de vider le loader Vulkan du processus
 //! (`VK_DRIVER_FILES`) -- ce qui, sous Electron, prive AUSSI Chromium de son GPU. Il
 //! rasterise alors toute son UI sur CPU, sature la machine, et la mesure ne dit plus
 //! rien sur notre compositeur. Le chemin n'etait donc pas testable du tout.
-
-// Linux UNIQUEMENT, comme `warp_device_cannot_decode.rs` l'est a Windows : les
-// fichiers de `tests/` sont compiles quelle que soit la plateforme, et `d3d` y
-// resout vers un autre module.
-#![cfg(target_os = "linux")]
 
 use openscreen_compositor::d3d::{create_backend, Backend, Gpu};
 
@@ -54,7 +47,7 @@ fn le_backend_cpu_est_demandable_et_se_declare_cpu() {
 /// L'enjeu n'est pas cosmetique : `None` remonte a l'UI en `"none"`, que le TS traite
 /// comme "pas d'addon natif du tout" (dev pur-web, jsdom) et qui n'affiche donc
 /// AUCUNE notice. Un hote lavapipe-seul doit obtenir `Cpu`, sans quoi il rend a
-/// quelques fps en silence -- le "l'app rame" que PR #162 avait supprime cote Windows.
+/// quelques fps en silence.
 #[test]
 fn probe_ne_rend_pas_none_quand_un_adaptateur_existe() {
     let cpu = create_backend(Backend::Cpu).is_ok();

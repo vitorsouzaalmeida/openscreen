@@ -1,16 +1,11 @@
-//! Décodeur logiciel ffmpeg — utilisé par la tranche verticale `vk_render`
-//! pour ouvrir un MP4 fixture et en extraire la `n`-ième frame en mémoire
-//! système, sans aucune dépendance à `D3D11VA`. Côté production, ce sera
-//! `pipeline::Decoder::open` côté Windows (qui route par D3D11VA quand FL 11_1
-//! + vidéo disponible, par `vk_frames::VkFrames` sinon) ; ici on isole le
-//! chemin « software decode + `vk_frames::present` » pour le démontrer sans
-//! toucher `pipeline.rs` (cf. spec §3.4 — `pipeline.rs` est dans WP6).
+//! Décodeur logiciel ffmpeg : ouvre un fichier et en extrait les frames en mémoire
+//! système, que `linux_frames::CpuFrames::present` téléverse ensuite en textures.
 //!
 //! **Sécurité lifetime.** L'`AVFrame` retourné est alloué par `av_frame_alloc`
 //! et libéré par `av_frame_free` — le caller doit soit appeler `free_frame()`
-//! soit (mieux) laisser `vk_frames::VkFrames::present` la consommer puis
-//! réécrire la prochaine. Garder une frame au-delà du prochain `decode_n`
-//! libère l'ancienne, exactement comme `cpu_frames::present` côté #162.
+//! soit (mieux) laisser `linux_frames::CpuFrames::present` la consommer puis
+//! réécrire la prochaine. Garder une frame au-delà du prochain décodage libère
+//! l'ancienne.
 
 use anyhow::{bail, Context, Result};
 use std::ffi::CString;
@@ -117,8 +112,11 @@ pub struct SwDecoder {
     frame: *mut AVFrame,
     sent_eof: bool,
     cur_pts: Option<i64>,
-    /// Buffer de lookahead pour `peek_next_time_sec` : symétrique de
-    /// `pipeline_macos::Decoder::peek_frame` — cf. là-bas pour la justification.
+    /// Buffer de lookahead pour `peek_next_time_sec` : une frame décodée à l'avance, pas
+    /// encore promue en frame courante. Sépare "voir le pts de la frame suivante" de
+    /// "l'adopter" — condition de la sémantique "hold" (cf. `timeline_walk::advance_decoder_to`
+    /// et `live::Player::step`) : sans ce second buffer, `avcodec_receive_frame` écraserait
+    /// `frame` avant qu'on ait pu décider si son pts est déjà dû.
     peek_frame: *mut AVFrame,
     /// `true` si `peek_frame` porte une frame décodée en attente de `commit_peek`.
     has_peek: bool,
@@ -207,9 +205,8 @@ impl SwDecoder {
                 (*par).codec_id
             );
         }
-        // Threads de decodage : 0 = « autant que de coeurs », exactement ce que
-        // `pipeline_windows.rs:526` et `pipeline_macos.rs:178` posent sur leur
-        // decodeur. Sans ca ffmpeg reste a 1 thread.
+        // Threads de decodage : 0 = « autant que de coeurs ». Sans ca ffmpeg reste a
+        // 1 thread.
         (*dec).thread_count = 0;
         let r = avcodec_open2(dec, codec, ptr::null_mut());
         if r < 0 {
@@ -266,8 +263,7 @@ impl SwDecoder {
     }
 
     /// Rend la frame SUIVANTE du flux, valide jusqu'au prochain appel, ou null a
-    /// EOF. C'est le pompage `receive_frame`/`read_frame`/`send_packet` classique,
-    /// identique a `pipeline_windows::Decoder::next` et `pipeline_macos`. Il ne
+    /// EOF. C'est le pompage `receive_frame`/`read_frame`/`send_packet` classique. Il ne
     /// seek PAS : le decodeur garde son etat, donc une lecture sequentielle coute
     /// UN packet par frame au lieu d'un re-parcours de demi-GOP.
     pub unsafe fn next_frame(&mut self) -> Result<*mut AVFrame> {
@@ -283,7 +279,9 @@ impl SwDecoder {
     }
 
     /// Décode dans `into` (buffer courant ou de lookahead) jusqu'à obtenir une frame ou
-    /// l'EOF — cf. `pipeline_macos::Decoder::receive_into` pour la justification.
+    /// l'EOF — pompage `avcodec_receive_frame`/`av_read_frame` brut, indépendant du buffer
+    /// cible. Factorisé pour que `next_frame()` et `peek_next_time_sec()` partagent exactement
+    /// la même mécanique de décodage, seul le buffer destinataire changeant.
     unsafe fn receive_into(&mut self, into: *mut AVFrame) -> Result<bool> {
         loop {
             let r = avcodec_receive_frame(self.dec, into);
@@ -322,8 +320,10 @@ impl SwDecoder {
         }
     }
 
-    /// Décode la prochaine frame dans le buffer de lookahead et renvoie son temps.
-    /// Cf. `pipeline_macos::Decoder::peek_next_time_sec`.
+    /// Décode la PROCHAINE frame dans le buffer de lookahead (si aucun peek n'est déjà en
+    /// attente) et renvoie son temps. Ne touche pas au buffer courant : l'appelant peut
+    /// ainsi comparer ce pts à une cible avant de décider d'adopter la frame
+    /// (`commit_peek`) ou de continuer à tenir la frame courante (hold).
     pub(crate) unsafe fn peek_next_time_sec(&mut self) -> Result<NextFrameTime> {
         if !self.has_peek {
             if !self.receive_into(self.peek_frame)? {
@@ -341,8 +341,9 @@ impl SwDecoder {
         })
     }
 
-    /// Promeut la frame de lookahead au rang de frame courante. Cf.
-    /// `pipeline_macos::Decoder::commit_peek`.
+    /// Promeut la frame de lookahead (décodée par un `peek_next_time_sec` précédent) au
+    /// rang de frame courante — échange de pointeurs, aucune E/S. Ne doit être appelé
+    /// qu'après un `peek_next_time_sec` ayant renvoyé une frame.
     pub(crate) unsafe fn commit_peek(&mut self) -> Result<*mut AVFrame> {
         // `bail!` et non `debug_assert!` : compilée en release, l'assertion disparaissait
         // et l'échange promouvait un `AVFrame` jamais rempli, avec un
@@ -370,7 +371,7 @@ impl SwDecoder {
     /// par `av_seek_frame` avec `SEEK_SET | BACKWARD` (cherche le keyframe
     /// précédent le timestamp demandé). Renvoie une `AVFrame` allouée par
     /// `av_frame_alloc` que le caller doit libérer via `free_frame` —
-    /// ou laisser `vk_frames::VkFrames::present` consommer (qui réécrit
+    /// ou laisser `linux_frames::CpuFrames::present` consommer (qui réécrit
     /// `present` avec son carrier, l'ancienne frame devient inaccessible).
     ///
     /// **Robustesse.** Pour la tranche verticale (`crates/fixture/screen.mp4`
@@ -382,14 +383,14 @@ impl SwDecoder {
     /// `AVERROR_INVALIDDATA` plutôt que de paniquer : la prochaine itération
     /// lira le packet complet suivant.
     pub unsafe fn decode_at(&mut self, frame_idx: u32) -> Result<*mut AVFrame> {
-        // Tout seek invalide un éventuel peek en attente — cf. pipeline_macos::Decoder::seek_to.
+        // Tout seek invalide un éventuel peek en attente.
         self.has_peek = false;
         let fps = self.fps;
         let target_ts = (frame_idx as f64 / fps) * 1_000_000.0; // AV_TIME_BASE = µs
         // `AVSEEK_FLAG_BACKWARD` vaut 1, pas 4 — 4 est `AVSEEK_FLAG_ANY`. La constante
         // était écrite en dur à 4 avec un commentaire affirmant le contraire, et c'est
         // le seul seek du crate à ne pas passer par `ffi::AVSEEK_FLAG_BACKWARD` (cf.
-        // pipeline_windows.rs, pipeline_macos.rs, audio.rs).
+        // audio.rs).
         //
         // Sans BACKWARD, ffmpeg se cale sur la première position indexée AU NIVEAU OU
         // APRÈS la cible, au lieu de la keyframe qui la précède. La boucle d'avance
@@ -410,10 +411,9 @@ impl SwDecoder {
             //
             // Un WebM de `MediaRecorder` n'a NI Cues NI SeekHead — il est écrit en flux
             // et personne ne revient poser l'index —, donc tout seek vers un timestamp
-            // arbitraire échoue. C'est le cas de tout enregistrement Linux tant qu'il
-            // n'existe pas de helper de capture natif : la capture y passe par
-            // getDisplayMedia/MediaRecorder, là où Windows et macOS ont des helpers qui
-            // écrivent des fichiers indexés.
+            // arbitraire échoue. C'est le cas de tout enregistrement passé par
+            // getDisplayMedia/MediaRecorder plutôt que par un helper de capture natif,
+            // qui écrit des fichiers indexés.
             //
             // Rembobiner à 0 reste possible sans index (c'est le début du fichier), et
             // `pump_to_target` sait déjà avancer jusqu'à `target_ts`. Le coût est
@@ -572,8 +572,8 @@ impl SwDecoder {
                     // AU-DELÀ de la cible. Sur une source à cadence constante
                     // l'écart est d'une période (16 ms à 60 fps) et ne se voit pas ;
                     // sur une source à cadence VARIABLE il vaut tout le trou. La
-                    // webcam (`MediaRecorder`) et les captures macOS sont déjà VFR,
-                    // et la capture Linux le devient — un seek tombant dans un trou
+                    // webcam (`MediaRecorder`) est déjà VFR, et la capture d'écran le
+                    // devient — un seek tombant dans un trou
                     // rendait une image du FUTUR, jusqu'à plusieurs centaines de ms
                     // en avance.
                     let step = seek_step(pts_sec, target_ts_seconds, !found.is_null());
@@ -639,7 +639,7 @@ impl SwDecoder {
 
     /// Duree du flux video en secondes (`stream.duration * time_base`), lue via
     /// le shim `sn_fmt_stream` (AVFormatContext opaque en bindgen). `None` si
-    /// indisponible. Pendant Linux de `pipeline_macos::Decoder::available_duration_sec`.
+    /// indisponible.
     pub fn duration_sec(&self) -> Option<f64> {
         unsafe {
             let stream = sn_fmt_stream(self.fmt, self.stream_idx);

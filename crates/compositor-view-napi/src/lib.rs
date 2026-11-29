@@ -41,11 +41,9 @@ fn registry() -> &'static Mutex<HashMap<i32, LiveView>> {
     REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// Crée une vue **offscreen** (pas de HWND, pas de fenêtre native). Démarre juste
-/// un thread de rendu qui compose chaque frame, blit-resize vers `rect.width`×
-/// `rect.height` (réutilise le même `ensure_resize_target`/`blit_resized` que
-/// l'export), lit le résultat vers CPU via staging `D3D11_USAGE_STAGING` +
-/// `Map`/`Unmap` et stocke un `Vec<u8>` RGBA8 tightly-packed dans la vue pour
+/// Crée une vue **offscreen** (pas de fenêtre native). Démarre juste un thread de
+/// rendu qui compose chaque frame à la résolution `rect.width`×`rect.height`, la
+/// relit vers le CPU et stocke un `Vec<u8>` RGBA8 tightly-packed dans la vue pour
 /// que `read_frame` le retourne à la glue TS.
 ///
 /// `screen_path` est requis (F3 : le vrai enregistrement de l'app — deux
@@ -55,9 +53,9 @@ fn registry() -> &'static Mutex<HashMap<i32, LiveView>> {
 /// `rect` ne sert plus que pour `width`/`height` (résolution cible du preview) ;
 /// `x`/`y` sont ignorés (compat structurelle — la position est gérée par CSS).
 /// Quel backend cette machine utilisera : `"hardware"`, `"cpu"`, ou `"none"` si aucun
-/// device D3D11 ne se crée (la vue échouera alors avec son propre message, plus précis).
+/// device Vulkan ne se crée (la vue échouera alors avec son propre message, plus précis).
 ///
-/// Sert à PRÉVENIR : sur `"cpu"`, le rendu passe par WARP + décodage logiciel — la
+/// Sert à PRÉVENIR : sur `"cpu"`, le rendu passe par lavapipe + décodage logiciel — la
 /// preview tombe à ~8 fps avec tous les effets et l'export met des minutes au lieu de
 /// secondes. L'utilisateur doit le savoir AVANT de lancer un export, pas après. D'où une
 /// question posée au système et non à une vue : la modale d'export la pose sans qu'aucune
@@ -235,7 +233,7 @@ pub fn read_frame(id: i32, since_gen: f64) -> Result<Option<FramePacket>> {
     let slot = match registry().lock().unwrap().get(&id) {
         None => return Ok(None),
         Some(v) => {
-            // Le thread de rendu est mort (device D3D11 indisponible, décodeur en échec…) :
+            // Le thread de rendu est mort (device GPU indisponible, décodeur en échec…) :
             // il ne publiera plus jamais de frame. Sans ce relais, `create_view` a déjà
             // répondu Ok et l'échec ne se voyait que dans un `eprintln!` — l'utilisateur
             // restait devant un canvas noir sans explication (PR #162). La boucle de pull
@@ -265,75 +263,6 @@ pub fn read_frame(id: i32, since_gen: f64) -> Result<Option<FramePacket>> {
 /// Les coins du métrage (TL, TR, BR, BL) aplatis en huit nombres, tels que JS les lit.
 fn footage_corners(footage: Option<FootageQuad>) -> Option<Vec<f64>> {
     footage.map(|q| q.corners.iter().flatten().map(|&v| v as f64).collect())
-}
-
-/// Une frame de preview posée dans une texture partagée : de quoi l'importer côté GPU
-/// (`sharedTexture.importSharedTexture`) au lieu d'en recevoir les pixels.
-#[napi(object)]
-pub struct SharedFramePacket {
-    pub gen: f64,
-    /// Case de l'anneau qui porte la frame, à rendre avec `gen` par `release_shared_frame`
-    /// quand Chromium l'a relâchée.
-    pub slot: u32,
-    /// Handle NT de la texture, 8 octets little-endian : la forme qu'attend Electron
-    /// (`SharedTextureHandle.ntHandle`). Valable dans ce processus seulement.
-    pub handle: Buffer,
-    pub width: u32,
-    pub height: u32,
-    pub footage: Option<Vec<f64>>,
-    pub footage_projective: bool,
-    pub clip_index: u32,
-    pub source_time_sec: f64,
-}
-
-/// Livrer les frames de la vue par textures partagées plutôt que par `read_frame`. Rend
-/// `false` quand la machine ne le peut pas (hors Windows, backend logiciel) : la vue reste
-/// alors au readback.
-#[napi]
-pub fn set_shared_frames(id: i32, enabled: bool) -> bool {
-    registry()
-        .lock()
-        .unwrap()
-        .get(&id)
-        .is_some_and(|v| v.set_shared_frames(enabled))
-}
-
-/// Le pendant de `read_frame` pour une vue en textures partagées : la dernière frame posée
-/// dans l'anneau, si elle est plus récente que `since_gen`. Sa case reste tenue jusqu'à
-/// `release_shared_frame`. `Ok(None)` aussi quand la vue relit en RAM.
-#[napi]
-pub fn read_shared_frame(id: i32, since_gen: f64) -> Result<Option<SharedFramePacket>> {
-    let frame = match registry().lock().unwrap().get(&id) {
-        None => return Ok(None),
-        Some(v) => {
-            // Même relais que `read_frame` : sans lui, un thread de rendu mort ne se verrait
-            // que par un canvas noir.
-            if let Some(fatal) = v.fatal_error() {
-                return Err(Error::from_reason(fatal));
-            }
-            v.take_shared_frame(since_gen.max(0.0) as u64)
-        }
-    };
-    Ok(frame.map(|f| SharedFramePacket {
-        gen: f.gen as f64,
-        slot: f.slot,
-        handle: f.handle.to_le_bytes().to_vec().into(),
-        width: f.width,
-        height: f.height,
-        footage: footage_corners(f.footage),
-        footage_projective: f.footage.is_some_and(|q| q.projective),
-        clip_index: f.position.clip_index,
-        source_time_sec: f.position.source_time_sec,
-    }))
-}
-
-/// Chromium a relâché la frame `gen` de la case `slot` (`allReferencesReleased` côté
-/// Electron) : le thread de rendu peut y réécrire. Sans effet sur une vue détruite.
-#[napi]
-pub fn release_shared_frame(id: i32, slot: u32, gen: f64) {
-    if let Some(v) = registry().lock().unwrap().get(&id) {
-        v.release_shared_frame(slot, gen.max(0.0) as u64);
-    }
 }
 
 /// Param live (inspector). Le type de valeur route vers le bon setter :
@@ -431,12 +360,11 @@ impl Task for CheckShaderEffectTask {
 }
 
 /// Vérifie le WGSL d'un effet shader : validation, bornes des boucles, compilation réelle pour le
-/// backend de la machine (FXC sur Windows, Metal sur macOS, SPIR-V sur Linux), et palier de coût.
+/// backend de la machine (SPIR-V), et palier de coût.
 /// `params_json` : les paramètres déclarés, `[{ "name": "strength", "type": "number" }, …]`.
 /// `image` : l'effet porte une image, et son code peut appeler `image()`. Absent : non.
 ///
-/// `AsyncTask`, comme `segment_frame` : la compilation Metal d'une source neuve prend 120 ms, et
-/// jusqu'à 375 ms pour la première du processus. Ce temps n'a rien à faire sur le thread principal.
+/// `AsyncTask`, comme `segment_frame` : la compilation n'a rien à faire sur le thread principal.
 #[napi]
 pub fn check_shader_effect(
     code: String,

@@ -2,24 +2,13 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-	app,
-	BrowserWindow,
-	screen,
-	sharedTexture,
-	type WebFrameMain,
-	webContents,
-} from "electron";
+import { app } from "electron";
 import type { ShaderEffectCheck } from "../../../src/lib/ai-edition/shaderEffects";
 import {
 	type CursorKind,
 	readCursorAsArrow,
 	resolveCursorSprites,
 } from "../../../src/lib/cursor/cursorThemes";
-import type {
-	CompositorSharedFrameMeta,
-	CompositorSharedFrameReceipt,
-} from "../../../src/native/contracts";
 import type { ExportJob } from "../../ipc/exportJobs";
 import type {
 	ClipInput,
@@ -32,7 +21,6 @@ import type {
 	GifExportStats,
 	GifParamsInput,
 	NativeFramePacket,
-	NativeSharedFramePacket,
 	RemuxStats,
 	SegmentationSupport,
 } from "../../native/compositor-view/addon";
@@ -232,57 +220,6 @@ export interface CompositorViewServiceOptions {
 	 */
 	appRoot?: string;
 	isPackaged?: boolean;
-	/** Electron's `sharedTexture` module, injectable for tests. `null` keeps every view on
-	 *  read-back. */
-	sharedTexture?: SharedTextureApi | null;
-	/** Whether Chromium composites on the GPU, where a shared texture is imported. Injectable
-	 *  for tests; defaults to `app.getGPUFeatureStatus()`. */
-	gpuCompositing?: () => boolean;
-	/** Refresh rate of the display the frame's window is on, `null` when unknown. Injectable for
-	 *  tests; defaults to Electron's `screen`. */
-	displayHz?: (target: WebFrameMain) => number | null;
-}
-
-/**
- * How long a shared frame's ring slot stays out of the render thread's reach after Chromium has
- * let go of it. Chromium lets go when the renderer drops its references, which is as soon as it
- * has issued the draw into the canvas, not once the GPU has run it: the copy runs when the frame
- * carrying it is drawn, up to a vsync later. A slot written again before that copy put a later
- * frame on the canvas, then the one in between, so the picture and the cursor stepped back a frame
- * (tens of times in 18 s at 60 Hz, a few at 280 Hz). 40 ms took the steps back to none at both
- * rates. On a slower display the copy can come later still: see `sharedSlotHoldMs`.
- */
-export const SHARED_SLOT_RELEASE_DELAY_MS = 40;
-
-/** How long to hold a released slot for a window on a `hz` display: two of its frames, never less
- *  than `SHARED_SLOT_RELEASE_DELAY_MS` (67 ms at 30 Hz, 40 ms from 50 Hz up). */
-export function sharedSlotHoldMs(hz: number | null): number {
-	if (!hz || !Number.isFinite(hz) || hz <= 0) return SHARED_SLOT_RELEASE_DELAY_MS;
-	return Math.max(SHARED_SLOT_RELEASE_DELAY_MS, Math.ceil(2000 / hz));
-}
-
-function defaultDisplayHz(target: WebFrameMain): number | null {
-	try {
-		const contents = webContents.fromFrame(target);
-		const win = contents && BrowserWindow.fromWebContents(contents);
-		return win ? screen.getDisplayMatching(win.getBounds()).displayFrequency : null;
-	} catch {
-		return null;
-	}
-}
-
-/** The two calls a shared preview frame needs from Electron's `sharedTexture` module. */
-export type SharedTextureApi = Pick<
-	Electron.SharedTexture,
-	"importSharedTexture" | "sendSharedTexture"
->;
-
-function defaultGpuCompositing(): boolean {
-	try {
-		return String(app.getGPUFeatureStatus().gpu_compositing).startsWith("enabled");
-	} catch {
-		return false;
-	}
 }
 
 function defaultAppRoot(): string {
@@ -306,9 +243,7 @@ function defaultIsPackaged(): boolean {
 }
 
 function platformArchTag(): string {
-	const platformPrefix =
-		process.platform === "win32" ? "win32" : process.platform === "darwin" ? "darwin" : "linux";
-	return process.arch === "arm64" ? `${platformPrefix}-arm64` : `${platformPrefix}-x64`;
+	return process.arch === "arm64" ? "linux-arm64" : "linux-x64";
 }
 
 /**
@@ -325,7 +260,7 @@ function platformArchTag(): string {
  *    silently ran without a compositor. Walking up to the first ancestor that actually
  *    has an `electron/native` finds the checkout root.
  *  - **Packaged.** `electron/native/bin/<tag>/**` ships exclusively through
- *    `extraResources` (see electron-builder.json5's mac/win/linux blocks), so it lands
+ *    `extraResources` (see electron-builder.json5's linux block), so it lands
  *    at `<resources>/electron/native/bin/<tag>` and is never inside `app.asar` — the
  *    `.asar` → `.asar.unpacked` rewrite below cannot reach it either, since the file
  *    was never in the archive. `process.resourcesPath` is the base that holds it.
@@ -378,52 +313,11 @@ export function buildCandidatePaths(
 }
 
 /**
- * The dev-vendored ffmpeg tree, read from the pin that already exists rather
- * than named a second time here: `crates/.cargo/config.toml`'s `FFMPEG_DIR`.
+ * Directories that may hold the shared libraries staged beside the addon (the
+ * ONNX Runtime, see `ensureOnnxRuntimeOnPath`).
  *
- * That pin is the one thing the addon is actually built against (see the
- * config's own comment), so the DLL basenames it imports — `avcodec-62.dll` and
- * friends — only match the tree it points at. Restating the folder name in this
- * file is precisely how the previous entry rotted: the pin moved off a floating
- * `master-latest` snapshot onto the fixed `n8.1.2` release and this list went on
- * probing a directory that no longer existed. Nothing broke, because the search
- * silently fell through to the vendored `electron/native/bin/<tag>` — which is
- * what makes the rot worth removing rather than tolerating.
- *
- * Returns null when there is no config to read: packaged builds ship no
- * `crates/` at all, and the candidate list simply starts one entry later.
- */
-function pinnedFfmpegDir(appRoot: string): string | null {
-	const crateDir = path.join(appRoot, "crates");
-	let toml: string;
-	try {
-		toml = fs.readFileSync(path.join(crateDir, ".cargo", "config.toml"), "utf8");
-	} catch {
-		return null;
-	}
-	// Both spellings cargo accepts carry the path as the first quoted string on
-	// the line: `FFMPEG_DIR = "…"` and `FFMPEG_DIR = { value = "…", relative = true }`.
-	const value = /^\s*FFMPEG_DIR\s*=.*?"([^"]+)"/m.exec(toml)?.[1];
-	if (!value) {
-		return null;
-	}
-	// `relative = true` resolves against the directory the config governs (the
-	// crate root), which is also what the pin's own comment documents.
-	return path.isAbsolute(value) ? value : path.join(crateDir, value);
-}
-
-/**
- * Directories that may hold the ffmpeg shared DLLs (avcodec/avformat/avutil/…)
- * the addon dynamically links against. Node's `require()` of a native addon
- * does a Win32 `LoadLibrary` under the hood, which resolves dependent DLLs via
- * the standard search order — including `PATH` — so whichever of these exists
- * gets prepended to `process.env.PATH` before the `require()` in
- * `tryLoadAddon`.
- *
- * Order: the dev-only vendored location first (absent outside a source
- * checkout — see `pinnedFfmpegDir`), then the arch-tagged bin dir under
- * `appRoot` (dev / `electron-builder --dir` unpacked staging), then the *same*
- * dir under `process.resourcesPath` — required for real packaged installers,
+ * Order: the arch-tagged bin dir under `appRoot` (dev / `electron-builder --dir`
+ * unpacked staging), then the *same* dir under `process.resourcesPath` — required for real packaged installers,
  * since `electron/native/bin/**` ships exclusively via `extraResources` (see
  * `electron-builder.json5`'s `files` list, which only packs
  * `dist`/`dist-electron`) and is never inside `app.getAppPath()` there.
@@ -436,35 +330,10 @@ export function ffmpegSharedBinCandidates(appRoot: string): string[] {
 		typeof process.resourcesPath === "string" && process.resourcesPath.length > 0
 			? process.resourcesPath
 			: null;
-	const devDir = pinnedFfmpegDir(appRoot);
 	return [
-		...(devDir ? [path.join(devDir, "bin")] : []),
 		path.join(appRoot, "electron", "native", "bin", tag),
 		...(resourcesPath ? [path.join(resourcesPath, "electron", "native", "bin", tag)] : []),
 	];
-}
-
-/** Prepends the first existing ffmpeg shared-DLL dir to `PATH` (no-op if already present or none found). */
-function ensureFfmpegSharedDllsOnPath(appRoot: string): void {
-	if (process.platform !== "win32") {
-		return;
-	}
-	const dir = ffmpegSharedBinCandidates(appRoot).find((candidate) => fs.existsSync(candidate));
-	if (!dir) {
-		return;
-	}
-	const current = process.env.PATH ?? "";
-	if (current.split(path.delimiter).includes(dir)) {
-		return;
-	}
-	process.env.PATH = `${dir}${path.delimiter}${current}`;
-}
-
-/** The ONNX Runtime shared library's file name for this platform. */
-function ortLibName(): string {
-	if (process.platform === "win32") return "onnxruntime.dll";
-	if (process.platform === "darwin") return "libonnxruntime.dylib";
-	return "libonnxruntime.so";
 }
 
 /**
@@ -472,8 +341,8 @@ function ortLibName(): string {
  * the webcam segmentation mask.
  *
  * It lives in the same arch-tagged `electron/native/bin/<tag>/` directory the addon itself
- * ships from, next to the ffmpeg DLLs — the convention `whisper-stt` already established for
- * native sidecars. The crate links `ort` with `load-dynamic`, so the library is resolved at
+ * ships from, next to the ffmpeg libraries — the convention `whisper-stt` already established
+ * for native sidecars. The crate links `ort` with `load-dynamic`, so the library is resolved at
  * runtime rather than at build time: absent, `Segmenter::load` fails, the compositor logs one
  * line and draws the webcam unsegmented. That is why this is best-effort and never throws.
  */
@@ -481,9 +350,8 @@ function ensureOnnxRuntimeOnPath(appRoot: string): void {
 	if (process.env.ORT_DYLIB_PATH) {
 		return;
 	}
-	const lib = ortLibName();
 	for (const dir of ffmpegSharedBinCandidates(appRoot)) {
-		const candidate = path.join(dir, lib);
+		const candidate = path.join(dir, "libonnxruntime.so");
 		if (fs.existsSync(candidate)) {
 			process.env.ORT_DYLIB_PATH = candidate;
 			return;
@@ -524,7 +392,7 @@ function tryLoadAddon(candidates: string[]): CompositorViewAddon | null {
 		} catch (err) {
 			// log and try the next candidate — a single broken build
 			// shouldn't kill the addon entirely, but silently swallowing this
-			// is exactly what made a missing-ffmpeg-DLL failure look like a
+			// is exactly what made a missing-ffmpeg-library failure look like a
 			// generic "addon not present" no-op.
 			console.warn(`[compositor-view] failed to load addon candidate ${candidate}:`, err);
 		}
@@ -535,8 +403,6 @@ function tryLoadAddon(candidates: string[]): CompositorViewAddon | null {
 export class CompositorViewService {
 	private readonly options: CompositorViewServiceOptions;
 	private readonly rects = new Map<number, CompositorViewRect>();
-	/** Views whose frames go out as shared GPU textures rather than RAM pixels. */
-	private readonly sharedViews = new Set<number>();
 	private addon: CompositorViewAddon | null = null;
 	private loadAttempted = false;
 	private syntheticIdCounter = 0;
@@ -557,7 +423,6 @@ export class CompositorViewService {
 		const appRoot = this.options.appRoot ?? defaultAppRoot();
 		const isPackaged = this.options.isPackaged ?? defaultIsPackaged();
 
-		ensureFfmpegSharedDllsOnPath(appRoot);
 		ensureOnnxRuntimeOnPath(appRoot);
 		ensureTextFontsDir();
 		const candidates = buildCandidatePaths(appRoot, isPackaged, envOverride);
@@ -600,10 +465,8 @@ export class CompositorViewService {
 	/** Whether this machine can actually segment the camera, and if not, what is missing.
 	 *
 	 *  Three things have to line up, and each of them has been silently absent at some point:
-	 *  the addon, the ONNX Runtime library, and the model. The renderer used to guess from
-	 *  `process.platform`, which was wrong in both directions — it hid the control on Linux
-	 *  builds that could segment, and shows it on Intel Macs, for which upstream publishes no
-	 *  ONNX binary at all. A dev checkout and a `--dir` build have none staged either.
+	 *  the addon, the ONNX Runtime library, and the model. A dev checkout and a `--dir`
+	 *  build have none staged.
 	 *
 	 *  Same shape as `probeBackend`: asked without allocating a view, because the panel needs
 	 *  the answer before any preview exists. */
@@ -670,7 +533,7 @@ export class CompositorViewService {
 	/** Allocates an offscreen compositor view sized to `rect.width`x`rect.height`.
 	 *  `rect.x` / `rect.y` are vestigial (ignored native-side) — the renderer
 	 *  keeps them on the wire so the existing `CompositorViewRect` shape stays
-	 *  source-compatible. No HWND/native-window-handle is passed: there's no
+	 *  source-compatible. No native window handle is passed: there's no
 	 *  OS window to parent to. */
 	createView(
 		rect: CompositorViewRect,
@@ -689,43 +552,7 @@ export class CompositorViewService {
 		}
 		const id = addon.createView(rect, paths?.screenPath, paths?.webcamPath, paths?.cursorPath);
 		this.rects.set(id, rect);
-		this.shareFrames(addon, id);
 		return id;
-	}
-
-	/** Hands the view's frames over as shared GPU textures when this host can, instead of
-	 *  copying them through IPC: measured, that transport alone kept 37 to 55 % of the
-	 *  renderer's main thread busy at 30 fps (rendering-performance.md). Anything missing —
-	 *  the Electron API, GPU compositing, Windows' hardware backend native-side — leaves the
-	 *  view on read-back. `OPENSCREEN_PREVIEW_READBACK=1` forces read-back, to compare. */
-	private shareFrames(addon: CompositorViewAddon, id: number): void {
-		if (process.env.OPENSCREEN_PREVIEW_READBACK === "1" || !this.sharedTextureApi()) {
-			return;
-		}
-		if (!this.gpuCompositing()) {
-			return;
-		}
-		if (addon.setSharedFrames?.(id, true)) {
-			this.sharedViews.add(id);
-		}
-	}
-
-	private gpuCompositing(): boolean {
-		return (this.options.gpuCompositing ?? defaultGpuCompositing)();
-	}
-
-	private sharedTextureApi(): SharedTextureApi | null {
-		const api =
-			this.options.sharedTexture === undefined ? sharedTexture : this.options.sharedTexture;
-		return typeof api?.importSharedTexture === "function" ? api : null;
-	}
-
-	/** Takes the view back to read-back frames: a delivery failed, or the renderer saw a shared
-	 *  frame land as nothing (Chromium could not open the texture). The render thread
-	 *  republishes the current frame, so the canvas is not left empty. */
-	stopSharedFrames(id: number): void {
-		this.sharedViews.delete(id);
-		this.ensureAddon()?.setSharedFrames?.(id, false);
 	}
 
 	setRect(id: number, rect: CompositorViewRect): void {
@@ -739,86 +566,13 @@ export class CompositorViewService {
 
 	/** Reads the most recently rendered frame for `id`, but only if its generation is newer
 	 *  than `sinceGen`. Returns `null` when the addon is absent, no frame is ready yet, OR the
-	 *  caller already holds the current generation — the idle path, where nothing is copied.
-	 *
-	 *  A view on shared textures sends the frame to `target` as a GPU texture, and answers with
-	 *  its receipt (`shared: true`, no pixels): the texture reaches the renderer before this
-	 *  reply does. Any other view answers with the RGBA pixels themselves. */
-	async readFrame(
-		id: number,
-		sinceGen: number,
-		target?: WebFrameMain | null,
-	): Promise<NativeFramePacket | CompositorSharedFrameReceipt | null> {
+	 *  caller already holds the current generation — the idle path, where nothing is copied. */
+	readFrame(id: number, sinceGen: number): NativeFramePacket | null {
 		const addon = this.ensureAddon();
 		if (!addon) {
 			return null;
 		}
-		if (target && this.sharedViews.has(id)) {
-			// GPU compositing can drop to software mid-session (Chromium's fallback after GPU
-			// process crashes), and importing a shared texture then crashes the main process
-			// with no exception to catch (#1487). Checked before each import, not only once at
-			// view creation.
-			if (!this.gpuCompositing()) {
-				this.stopSharedFrames(id);
-				return addon.readFrame(id, sinceGen);
-			}
-			const frame = addon.readSharedFrame?.(id, sinceGen);
-			if (frame) {
-				return this.sendSharedFrame(addon, id, frame, target);
-			}
-		}
-		// Also the answer for a view whose render thread went back to read-back on its own.
 		return addon.readFrame(id, sinceGen);
-	}
-
-	private async sendSharedFrame(
-		addon: CompositorViewAddon,
-		id: number,
-		frame: NativeSharedFramePacket,
-		target: WebFrameMain,
-	): Promise<CompositorSharedFrameReceipt | null> {
-		const meta: CompositorSharedFrameMeta = {
-			viewId: id,
-			gen: frame.gen,
-			width: frame.width,
-			height: frame.height,
-			footage: frame.footage ?? null,
-			footageProjective: frame.footageProjective ?? false,
-			clipIndex: frame.clipIndex,
-			sourceTimeSec: frame.sourceTimeSec,
-		};
-		const api = this.sharedTextureApi();
-		const holdMs = sharedSlotHoldMs((this.options.displayHz ?? defaultDisplayHz)(target));
-		let imported: Electron.SharedTextureImported | undefined;
-		try {
-			if (!api) {
-				throw new Error("the sharedTexture API is gone");
-			}
-			imported = api.importSharedTexture({
-				textureInfo: {
-					pixelFormat: "rgba",
-					codedSize: { width: frame.width, height: frame.height },
-					handle: { ntHandle: frame.handle },
-				},
-				// Chromium is done with the texture in every process: after a grace period, the slot
-				// may be written again (SHARED_SLOT_RELEASE_DELAY_MS says why it waits).
-				allReferencesReleased: () => {
-					setTimeout(() => addon.releaseSharedFrame?.(id, frame.slot, frame.gen), holdMs);
-				},
-			});
-			await api.sendSharedTexture({ frame: target, importedSharedTexture: imported }, meta);
-			return { ...meta, shared: true };
-		} catch (error) {
-			console.warn("[compositor-view] shared frame not delivered; reading frames back:", error);
-			this.stopSharedFrames(id);
-			if (!imported) {
-				addon.releaseSharedFrame?.(id, frame.slot, frame.gen);
-			}
-			return null;
-		} finally {
-			// This process's reference only: the renderer holds its own until it has drawn.
-			imported?.release();
-		}
 	}
 
 	setParam(id: number, key: string, value: CompositorParamValue): void {
@@ -871,7 +625,6 @@ export class CompositorViewService {
 	destroyView(id: number): void {
 		const addon = this.ensureAddon();
 		this.rects.delete(id);
-		this.sharedViews.delete(id);
 		if (!addon) {
 			return;
 		}

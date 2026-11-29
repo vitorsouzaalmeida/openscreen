@@ -2,108 +2,46 @@ use std::env;
 use std::path::{Path, PathBuf};
 
 fn main() {
-    // La cible réelle est connue via `CARGO_CFG_TARGET_OS` (renseigné par cargo
-    // pour chaque build). `cfg!(target_os = "macos")` est faux ici : build.rs
-    // s'exécute sur le HOST, pas sur la cible.
-    let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
-    let target_is_macos = target_os == "macos";
+    // `FFMPEG_DIR` explicite (posé par un dev ou par
+    // scripts/build-linux-compositor-addon.mjs) s'il désigne un arbre RÉEL, sinon
+    // l'emplacement vendorisé conventionnel, dans le même ordre que ce script
+    // (`resolveFfmpegDir`), pour qu'un `cargo check` nu et un build via npm voient le
+    // même arbre.
+    let ff = env::var("FFMPEG_DIR")
+        .ok()
+        .filter(|v| usable_ffmpeg_tree(Path::new(v)))
+        .or_else(|| vendored_ffmpeg_tree("ffmpeg-linux64-lgpl-shared"))
+        .unwrap_or_else(|| {
+            panic!(
+                "crates/compositor build.rs: aucun arbre ffmpeg utilisable. Poser FFMPEG_DIR \
+                 ou vendoriser thirdparty/ffmpeg-linux64-lgpl-shared (arbre *shared*, avec \
+                 include/ et lib/ — celui de scripts/fetch-ffmpeg.mjs est statique et ne \
+                 convient pas)."
+            )
+        });
+    let include_dir = Path::new(&ff).join("include").to_string_lossy().to_string();
 
-    if target_is_macos {
-        point_libclang_at_the_xcode_toolchain();
-    } else if target_os == "linux" {
-        drop_unusable_libclang_path();
+    // --- linkage : les bibliothèques partagées LGPL ---
+    let lib_dir = Path::new(&ff).join("lib");
+    println!("cargo:rustc-link-search=native={}", lib_dir.display());
+    for lib in ["avformat", "avcodec", "avutil", "swscale", "swresample", "avfilter"] {
+        println!("cargo:rustc-link-lib=dylib={}", lib);
     }
 
-    // Le pin ffmpeg est porté par `.cargo/config.toml` ; sur Windows c'est le
-    // BtbN n8.1.2-win64-lgpl-shared, sur macOS c'est l'équivalent .dylib (à venir —
-    // voir `crates/fixture/fixture.json` pour le pin exact quand la dépendance
-    // sera ajoutée).
-    // Sur macOS, `MAC_FFMPEG_DIR` passe AVANT `FFMPEG_DIR`. Ce n'est pas une préférence
-    // de style : `crates/.cargo/config.toml` pose `FFMPEG_DIR` dans un `[env]` global —
-    // cargo n'a pas de `[target.<cfg>.env]`, la section macOS y est inerte — donc
-    // `FFMPEG_DIR` est TOUJOURS renseigné, et pointe sur l'arbre win64. Le lire d'abord
-    // rendait le fallback macOS ci-dessous inatteignable : bindgen partait sur
-    // `thirdparty/ffmpeg-n8.1.2-win64-lgpl-shared/include`, qui n'existe pas sur un Mac.
-    let ff = if target_is_macos {
-        // `MAC_FFMPEG_DIR` explicite (CI / dev), sinon l'arbre vendorisé attendu sous
-        // `crates/thirdparty/`, aligné sur la disposition Windows. `FFMPEG_DIR` ne sert
-        // de recours que s'il désigne un arbre qui existe VRAIMENT — c'est-à-dire quand
-        // un dev l'a posé à la main pour macOS, jamais quand il vient du pin Windows.
-        env::var("MAC_FFMPEG_DIR")
-            .ok()
-            .filter(|v| usable_ffmpeg_tree(Path::new(v)))
-            .or_else(|| vendored_ffmpeg_tree("ffmpeg-n8.1.2-macos64-lgpl-shared"))
-            .or_else(|| {
-                env::var("FFMPEG_DIR")
-                    .ok()
-                    .filter(|v| usable_ffmpeg_tree(Path::new(v)))
-            })
-    } else if target_os == "linux" {
-        // Même piège que LIBCLANG_PATH, même remède : le `FFMPEG_DIR` du `[env]` global
-        // désigne l'arbre win64, qui n'existe pas ici, donc on ne l'accepte que s'il
-        // pointe sur un arbre RÉEL — c'est-à-dire quand un dev ou
-        // scripts/build-linux-compositor-addon.mjs l'a posé à la main. Sinon on retombe
-        // sur l'emplacement vendorisé conventionnel, dans le même ordre que ce script
-        // (`resolveFfmpegDir`), pour qu'un `cargo check` nu et un build via npm voient
-        // le même arbre.
-        env::var("FFMPEG_DIR")
-            .ok()
-            .filter(|v| usable_ffmpeg_tree(Path::new(v)))
-            .or_else(|| vendored_ffmpeg_tree("ffmpeg-linux64-lgpl-shared"))
-    } else {
-        env::var("FFMPEG_DIR").ok()
-    };
-
-    let include_dir = match ff.as_ref() {
-        Some(v) => Path::new(v).join("include").to_string_lossy().to_string(),
-        None => panic!(
-            "crates/compositor build.rs: aucun arbre ffmpeg utilisable (target={}). \
-             Sur Windows, voir crates/.cargo/config.toml. Sur macOS, poser \
-             MAC_FFMPEG_DIR ou vendoriser thirdparty/ffmpeg-n8.1.2-macos64-lgpl-shared. \
-             Sur Linux, poser FFMPEG_DIR ou vendoriser \
-             thirdparty/ffmpeg-linux64-lgpl-shared (arbre *shared*, avec include/ et \
-             lib/ — celui de scripts/fetch-ffmpeg.mjs est statique et ne convient pas).",
-            target_os
-        ),
-    };
-
-    // --- linkage : les import libs LGPL ---
-    if let Some(v) = ff.as_ref() {
-        let lib_dir = Path::new(v).join("lib");
-        println!("cargo:rustc-link-search=native={}", lib_dir.display());
-        for lib in ["avformat", "avcodec", "avutil", "swscale", "swresample", "avfilter"] {
-            println!("cargo:rustc-link-lib=dylib={}", lib);
-        }
-    }
-
-    // Le wrapper.h à binder dépend de la plateforme cible :
-    //   - Windows : D3D11VA (ID3D11VA*),
-    //   - macOS   : VideoToolbox (AVVideotoolboxContext),
-    //   - Linux   : software/VAAPI, aucun hwcontext propriétaire (le d3d11.h /
-    //               les headers VT n'existent pas → wrapper dédié).
-    let wrapper = if target_is_macos {
-        "wrapper_macos.h"
-    } else if target_os == "linux" {
-        "wrapper_linux.h"
-    } else {
-        "wrapper_windows.h"
-    };
+    // Décodage logiciel/VAAPI : aucun hwcontext propriétaire dans le wrapper.
+    let wrapper = "wrapper_linux.h";
 
     println!("cargo:rerun-if-changed={}", wrapper);
     println!("cargo:rerun-if-changed=shim.c");
     println!("cargo:rerun-if-env-changed=FFMPEG_DIR");
-    println!("cargo:rerun-if-env-changed=MAC_FFMPEG_DIR");
 
     // shim C : accesseurs pour les structs que bindgen rend opaques (AVFormatContext).
-    // Sur macOS, cc utilise clang par défaut ; sur Windows, MSVC via vcvars (cf. x.bat).
     cc::Build::new()
         .file("shim.c")
         .include(&include_dir)
         .compile("sn_shim");
 
     // --- bindings générés sur les VRAIS headers 8.x (immunisé contre la version) ---
-    // Cible clang explicite pour que les layouts matchent le runtime de prod (FFmpeg
-    // pinne ses enums/structs pour clang sur macOS, MSVC sur Windows).
     let mut builder = bindgen::Builder::default()
         .header(wrapper)
         .clang_arg(format!("-I{}", include_dir))
@@ -126,34 +64,8 @@ fn main() {
         .derive_default(true)
         .layout_tests(false);
 
-    // Linux uniquement : cf. `freestanding_header_args()`. Sur macOS le sysroot arrive
-    // par `xcrun` juste en dessous, sur Windows par MSVC — dans les deux cas clang a
-    // déjà ses en-têtes builtin et injecter ceux de gcc n'aurait aucun sens.
-    if target_os == "linux" {
-        for arg in freestanding_header_args() {
-            builder = builder.clang_arg(arg);
-        }
-    }
-
-    // Sur macOS le bindgen doit viser aarch64-apple-darwin pour que les layouts
-    // générés (long=8, etc.) matchent la cible. Sans ce flag, bindgen utilise
-    // le défaut du host (probablement x86_64), et les structs ffmpeg sont mal
-    // dimensionnés au link. On laisse bindgen chercher le sysroot via `xcrun`
-    // pour rester robuste aux variations Xcode (CommandLineTools vs Xcode.app,
-    // versions 14.x → 15.x).
-    if target_is_macos {
-        builder = builder.clang_arg("--target=aarch64-apple-darwin");
-        if let Ok(sysroot) = std::process::Command::new("xcrun")
-            .args(["--show-sdk-path", "--sdk", "macosx"])
-            .output()
-        {
-            if let Ok(s) = std::str::from_utf8(&sysroot.stdout) {
-                let s = s.trim();
-                if !s.is_empty() {
-                    builder = builder.clang_arg("-isysroot").clang_arg(s);
-                }
-            }
-        }
+    for arg in freestanding_header_args() {
+        builder = builder.clang_arg(arg);
     }
 
     let bindings = builder
@@ -164,87 +76,12 @@ fn main() {
     let ffi_path = out.join("ffi.rs");
     bindings.write_to_file(&ffi_path).expect("écriture ffi.rs");
 
-    // Sur Linux, les symboles ffmpeg des .so vendorisés sont renommés avec un préfixe
-    // avant l'édition de liens (cf. scripts/build-linux-compositor-addon.mjs). Il faut
-    // donc que CES déclarations importent les noms préfixés — sinon l'éditeur de liens
-    // ne trouve rien, ou pire, l'addon se rattache au ffmpeg de Chromium au runtime.
+    // Les symboles ffmpeg des .so vendorisés sont renommés avec un préfixe avant
+    // l'édition de liens (cf. scripts/build-linux-compositor-addon.mjs). Il faut donc que
+    // CES déclarations importent les noms préfixés — sinon l'éditeur de liens ne trouve
+    // rien, ou pire, l'addon se rattache au ffmpeg de Chromium au runtime.
     if let Ok(prefix) = env::var("OPENSCREEN_FFMPEG_SYMBOL_PREFIX") {
         prefix_ffmpeg_symbols(&ffi_path, &prefix);
-    }
-
-    // `cfg(windows)` = l'HÔTE : d3dcompiler n'existe que là, et la cible Windows ne se
-    // construit que depuis Windows (MSVC, import libs ffmpeg).
-    if target_os == "windows" {
-        #[cfg(windows)]
-        compile_hlsl(&out);
-    }
-}
-
-/// Les shaders du compositeur Windows (`src/shaders.hlsl`), compilés ICI et embarqués en
-/// bytecode (`shader!` dans `compositor_windows.rs`), plutôt qu'à chaque construction d'un
-/// `Compositor`. À l'exécution, FXC y passait plusieurs secondes sur l'uber-shader (0,5 s à la
-/// mi-septembre 2026, 4 à 16 s selon la charge dix jours plus tard), payées deux fois à
-/// l'ouverture d'un projet et une fois à chaque changement de taille de rendu : autant de temps
-/// sans image dans la preview. Une faute dans le HLSL fait maintenant échouer `cargo check`, au
-/// lieu de l'exécution.
-#[cfg(windows)]
-fn compile_hlsl(out: &Path) {
-    use windows::core::PCSTR;
-    use windows::Win32::Graphics::Direct3D::Fxc::{D3DCompile, D3DCOMPILE_OPTIMIZATION_LEVEL3};
-    use windows::Win32::Graphics::Direct3D::{ID3DBlob, D3D_SHADER_MACRO};
-
-    fn blob_bytes(blob: &ID3DBlob) -> Vec<u8> {
-        unsafe {
-            std::slice::from_raw_parts(blob.GetBufferPointer() as *const u8, blob.GetBufferSize())
-                .to_vec()
-        }
-    }
-
-    const SRC: &str = "src/shaders.hlsl";
-    println!("cargo:rerun-if-changed={SRC}");
-    let hlsl = std::fs::read(SRC).expect(SRC);
-    // `ps_main` avec les modèles 3D : la variante que seuls ces calques utilisent (le haut de
-    // `shaders.hlsl`). La liste se termine par une entrée nulle.
-    let models = [
-        D3D_SHADER_MACRO { Name: PCSTR(b"LAYER_MODELS\0".as_ptr()), Definition: PCSTR(b"1\0".as_ptr()) },
-        D3D_SHADER_MACRO { Name: PCSTR::null(), Definition: PCSTR::null() },
-    ];
-    // Tous les points d'entrée que `Compositor::new_inner` instancie, avec leur profil, le nom du
-    // `.cso` qu'en lit `shader!` et leurs macros.
-    for (entry, profile, cso, defines) in [
-        ("vs_main", "vs_5_0", "vs_main", None),
-        ("ps_main", "ps_5_0", "ps_main", None),
-        ("ps_main", "ps_5_0", "ps_main_models", Some(models.as_ptr())),
-        ("vs_fs", "vs_5_0", "vs_fs", None),
-        ("ps_y", "ps_5_0", "ps_y", None),
-        ("ps_uv", "ps_5_0", "ps_uv", None),
-        ("ps_blur", "ps_5_0", "ps_blur", None),
-        ("ps_tex", "ps_5_0", "ps_tex", None),
-        ("ps_kawase_down", "ps_5_0", "ps_kawase_down", None),
-        ("ps_kawase_up", "ps_5_0", "ps_kawase_up", None),
-    ] {
-        let (entry_z, profile_z) = (format!("{entry}\0"), format!("{profile}\0"));
-        let (mut code, mut errors): (Option<ID3DBlob>, Option<ID3DBlob>) = (None, None);
-        let compiled = unsafe {
-            D3DCompile(
-                hlsl.as_ptr().cast(),
-                hlsl.len(),
-                PCSTR(b"shaders.hlsl\0".as_ptr()),
-                defines,
-                None,
-                PCSTR(entry_z.as_ptr()),
-                PCSTR(profile_z.as_ptr()),
-                D3DCOMPILE_OPTIMIZATION_LEVEL3,
-                0,
-                &mut code,
-                Some(&mut errors),
-            )
-        };
-        if let Err(e) = compiled {
-            let log = errors.as_ref().map(blob_bytes).unwrap_or_default();
-            panic!("{SRC} : {cso} ne compile pas ({e})\n{}", String::from_utf8_lossy(&log));
-        }
-        std::fs::write(out.join(format!("{cso}.cso")), blob_bytes(&code.unwrap())).expect(cso);
     }
 }
 
@@ -350,49 +187,6 @@ fn is_ffmpeg_symbol(name: &str) -> bool {
     name.starts_with("av") || name.starts_with("sws_") || name.starts_with("swr_")
 }
 
-/// Pose `LIBCLANG_PATH` sur la toolchain Xcode/CommandLineTools active, pour bindgen.
-///
-/// Nécessaire parce que `crates/.cargo/config.toml` pose `LIBCLANG_PATH` dans un `[env]`
-/// GLOBAL, avec la valeur Windows (`C:\Program Files\LLVM\bin`). Cargo n'a pas de
-/// `[target.<cfg>.env]` — la section macOS du fichier est inerte, cargo la signale
-/// d'ailleurs en `unused key` — donc sur un Mac clang-sys reçoit un chemin Windows,
-/// n'y trouve rien, et n'essaie même pas la découverte par défaut : il échoue sur
-/// « Unable to find libclang ». On écrase donc la valeur ici, dans le seul processus
-/// qui la lit.
-///
-/// `xcrun --find clang` donne `<toolchain>/usr/bin/clang` ; `libclang.dylib` est deux
-/// niveaux plus haut, dans `<toolchain>/usr/lib`. Ça marche pour Xcode.app comme pour
-/// CommandLineTools, et suit un `xcode-select` qui bouge — ce qu'un chemin en dur ne
-/// ferait pas. Un `LIBCLANG_PATH` déjà valide (dev qui pointe une LLVM Homebrew) est
-/// respecté.
-fn point_libclang_at_the_xcode_toolchain() {
-    println!("cargo:rerun-if-env-changed=LIBCLANG_PATH");
-    if let Ok(v) = env::var("LIBCLANG_PATH") {
-        if Path::new(&v).join("libclang.dylib").exists() {
-            return;
-        }
-    }
-    let clang = std::process::Command::new("xcrun")
-        .args(["--find", "clang"])
-        .output()
-        .ok()
-        .and_then(|o| String::from_utf8(o.stdout).ok())
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
-    let lib_dir = clang
-        .as_deref()
-        .map(Path::new)
-        // <toolchain>/usr/bin/clang -> <toolchain>/usr
-        .and_then(|p| p.parent()?.parent().map(|usr| usr.join("lib")))
-        .filter(|d| d.join("libclang.dylib").exists());
-    match lib_dir {
-        Some(d) => env::set_var("LIBCLANG_PATH", d),
-        // Rien trouvé : retirer la valeur Windows plutôt que la laisser saboter la
-        // découverte par défaut de clang-sys, qui sait aussi chercher toute seule.
-        None => env::remove_var("LIBCLANG_PATH"),
-    }
-}
-
 /// Un arbre ffmpeg exploitable : `include/` pour bindgen ET `lib/` pour le linkage.
 ///
 /// Les deux, pas seulement le premier : la section « linkage » plus bas pose un
@@ -408,93 +202,13 @@ fn usable_ffmpeg_tree(dir: &Path) -> bool {
 
 /// L'arbre ffmpeg vendorisé sous `crates/thirdparty/<name>`, s'il existe vraiment.
 ///
-/// `thirdparty/` est frère de `compositor/`, sous `crates/` — c'est aussi ce que le pin
-/// Windows désigne (`relative = true` dans `crates/.cargo/config.toml`, relatif au
-/// dossier de la config). build.rs s'exécute avec cwd = racine du crate, pas `crates/`,
-/// donc on remonte depuis CARGO_MANIFEST_DIR plutôt que d'écrire un chemin relatif qui
-/// viserait `crates/compositor/thirdparty/`.
+/// `thirdparty/` est frère de `compositor/`, sous `crates/`. build.rs s'exécute avec
+/// cwd = racine du crate, pas `crates/`, donc on remonte depuis CARGO_MANIFEST_DIR plutôt
+/// que d'écrire un chemin relatif qui viserait `crates/compositor/thirdparty/`.
 fn vendored_ffmpeg_tree(name: &str) -> Option<String> {
     let candidate = Path::new(&env::var("CARGO_MANIFEST_DIR").ok()?)
         .parent()?
         .join("thirdparty")
         .join(name);
     usable_ffmpeg_tree(&candidate).then(|| candidate.to_string_lossy().to_string())
-}
-
-/// Même remède que le versant macOS, pour la même cause.
-///
-/// `crates/.cargo/config.toml` pose `LIBCLANG_PATH` dans un `[env]` GLOBAL, faute de
-/// `[target.<cfg>.env]` en cargo. La valeur est celle de Windows
-/// (`C:\Program Files\LLVM\bin`) et elle est donc renseignée sous Linux aussi, où
-/// clang-sys la prend au mot : il ne regarde nulle part ailleurs et abandonne sur
-/// « Unable to find libclang », alors qu'un `libclang.so` de distribution est presque
-/// toujours installé. Un `cargo check -p openscreen-compositor` nu échouait donc sur
-/// une Ubuntu de série — exactement ce que `freestanding_header_args()` juste au-dessus
-/// s'emploie à éviter par ailleurs.
-///
-/// On ne devine pas le bon chemin : clang-sys sait chercher tout seul (LD_LIBRARY_PATH,
-/// PATH, /usr/lib/llvm-*/lib …). Il suffit de ne pas lui mentir. Une valeur posée par le
-/// dev et réellement utilisable est conservée telle quelle — `force = false` fait déjà
-/// gagner l'environnement réel sur la config, et on ne casse pas un choix explicite.
-fn drop_unusable_libclang_path() {
-    println!("cargo:rerun-if-env-changed=LIBCLANG_PATH");
-    let Ok(value) = env::var("LIBCLANG_PATH") else {
-        return;
-    };
-    // clang-sys accepte DEUX formes : un fichier bibliothèque, ou un répertoire qui en
-    // contient un (`search_libclang_directories` : « Check if the path is a matching
-    // file », puis « … a directory containing a matching file »). Ne traiter que le
-    // répertoire retirerait un `LIBCLANG_PATH` parfaitement valide pointant sur
-    // `/usr/lib/llvm-N/lib/libclang.so.1`.
-    let path = Path::new(&value);
-    let usable = if path.is_file() {
-        path.file_name()
-            .is_some_and(|n| is_libclang_filename(&n.to_string_lossy()))
-    } else {
-        std::fs::read_dir(path).is_ok_and(|entries| {
-            entries
-                .flatten()
-                // `is_file()` autant que le nom : `read_dir` rend aussi les
-                // sous-répertoires et les fichiers spéciaux, et un répertoire qui
-                // s'appellerait `libclang.so` passerait le seul test de nom — clang-sys
-                // le retiendrait puis échouerait à le charger, sans repli possible.
-                .any(|e| {
-                    e.path().is_file() && is_libclang_filename(&e.file_name().to_string_lossy())
-                })
-        })
-    };
-    if !usable {
-        env::remove_var("LIBCLANG_PATH");
-    }
-}
-
-/// Les motifs EXACTS que clang-sys cherche sous Linux : `libclang.so`,
-/// `libclang-<v>.so`, `libclang.so.<v>`, `libclang-<v>.so.<v>`.
-///
-/// Coller aux motifs, et pas seulement au préfixe, parce que `search_libclang_directories`
-/// s'arrête net sur `LIBCLANG_PATH` quand la variable est posée — « Search only the path
-/// indicated by the relevant environment variable » — sans jamais retomber sur
-/// `llvm-config`, le PATH ou les répertoires connus. Conserver un chemin qui ne contient
-/// qu'un `libclang_extra.so` ou un `libclang.software` reviendrait donc à condamner le
-/// build, exactement comme le faisait la valeur Windows.
-///
-/// `libclang-cpp.*` est écarté d'entrée : clang-sys l'écarte lui-même
-/// (`filename.contains("-cpp.")`), `libclang_shared` ayant été renommé `libclang-cpp` à
-/// partir de Clang 10.
-fn is_libclang_filename(name: &str) -> bool {
-    if name.contains("-cpp.") {
-        return false;
-    }
-    let Some(rest) = name.strip_prefix("libclang") else {
-        return false;
-    };
-    // Soit `libclang.so…`, soit `libclang-<v>.so…` avec un `<v>` non vide.
-    let rest = match rest.strip_prefix('-') {
-        Some(versioned) => match versioned.find(".so") {
-            None | Some(0) => return false,
-            Some(i) => &versioned[i..],
-        },
-        None => rest,
-    };
-    rest == ".so" || rest.starts_with(".so.")
 }

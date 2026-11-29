@@ -39,20 +39,15 @@
 		"loadedFrom": "Project loaded from {{path}}"
 	},
 	"recording": {
-		"failedCameraAccess": "Failed to request camera access.",
 		"cameraBlocked": "Camera access is blocked. Enable it in system settings to use the webcam.",
 		"systemAudioUnavailable": "System audio not available. Recording without system audio.",
 		"microphoneDenied": "Microphone access denied. Recording will continue without audio.",
 		"cameraDenied": "Camera access denied. Recording will continue without webcam.",
 		"cameraDisconnected": "Webcam disconnected.",
 		"cameraNotFound": "Camera not found.",
-		"cameraCaptureUnavailable": "The camera could not be opened. Recording without it.",
-		"microphoneDefaulted": "The chosen microphone could not be identified. Recording the default input.",
-		"microphoneUnavailable": "This version of macOS can't record the microphone. Recording without it.",
 		"restartFailed": "The new recording could not start. The previous one was deleted.",
 		"permissionDenied": "Recording permission denied. Please allow screen recording.",
 		"accessibilityAllowAndRetry": "Allow Accessibility access for OpenScreen, then press record again to start the countdown.",
-		"cursorAccessibilityUnavailable": "Accessibility is off. Recording will continue, but cursor effects may be limited. Enable it in System Settings for full cursor effects.",
 		"selectSource": "Choose a screen or window to record"
 	},
 	"emptyState": {
@@ -114,9 +109,6 @@
 		"editableCursor": "Editable cursor",
 		"editableCursorTip": "On: editable cursor, with restyling and auto-zoom. Off: system cursor, recorded in the video.",
 		"autoZoom": "Auto-zoom after recording",
-		"hideDesktopIcons": "Hide desktop icons",
-		"hideDesktopIconsHintMac": "Leaves the desktop icons out of screen recordings. They stay on your desktop.",
-		"hideDesktopIconsHintWindows": "Covers the desktop icons while you record. They return when it stops.",
 		"keySounds": "Key sounds",
 		"keySoundsTip": "Records when keys are pressed, never which ones, so the editor can add typing sounds. Asks for your password once per session.",
 		"keySoundsNotInstalled": "Needs the OpenScreen key timing service, which is not installed.",
@@ -213,7 +205,6 @@
 		"showInFolder": "Show in folder",
 		"starPrompt": "OpenScreen is free and MIT licensed. A star on GitHub helps other people find it.",
 		"starPromptNoThanks": "No thanks",
-		"rateOnStore": "Rate on the Microsoft Store",
 		"exportFailed": "Export failed",
 		"failedToWriteFile": "Failed to write file",
 		"qualityUpscaleWarning": "Upscale",
@@ -275,11 +266,9 @@
 		"confirmDelete": "Delete this project? Your recordings are kept.",
 		"confirmDeleteProject": "Delete this project?",
 		"alsoTrash": "Also move its recordings to the Trash ({{size}})",
-		"alsoRecycle": "Also move its recordings to the Recycle Bin ({{size}})",
 		"recordingsKeptFor": "Recordings used by {{projects}} are kept.",
 		"recordingsKeptUnreadable": "Some projects couldn't be read, so this project's recordings are kept.",
 		"trashFailed": "Couldn't move the recordings to the Trash. Delete them permanently?",
-		"recycleFailed": "Couldn't move the recordings to the Recycle Bin. Delete them permanently?",
 		"deletePermanently": "Delete permanently"
 	},
 	"editClipDialog": {

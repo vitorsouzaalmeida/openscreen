@@ -3,6 +3,7 @@
 // Node stdlib only.
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -13,9 +14,9 @@ export const DATA = path.resolve(process.env.OSC_WORD_TIMING_DATA ?? path.join(H
 export const CLIPS = path.join(DATA, "clips");
 export const RESULTS = path.join(DATA, "results");
 export const FFMPEG =
-	process.env.FFMPEG ?? path.join(REPO, "electron/native/bin/win32-x64/ffmpeg.exe");
+	process.env.FFMPEG ?? path.join(REPO, `electron/native/bin/linux-${process.arch}/ffmpeg`);
 export const MODELS = path.join(
-	process.env.APPDATA ?? "",
+	process.env.XDG_CONFIG_HOME ?? path.join(os.homedir(), ".config"),
 	"openscreen",
 	"stt-models",
 	"whisper-ggml",
@@ -137,7 +138,7 @@ export function silenceRuns(env, frameSec, thrDb, minSec) {
 // Reference ends. SAPI gives them (last non-silent phoneme). OneCore gives only
 // starts: a word runs to the next word's start unless a pause (>= MIN_PAUSE of
 // energy below THR_DB) sits between them, in which case it ends where the pause
-// starts. Checked against SAPI's phoneme ends in validate-ref.mjs.
+// starts.
 export const THR_DB = -50;
 export const MIN_PAUSE = 0.1;
 export function referenceWords(tts, samples) {

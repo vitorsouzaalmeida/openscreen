@@ -14,7 +14,7 @@
 //! painted in, and no way to know where it was. One portal session answers both,
 //! and it has to be one session because SelectSources may only be called once.
 //!
-//! SHAPE. A stdio sidecar, like the macOS and Windows helpers: JSON request in
+//! SHAPE. A stdio sidecar: JSON request in
 //! argv[1], NDJSON events on stdout, `stop`/`pause`/`resume` (or EOF) on stdin.
 //! With `outputPath` it also encodes H.264 and writes an MP4; without it, it is
 //! the cursor-only session Stage 1 shipped, which is what
@@ -52,7 +52,7 @@ use capture::Capture;
 use events::{timestamp_ms, CursorAsset, Emitter, Event};
 use shim::{FrameMailbox, StreamEvent};
 
-/// Matches the macOS helper's default and the Electron side's sampleIntervalMs.
+/// Matches the Electron side's sampleIntervalMs.
 const DEFAULT_SAMPLE_INTERVAL_MS: u64 = 33;
 const MIN_SAMPLE_INTERVAL_MS: u64 = 8;
 
@@ -65,9 +65,7 @@ struct VideoRequest {
     bitrate: Option<i64>,
 }
 
-/// Mirrors the `audio` block of `NativeWindowsRecordingRequest`
-/// (src/lib/nativeWindowsRecording.ts) so the three platforms take the same
-/// request shape.
+/// The `audio` block of the recording request the app sends.
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 struct AudioRequest {
@@ -514,7 +512,7 @@ fn fail<W: Write>(emitter: &mut Emitter<W>, code: &str, message: &str) -> ! {
 
 /// EOF counts as `stop`: if the parent dies, so do we.
 ///
-/// The command vocabulary is the Windows and macOS helpers': `stop`, `pause`,
+/// The command vocabulary is `stop`, `pause`,
 /// `resume`, one per line on stdin (see the `proc.stdin.write("pause\n")` calls
 /// in electron/ipc/handlers.ts). Unknown lines are ignored rather than fatal —
 /// a newer parent talking to an older helper should degrade, not crash.

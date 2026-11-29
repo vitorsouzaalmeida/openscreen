@@ -75,53 +75,8 @@ describe("peakBlockCount", () => {
 });
 
 describe("ffmpeg resolution", () => {
-	it("prefers the shared build the installer actually ships", () => {
-		const candidates = ffmpegCandidates(ROOT);
-		const shared = candidates.findIndex((c) => c.endsWith("ffmpeg-shared.exe"));
-		const vendorTree = candidates.findIndex((c) => c.includes("lgpl-shared"));
-		if (process.platform === "win32") {
-			expect(shared).toBeGreaterThanOrEqual(0);
-			// The static ffmpeg.exe is excluded from the Windows installer
-			// ("!win32-*/ffmpeg.exe"), so resolving to it would work in dev and fail
-			// in production. It must not be a candidate at all.
-			expect(
-				candidates.some((c) => c.endsWith(`bin${path.sep}win32-x64${path.sep}ffmpeg.exe`)),
-			).toBe(false);
-			expect(shared).toBeLessThan(vendorTree);
-		}
-	});
-
-	it("ensures the Windows installer filter packages ffmpeg-shared.exe", () => {
-		const configSource = readFileSync(path.join(ROOT, "electron-builder.json5"), "utf8");
-		const stripped = stripJson5Comments(configSource);
-		const winBlock = objectBody(stripped, "win");
-		expect(winBlock, "electron-builder.json5 must declare a win block").toBeTruthy();
-		const winFilterMatch = winBlock!.match(/"filter"\s*:\s*\[([^\]]+)\]/);
-		expect(winFilterMatch, "win.extraResources must declare a filter").toBeTruthy();
-		const filters = winFilterMatch![1]
-			.split(",")
-			.map((f: string) => f.trim().replace(/^["']|["']$/g, ""));
-		// Static ffmpeg.exe must be excluded
-		expect(filters).toContain("!win32-*/ffmpeg.exe");
-		// ffmpeg-shared.exe must NOT be excluded
-		expect(filters).not.toContain("!win32-*/ffmpeg-shared.exe");
-		// Verify win32 candidate survives the filter rules
-		const relativePath = "win32-x64/ffmpeg-shared.exe";
-		const isIncluded = filters.some(
-			(f: string) =>
-				!f.startsWith("!") && new RegExp(`^${f.replace(/\*/g, ".*")}$`).test(relativePath),
-		);
-		const isExcluded = filters.some(
-			(f: string) =>
-				f.startsWith("!") && new RegExp(`^${f.slice(1).replace(/\*/g, ".*")}$`).test(relativePath),
-		);
-		expect(isIncluded && !isExcluded).toBe(true);
-	});
-
-	it("on Linux, resolves the CLI the package ships beside helper-ffmpeg/", () => {
-		const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+	it("resolves the CLI the package ships beside helper-ffmpeg/", () => {
 		const arch = Object.getOwnPropertyDescriptor(process, "arch")!;
-		Object.defineProperty(process, "platform", { value: "linux" });
 		Object.defineProperty(process, "arch", { value: "x64" });
 		try {
 			// build-linux-pipewire-helper.mjs stages it at exactly this path; a rename on
@@ -130,7 +85,6 @@ describe("ffmpeg resolution", () => {
 				path.join("/opt/app", "electron", "native", "bin", "linux-x64", "ffmpeg"),
 			);
 		} finally {
-			Object.defineProperty(process, "platform", platform);
 			Object.defineProperty(process, "arch", arch);
 		}
 		const linuxBlock = objectBody(
@@ -168,9 +122,7 @@ describe("ffmpeg resolution", () => {
 	 */
 	it("skips a candidate that is a directory rather than the binary", () => {
 		const here = mkdtempSync(path.join(tmpdir(), "openscreen-ffmpeg-"));
-		const tag = `${process.platform}-${process.arch}`;
-		const name = process.platform === "win32" ? "ffmpeg-shared.exe" : "ffmpeg";
-		const staged = path.join(here, "electron", "native", "bin", tag, name);
+		const staged = path.join(here, "electron", "native", "bin", `linux-${process.arch}`, "ffmpeg");
 		try {
 			// A directory sitting exactly where the executable is looked for.
 			mkdirSync(staged, { recursive: true });
@@ -184,9 +136,7 @@ describe("ffmpeg resolution", () => {
 
 	it("accepts a candidate that is an executable file", () => {
 		const here = mkdtempSync(path.join(tmpdir(), "openscreen-ffmpeg-"));
-		const tag = `${process.platform}-${process.arch}`;
-		const name = process.platform === "win32" ? "ffmpeg-shared.exe" : "ffmpeg";
-		const staged = path.join(here, "electron", "native", "bin", tag, name);
+		const staged = path.join(here, "electron", "native", "bin", `linux-${process.arch}`, "ffmpeg");
 		try {
 			mkdirSync(path.dirname(staged), { recursive: true });
 			writeFileSync(staged, "", { mode: 0o755 });
@@ -197,30 +147,19 @@ describe("ffmpeg resolution", () => {
 		}
 	});
 
-	// Non-executable files are the other half of the predicate, and the check is
-	// only meaningful where the OS enforces the bit.
-	it.runIf(process.platform !== "win32")(
-		"skips a candidate that is a file but not executable",
-		() => {
-			const here = mkdtempSync(path.join(tmpdir(), "openscreen-ffmpeg-"));
-			const staged = path.join(
-				here,
-				"electron",
-				"native",
-				"bin",
-				`${process.platform}-${process.arch}`,
-				"ffmpeg",
-			);
-			try {
-				mkdirSync(path.dirname(staged), { recursive: true });
-				writeFileSync(staged, "", { mode: 0o644 });
+	// Non-executable files are the other half of the predicate.
+	it("skips a candidate that is a file but not executable", () => {
+		const here = mkdtempSync(path.join(tmpdir(), "openscreen-ffmpeg-"));
+		const staged = path.join(here, "electron", "native", "bin", `linux-${process.arch}`, "ffmpeg");
+		try {
+			mkdirSync(path.dirname(staged), { recursive: true });
+			writeFileSync(staged, "", { mode: 0o644 });
 
-				expect(resolveFfmpeg(here)).toBeNull();
-			} finally {
-				rmSync(here, { recursive: true, force: true });
-			}
-		},
-	);
+			expect(resolveFfmpeg(here)).toBeNull();
+		} finally {
+			rmSync(here, { recursive: true, force: true });
+		}
+	});
 
 	/**
 	 * REJECTING IS NOT THE SAME AS CONTINUING, and only the second is the
@@ -239,14 +178,7 @@ describe("ffmpeg resolution", () => {
 
 		beforeEach(() => {
 			here = mkdtempSync(path.join(tmpdir(), "openscreen-ffmpeg-"));
-			staged = path.join(
-				here,
-				"electron",
-				"native",
-				"bin",
-				`${process.platform}-${process.arch}`,
-				process.platform === "win32" ? "ffmpeg-shared.exe" : "ffmpeg",
-			);
+			staged = path.join(here, "electron", "native", "bin", `linux-${process.arch}`, "ffmpeg");
 			mkdirSync(path.dirname(staged), { recursive: true });
 			writeFileSync(staged, "", { mode: 0o755 });
 		});
@@ -271,30 +203,24 @@ describe("ffmpeg resolution", () => {
 			expect(resolveFfmpeg(here)).toBe(staged);
 		});
 
-		it.runIf(process.platform !== "win32")(
-			"passes over a leading candidate that is not executable",
-			() => {
-				const decoy = path.join(here, "decoy-ffmpeg");
-				writeFileSync(decoy, "", { mode: 0o644 });
-				process.env.OPENSCREEN_FFMPEG_PATH = decoy;
+		it("passes over a leading candidate that is not executable", () => {
+			const decoy = path.join(here, "decoy-ffmpeg");
+			writeFileSync(decoy, "", { mode: 0o644 });
+			process.env.OPENSCREEN_FFMPEG_PATH = decoy;
 
-				expect(resolveFfmpeg(here)).toBe(staged);
-			},
-		);
+			expect(resolveFfmpeg(here)).toBe(staged);
+		});
 
 		// An unreadable-but-executable binary is legitimate on Unix, so it must be
 		// ACCEPTED rather than fallen through — `X_OK` is deliberately not paired
 		// with `R_OK`. Skipped as root, for whom access checks always pass.
-		it.runIf(process.platform !== "win32" && process.getuid?.() !== 0)(
-			"still accepts an execute-only binary",
-			() => {
-				const executableOnly = path.join(here, "exec-only-ffmpeg");
-				writeFileSync(executableOnly, "", { mode: 0o111 });
-				process.env.OPENSCREEN_FFMPEG_PATH = executableOnly;
+		it.runIf(process.getuid?.() !== 0)("still accepts an execute-only binary", () => {
+			const executableOnly = path.join(here, "exec-only-ffmpeg");
+			writeFileSync(executableOnly, "", { mode: 0o111 });
+			process.env.OPENSCREEN_FFMPEG_PATH = executableOnly;
 
-				expect(resolveFfmpeg(here)).toBe(executableOnly);
-			},
-		);
+			expect(resolveFfmpeg(here)).toBe(executableOnly);
+		});
 	});
 });
 

@@ -97,7 +97,7 @@ If the icon has to swap and the wording has to follow (Play, Pause), it is an ac
 * **One term per concept:** see [section 9](#9-terms). "Camera", not "webcam". "Recording", not "take".
 * **Do not build a tooltip from pieces.** One string per tooltip, so word order and punctuation stay right.
 * **Length.** Keep within the caps in section 5, and keep the length guard test (`src/i18n/__tests__/tooltipCopy.test.ts`) green. Add each new tooltip key to its list.
-* **Tests.** Assert the tooltip through its content and the accessible description, not through `title`. The HUD is click-through, so Playwright cannot hover it: check it by hand with real mouse moves (see [AGENTS.md](../../AGENTS.md) and the [manual checklist](../testing/manual-e2e-checklist.md)).
+* **Tests.** Assert the tooltip through its content and the accessible description, not through `title`. An injected hover does not show that a real pointer reaches the HUD: check it with real mouse moves (see [AGENTS.md](../../AGENTS.md) and the [manual checklist](../testing/manual-e2e-checklist.md)).
 
 ## 9. Terms
 

@@ -4,8 +4,8 @@
 //!
 //! Ce module porte ce qui ne dépend d'aucun backend : le contrat (le prélude et la struct des
 //! paramètres, générée), la validation, la borne des boucles, l'estimation du coût en paliers, la
-//! sélection des régions actives et le remplissage des constant buffers. Chaque backend traduit le
-//! module par naga et le compile une fois, hors de la boucle de rendu.
+//! sélection des régions actives et le remplissage des constant buffers. Le compositeur passe le
+//! WGSL à wgpu, qui le traduit par naga et le compile une fois, hors de la boucle de rendu.
 //!
 //! L'effet est une fonction PURE de l'image composée, de l'enregistrement, du temps, du curseur et de ses paramètres :
 //! pas d'état d'une frame à l'autre. C'est ce qui garde la preview (qui saute d'une frame à
@@ -64,7 +64,7 @@ fn fx_px(n: f32) -> f32 {
 // The recording's surface, wherever the zoom, the layout and the 3D camera put it, through the
 // same warp the compositor draws it with. A point of the surface is (0,0) at the recording's
 // top-left corner and (1,1) at its bottom-right, extended past its edges. Mirror of
-// `quad_forward` in shaders.hlsl.
+// `quad_forward` in vk_shaders/layer.wgsl.
 fn fx_from_footage(p: vec2<f32>) -> vec2<f32> {
     let r = ctx.resolution;
     let c00 = ctx.footage_corners[0].xy * r;
@@ -99,7 +99,7 @@ fn fx_footage_root(t: f32, e: vec2<f32>, f: vec2<f32>, g: vec2<f32>, h: vec2<f32
 
 // The point of the recording's surface under `uv`: fx_from_footage backwards. Where no point of
 // the surface lands (past its horizon), a point far outside 0..1. Mirror of `quad_inverse` in
-// shaders.hlsl.
+// vk_shaders/layer.wgsl.
 fn fx_to_footage(uv: vec2<f32>) -> vec2<f32> {
     let none = vec2<f32>(-1.0e4);
     let r = ctx.resolution;
@@ -752,154 +752,6 @@ impl CostWalk<'_> {
     }
 }
 
-/// HLSL SM 5.0 pour D3D11/FXC. naga 24 est la dernière version dont la sortie HLSL passe FXC :
-/// à partir de la 25 elle déclare les samplers dans un tas D3D12 (`register(s0, space0)`), que
-/// `ps_5_0` refuse (X3721). Ne pas monter naga sans faire passer ce module.
-pub fn to_hlsl(parsed: &Parsed) -> Result<String, String> {
-    let options = naga::back::hlsl::Options {
-        shader_model: naga::back::hlsl::ShaderModel::V5_0,
-        ..Default::default()
-    };
-    let mut out = String::new();
-    naga::back::hlsl::Writer::new(&mut out, &options)
-        .write(&parsed.module, &parsed.info, None)
-        .map_err(|e| e.to_string())?;
-    Ok(out)
-}
-
-/// Les index de buffer Metal de `ctx` et de `params`, ceux que `to_msl` donne au module et que
-/// `compositor_macos::apply_shader_effect` passe à `set_fragment_bytes`. Les mêmes numéros que les
-/// registres HLSL (b2, b3).
-#[cfg(target_os = "macos")]
-pub const MSL_CTX_BUFFER: u64 = 2;
-#[cfg(target_os = "macos")]
-pub const MSL_PARAMS_BUFFER: u64 = 3;
-/// L'index de texture Metal de `fx_footage`, la copie de l'enregistrement que lit `footage()`.
-#[cfg(target_os = "macos")]
-pub const MSL_FOOTAGE_TEXTURE: u64 = 1;
-/// L'index de texture Metal de `fx_image`, l'image de l'effet que lit `image()`.
-#[cfg(target_os = "macos")]
-pub const MSL_IMAGE_TEXTURE: u64 = 2;
-
-/// Le module traduit en MSL, et les noms que naga a donnés à ses deux étages.
-#[cfg(target_os = "macos")]
-pub struct Msl {
-    pub source: String,
-    pub vs: String,
-    pub fs: String,
-}
-
-/// MSL pour Metal. Les bindings du prélude sont liés explicitement : la texture en 0, le sampler
-/// en `constexpr` (linéaire, bords répétés, comme `sampNV` de `shaders.metal` : le dépôt n'a aucun
-/// `MTLSamplerState`), `ctx` et `params` en buffers. Sans cette carte, naga invente les bindings
-/// (`fake_missing_bindings`) et émet `[[user(fake0)]]`, qui n'est pas du MSL.
-#[cfg(target_os = "macos")]
-pub fn to_msl(parsed: &Parsed) -> Result<Msl, String> {
-    use naga::back::msl;
-    use naga::proc::BoundsCheckPolicy::ReadZeroSkipWrite;
-    let at = |binding| naga::ResourceBinding { group: 0, binding };
-    let resources = msl::BindingMap::from([
-        (at(0), msl::BindTarget { texture: Some(0), ..Default::default() }),
-        (at(1), msl::BindTarget { sampler: Some(msl::BindSamplerTarget::Inline(0)), ..Default::default() }),
-        (at(2), msl::BindTarget { buffer: Some(MSL_CTX_BUFFER as u8), ..Default::default() }),
-        (at(3), msl::BindTarget { buffer: Some(MSL_PARAMS_BUFFER as u8), ..Default::default() }),
-        (at(4), msl::BindTarget { texture: Some(MSL_FOOTAGE_TEXTURE as u8), ..Default::default() }),
-        (at(5), msl::BindTarget { texture: Some(MSL_IMAGE_TEXTURE as u8), ..Default::default() }),
-    ]);
-    let options = msl::Options {
-        lang_version: (2, 0),
-        per_entry_point_map: ["fx_vs", "fx_fs"]
-            .into_iter()
-            .map(|name| {
-                (name.to_string(), msl::EntryPointResources { resources: resources.clone(), ..Default::default() })
-            })
-            .collect(),
-        inline_samplers: vec![msl::sampler::InlineSampler {
-            address: [msl::sampler::Address::ClampToEdge; 3],
-            mag_filter: msl::sampler::Filter::Linear,
-            min_filter: msl::sampler::Filter::Linear,
-            ..Default::default()
-        }],
-        fake_missing_bindings: false,
-        // naga borne sinon chaque boucle par une lecture `volatile` à chaque tour, contre un
-        // compilateur qui supposerait qu'elle finit. `analyze` l'a déjà prouvé (bornes
-        // littérales, 4 096 itérations au plus) : la garde coûtait 7 à 10 % de la passe sur M1.
-        force_loop_bounding: false,
-        // Un index hors bornes lit 0, comme sous D3D11, au lieu de lire au-delà du buffer.
-        bounds_check_policies: naga::proc::BoundsCheckPolicies {
-            index: ReadZeroSkipWrite,
-            buffer: ReadZeroSkipWrite,
-            image_load: ReadZeroSkipWrite,
-            binding_array: ReadZeroSkipWrite,
-        },
-        ..Default::default()
-    };
-    let (source, info) =
-        msl::write_string(&parsed.module, &parsed.info, &options, &msl::PipelineOptions::default())
-            .map_err(|e| format!("MSL: {e}"))?;
-    let name = |entry: &str| -> Result<String, String> {
-        let i = parsed
-            .module
-            .entry_points
-            .iter()
-            .position(|e| e.name == entry)
-            .ok_or_else(|| format!("the module has no {entry} entry point"))?;
-        info.entry_point_names[i].clone().map_err(|e| format!("MSL {entry}: {e}"))
-    };
-    Ok(Msl { vs: name("fx_vs")?, fs: name("fx_fs")?, source })
-}
-
-/// La pipeline de l'effet, prête pour la passe : MSL compilé par Metal, puis le pipeline state
-/// RGBA8 sans blending (l'effet rend le pixel final).
-#[cfg(target_os = "macos")]
-pub type CompiledFx = metal::RenderPipelineState;
-
-/// Compile pour Metal. Hors du thread de rendu, donc sous un pool d'autorelease à soi : un thread
-/// lancé par Rust n'en a pas, et les objets autoreleased de Metal (l'erreur de compilation, les
-/// fonctions de la bibliothèque) fuiraient.
-#[cfg(target_os = "macos")]
-pub fn compile_metal(
-    device: &metal::Device,
-    code: &str,
-    params: &[ShaderParamDecl],
-    image: bool,
-) -> Result<CompiledFx, String> {
-    let msl = to_msl(&analyze(code, params, image)?)?;
-    objc::rc::autoreleasepool(|| {
-        let library = device
-            .new_library_with_source(&msl.source, &metal::CompileOptions::new())
-            .map_err(|e| format!("Metal: {e}"))?;
-        crate::compositor_macos::make_pipeline(
-            device,
-            &library,
-            &msl.vs,
-            &msl.fs,
-            metal::MTLPixelFormat::RGBA8Unorm,
-            crate::compositor_macos::Blend::Replace,
-        )
-        .map_err(|e| format!("Metal: {e:#}"))
-    })
-}
-
-/// Compile sur un thread à part ; le résultat arrive par le canal. Le pendant de la version
-/// Windows : `Device`, `Library` et `RenderPipelineState` de metal-rs sont `Send` et `Sync`.
-#[cfg(target_os = "macos")]
-pub fn spawn_compile(
-    effect: &SceneShaderEffect,
-    device: &metal::Device,
-) -> std::sync::mpsc::Receiver<Result<CompiledFx, String>> {
-    let (tx, rx) = std::sync::mpsc::channel();
-    let (code, params, device) = (effect.code.clone(), effect.params.clone(), device.clone());
-    let image = effect.image.is_some();
-    std::thread::Builder::new()
-        .name("shader-fx".into())
-        .spawn(move || {
-            let _ = tx.send(compile_metal(&device, &code, &params, image));
-        })
-        .expect("thread shader-fx");
-    rx
-}
-
 /// Clé du cache des shaders compilés : ce qui change le binaire, et rien d'autre.
 pub fn source_hash(effect: &SceneShaderEffect) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -1045,94 +897,18 @@ pub fn pack_params(effect: &SceneShaderEffect, region_sec: f32) -> Vec<f32> {
     words
 }
 
-/// Le bytecode DXBC des deux étages, prêt pour `CreateVertexShader` / `CreatePixelShader`.
-#[cfg(windows)]
-pub struct CompiledFx {
-    pub vs: Vec<u8>,
-    pub ps: Vec<u8>,
-}
-
-#[cfg(windows)]
-pub fn compile_dxbc(code: &str, params: &[ShaderParamDecl], image: bool) -> Result<CompiledFx, String> {
-    let parsed = analyze(code, params, image)?;
-    let hlsl = to_hlsl(&parsed)?;
-    Ok(CompiledFx {
-        vs: d3d_compile(&hlsl, "fx_vs", "vs_5_0")?,
-        ps: d3d_compile(&hlsl, "fx_fs", "ps_5_0")?,
-    })
-}
-
-#[cfg(windows)]
-fn d3d_compile(hlsl: &str, entry: &str, profile: &str) -> Result<Vec<u8>, String> {
-    use windows::core::PCSTR;
-    use windows::Win32::Graphics::Direct3D::Fxc::{D3DCompile, D3DCOMPILE_OPTIMIZATION_LEVEL3};
-    use windows::Win32::Graphics::Direct3D::ID3DBlob;
-
-    fn bytes(blob: &ID3DBlob) -> Vec<u8> {
-        unsafe {
-            std::slice::from_raw_parts(blob.GetBufferPointer() as *const u8, blob.GetBufferSize())
-                .to_vec()
-        }
-    }
-    let (entry_z, profile_z) = (format!("{entry}\0"), format!("{profile}\0"));
-    let (mut code, mut errors): (Option<ID3DBlob>, Option<ID3DBlob>) = (None, None);
-    let compiled = unsafe {
-        D3DCompile(
-            hlsl.as_ptr().cast(),
-            hlsl.len(),
-            PCSTR(b"effect.hlsl\0".as_ptr()),
-            None,
-            None,
-            PCSTR(entry_z.as_ptr()),
-            PCSTR(profile_z.as_ptr()),
-            D3DCOMPILE_OPTIMIZATION_LEVEL3,
-            0,
-            &mut code,
-            Some(&mut errors),
-        )
-    };
-    match (compiled, code) {
-        (Ok(()), Some(code)) => Ok(bytes(&code)),
-        (result, _) => {
-            let log = errors.as_ref().map(bytes).unwrap_or_default();
-            Err(format!("{entry}: {result:?}\n{}", String::from_utf8_lossy(&log)))
-        }
-    }
-}
-
-/// Compile sur un thread à part ; le résultat arrive par le canal. naga + FXC prennent ~10 ms
-/// pour un effet de 60 lignes, soit une frame de preview : jamais sur le thread de rendu.
-#[cfg(windows)]
-pub fn spawn_compile(effect: &SceneShaderEffect) -> std::sync::mpsc::Receiver<Result<CompiledFx, String>> {
-    let (tx, rx) = std::sync::mpsc::channel();
-    let (code, params, image) = (effect.code.clone(), effect.params.clone(), effect.image.is_some());
-    std::thread::Builder::new()
-        .name("shader-fx".into())
-        .spawn(move || {
-            let _ = tx.send(compile_dxbc(&code, &params, image));
-        })
-        .expect("thread shader-fx");
-    rx
-}
-
 /// Le SPIR-V que wgpu tirera du même module pour Vulkan. Le compositeur Linux passe le WGSL à
 /// wgpu, qui refait cette traduction lui-même : celle-ci ne sert qu'à la vérifier d'avance.
-#[cfg(target_os = "linux")]
 fn to_spirv(parsed: &Parsed) -> Result<Vec<u32>, String> {
     naga::back::spv::write_vec(&parsed.module, &parsed.info, &naga::back::spv::Options::default(), None)
         .map_err(|e| e.to_string())
 }
 
-/// Ce que l'outil de l'agent demande avant d'accepter un code : la validation, la compilation
-/// réelle pour le backend de la machine quand elle existe, et le palier.
+/// Ce que l'outil de l'agent demande avant d'accepter un code : la validation, la traduction
+/// en SPIR-V et le palier.
 pub fn check_for_agent(code: &str, params: &[ShaderParamDecl], image: bool) -> Result<EffectReport, String> {
     let parsed = analyze(code, params, image)?;
-    #[cfg(windows)]
-    compile_dxbc(code, params, image)?;
-    #[cfg(target_os = "linux")]
     to_spirv(&parsed)?;
-    #[cfg(target_os = "macos")]
-    compile_metal(&metal::Device::system_default().ok_or("no Metal device")?, code, params, image)?;
     Ok(parsed.report)
 }
 
@@ -1172,18 +948,6 @@ mod tests {
     }
 
     const VIGNETTE: &str = "fn effect(uv: vec2<f32>) -> vec4<f32> {\n    let c = frame(uv);\n    let d = distance(uv, vec2<f32>(0.5));\n    return vec4<f32>(c.rgb * (1.0 - d * params.strength * ctx.region.x), c.a);\n}\n";
-
-    #[test]
-    fn a_valid_effect_becomes_hlsl_that_d3d11_accepts() {
-        let parsed = analyze(VIGNETTE, &[decl("strength", ShaderParamType::Number)], false).expect("analyze");
-        let hlsl = to_hlsl(&parsed).expect("translate");
-        assert!(hlsl.contains("fx_vs") && hlsl.contains("fx_fs"));
-        // Les registres que les backends lient : t0, s1, b2 (ctx), b3 (params), sans `space`.
-        for reg in ["register(t0)", "register(s1)", "register(b2)", "register(b3)"] {
-            assert!(hlsl.contains(reg), "{reg} missing:\n{hlsl}");
-        }
-        assert!(!hlsl.contains("space"), "FXC ps_5_0 refuse les espaces de registres");
-    }
 
     #[test]
     fn an_error_points_at_the_line_the_agent_wrote() {
@@ -1235,7 +999,6 @@ mod tests {
         assert_eq!(footage_copy_px([0.5, 0.5, 0.5, 0.5], [1920.0, 1080.0]), (1, 1));
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn a_valid_effect_becomes_spirv() {
         let parsed = analyze(VIGNETTE, &[decl("strength", ShaderParamType::Number)], false).expect("analyze");
@@ -1746,58 +1509,5 @@ mod tests {
         assert_eq!(source_hash(&a), source_hash(&b), "une valeur ne recompile rien");
         b.params[0].ty = ShaderParamType::Color;
         assert_ne!(source_hash(&a), source_hash(&b), "un layout différent est un autre binaire");
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn fxc_compiles_both_stages() {
-        let c = compile_dxbc(VIGNETTE, &[decl("strength", ShaderParamType::Number)], false).expect("compile");
-        assert!(!c.vs.is_empty() && !c.ps.is_empty());
-        // `fx_footage` en t4, le registre que `compositor_windows::apply_shader_effect` lie.
-        let hlsl = to_hlsl(&analyze(LOUPE, &[], false).expect("analyze")).expect("translate");
-        assert!(hlsl.contains("register(t4)"), "footage() hors de t4 :\n{hlsl}");
-        compile_dxbc(LOUPE, &[], false).expect("compile");
-    }
-
-    /// Les bindings que `compositor_macos` lie sont ceux du MSL : la texture en 0, `ctx` et
-    /// `params` aux buffers 2 et 3, le sampler en `constexpr`, et aucun binding inventé.
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn a_valid_effect_becomes_msl_with_the_bindings_metal_binds() {
-        let parsed = analyze(VIGNETTE, &[decl("strength", ShaderParamType::Number)], false).expect("analyze");
-        let msl = to_msl(&parsed).expect("translate");
-        assert!(msl.source.contains(&msl.vs) && msl.source.contains(&msl.fs));
-        for binding in ["[[texture(0)]]", "[[buffer(2)]]", "[[buffer(3)]]", "constexpr metal::sampler"] {
-            assert!(msl.source.contains(binding), "{binding} missing:\n{}", msl.source);
-        }
-        assert!(!msl.source.contains("fake"), "binding inventé :\n{}", msl.source);
-        let loupe = to_msl(&analyze(LOUPE, &[], false).expect("analyze")).expect("translate");
-        assert!(loupe.source.contains("[[texture(1)]]"), "footage() hors de texture(1) :\n{}", loupe.source);
-    }
-
-    /// « Accepté » veut dire « se dessinera » : le compilateur de Metal et le pipeline state
-    /// acceptent l'exemple de la spec, les deux de la ressource MCP et un effet qui lit chaque
-    /// type de paramètre.
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn metal_compiles_the_examples() {
-        let Some(device) = metal::Device::system_default() else {
-            eprintln!("pas de device Metal — test sauté");
-            return;
-        };
-        let (ripple, ripple_params) = spec_ripple();
-        compile_metal(&device, ripple, &ripple_params, false).expect("le ripple de la spec");
-        for (code, params) in mcp_examples() {
-            compile_metal(&device, &code, &params, false).expect("un exemple de la ressource MCP");
-        }
-        let every_type = [
-            decl("a", ShaderParamType::Number),
-            decl("tint", ShaderParamType::Color),
-            decl("on", ShaderParamType::Toggle),
-            decl("at", ShaderParamType::Point),
-        ];
-        let code = "fn effect(uv: vec2<f32>) -> vec4<f32> {\n    let n = fx_hash(vec2<u32>(uv * ctx.resolution));\n    let d = distance(uv, params.at) * ctx.aspect + fx_px(4.0) + n * 0.0;\n    return mix(frame(uv), params.tint, params.on * params.a * ctx.clicks[0].w * d);\n}\n";
-        compile_metal(&device, code, &every_type, false).expect("chaque type de paramètre");
-        check_for_agent(VIGNETTE, &[decl("strength", ShaderParamType::Number)], false).expect("check_for_agent");
     }
 }

@@ -196,21 +196,17 @@ describe("MainLogFile", () => {
 		expect(lines()).toHaveLength(2);
 	});
 
-	// Windows reads a directory as an empty file, so there is nothing to fail there.
-	it.skipIf(process.platform === "win32")(
-		"keeps the current log when main.old.log cannot be read",
-		() => {
-			silenceConsole();
-			// A directory opens but does not read, so only the older half of the tail fails.
-			fs.mkdirSync(path.join(dir, "main.old.log"));
-			const log = make();
-			log.install(dir, "launch");
-			console.info("current");
+	it("keeps the current log when main.old.log cannot be read", () => {
+		silenceConsole();
+		// A directory opens but does not read, so only the older half of the tail fails.
+		fs.mkdirSync(path.join(dir, "main.old.log"));
+		const log = make();
+		log.install(dir, "launch");
+		console.info("current");
 
-			expect(log.readTail(1000)).toContain("info current");
-			expect(log.lastError).toBeTruthy();
-		},
-	);
+		expect(log.readTail(1000)).toContain("info current");
+		expect(log.lastError).toBeTruthy();
+	});
 
 	it("still calls the console when an argument cannot be turned into text", () => {
 		silenceConsole();

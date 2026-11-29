@@ -4,9 +4,9 @@ export interface ProjectMedia {
 	/**
 	 * Milliseconds to shift the webcam asset's playback position relative to
 	 * the screen recording. Negative when the webcam started capturing before
-	 * the screen recording's real start (e.g. the browser MediaRecorder for
-	 * the webcam is started in the renderer before the native Windows helper
-	 * process finishes spawning and confirms recording), so the editor skips
+	 * the screen recording's real start (the browser MediaRecorder for the
+	 * webcam is started in the renderer before the native helper process
+	 * finishes spawning and confirms recording), so the editor skips
 	 * that much extra leading footage instead of showing stale camera frames.
 	 */
 	webcamOffsetMs?: number;

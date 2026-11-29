@@ -62,8 +62,8 @@ describe("resolveAudioTrackPlayback", () => {
 	});
 
 	it("parks at the end of a track that is shorter than the video", () => {
-		// The supplemental track is extracted separately, so it can run out before the
-		// video does; seeking past its end leaves the element stuck in `seeking`.
+		// The audio can run out before the video does; seeking past its end leaves the
+		// element stuck in `seeking`.
 		expect(resolveAudioTrackPlayback(12, 10)).toEqual({ targetTimeSec: 10, shouldPlay: false });
 	});
 

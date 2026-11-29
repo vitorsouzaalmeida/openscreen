@@ -8,21 +8,12 @@ import {
 } from "./userPreferences";
 
 describe("parentDirectoryOf", () => {
-	it("returns the directory for a POSIX path", () => {
-		expect(parentDirectoryOf("/Users/me/Movies/clip.mp4")).toBe("/Users/me/Movies");
+	it("returns the directory of a path", () => {
+		expect(parentDirectoryOf("/home/me/Videos/clip.mp4")).toBe("/home/me/Videos");
 	});
 
-	it("returns the directory for a Windows path", () => {
-		expect(parentDirectoryOf("C:\\Users\\me\\Movies\\clip.mp4")).toBe("C:\\Users\\me\\Movies");
-	});
-
-	it("preserves the POSIX root when the file is at /", () => {
+	it("preserves the root when the file is at /", () => {
 		expect(parentDirectoryOf("/video.mp4")).toBe("/");
-	});
-
-	it("preserves the Windows drive root with its trailing separator", () => {
-		expect(parentDirectoryOf("C:\\video.mp4")).toBe("C:\\");
-		expect(parentDirectoryOf("D:/video.mp4")).toBe("D:/");
 	});
 
 	it("returns null when no separator is present", () => {
@@ -102,36 +93,6 @@ describe("user preferences", () => {
 		localStorage.setItem("openscreen_user_preferences", JSON.stringify({ trayLayout: "diagonal" }));
 
 		expect(loadUserPreferences().trayLayout).toBe("horizontal");
-	});
-
-	it("persists the software encoder preference", () => {
-		saveUserPreferences({ preferSoftwareEncoder: true });
-
-		expect(loadUserPreferences().preferSoftwareEncoder).toBe(true);
-	});
-
-	it("falls back to the default software encoder preference for invalid stored values", () => {
-		localStorage.setItem(
-			"openscreen_user_preferences",
-			JSON.stringify({ preferSoftwareEncoder: "yes" }),
-		);
-
-		expect(loadUserPreferences().preferSoftwareEncoder).toBe(false);
-	});
-
-	it("persists the software encoder fallback notice suppression", () => {
-		saveUserPreferences({ hideSoftwareEncoderFallbackNotice: true });
-
-		expect(loadUserPreferences().hideSoftwareEncoderFallbackNotice).toBe(true);
-	});
-
-	it("falls back to showing the software encoder fallback notice for invalid stored values", () => {
-		localStorage.setItem(
-			"openscreen_user_preferences",
-			JSON.stringify({ hideSoftwareEncoderFallbackNotice: "yes" }),
-		);
-
-		expect(loadUserPreferences().hideSoftwareEncoderFallbackNotice).toBe(false);
 	});
 
 	it("defaults the preview to the automatic frame rate at full resolution", () => {

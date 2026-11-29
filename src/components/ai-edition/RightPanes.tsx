@@ -315,7 +315,7 @@ const IMAGE_ACCEPT = [...IMAGE_EXTENSIONS, ...IMAGE_MIME_TYPES].join(",");
  * Whether a picked file is a background image we can use.
  *
  * A blank `type` falls back to the extension: the browser reports no MIME type for some
- * files and some locales on Windows, and a bare `file.type.startsWith("image/")` then
+ * files, and a bare `file.type.startsWith("image/")` then
  * rejected perfectly good PNGs — silently, since the handler just returned. That is the
  * case "Allow PNG custom background uploads" fixed once already (its test named a real
  * one: `生成画像1.png`, arriving with no MIME type at all).
@@ -1351,10 +1351,10 @@ const TranscriptClipBlock = memo(function TranscriptClipBlock({
 			// stopped the synthetic tree. Their text is theirs.
 			if (event.target instanceof HTMLInputElement) return;
 			// Default-deny: the block is contentEditable only to carry a caret, so no native
-			// edit may land in it. Not only the two families handled below: Ctrl/Cmd+B, I and U
+			// edit may land in it. Not only the two families handled below: Ctrl+B, I and U
 			// reach here as `formatBold`, `formatItalic` and `formatUnderline`, and let through
-			// they styled the DOM behind `words`' back (#1038). Undo loses nothing: Ctrl/Cmd+Z
-			// goes to the document undo (keydown, or the Edit menu on macOS), never to the
+			// they styled the DOM behind `words`' back (#1038). Undo loses nothing: Ctrl+Z
+			// goes to the document undo (keydown, or the Edit menu), never to the
 			// browser's text history, which has nothing of this block's edits in it anyway.
 			event.preventDefault();
 			if (event.inputType.startsWith("delete")) {
@@ -1518,7 +1518,7 @@ const TranscriptClipBlock = memo(function TranscriptClipBlock({
 					role="textbox"
 					tabIndex={0}
 					contentEditable={!busy}
-					// Ctrl/Cmd+Z here undoes the document: the browser's text history never sees
+					// Ctrl+Z here undoes the document: the browser's text history never sees
 					// a transcript edit (see `undo.ts`).
 					data-document-undo="true"
 					aria-busy={busy}
@@ -2724,9 +2724,8 @@ function anchorIcon(anchor: WebcamAnchor) {
 
 // The camera-background control used to be gated on the platform: the mask is produced by the
 // native compositor, and Linux carried the shader branch with nothing feeding it, so `fx.z`
-// never left 0 there and the setting would have changed nothing. The Linux back-end now
-// captures the frame and uploads the mask like the other two, so the gate had become a lie
-// and is gone — all three platforms segment.
+// never left 0 there and the setting would have changed nothing. The back-end now captures
+// the frame and uploads the mask, so the gate had become a lie and is gone.
 const CAMERA_BACKGROUND_MODES: Array<{
 	value: "none" | "transparent" | "blur" | "custom";
 	labelKey: string;
@@ -3040,10 +3039,8 @@ export function LayoutPane() {
 			) : null}
 			{/* Le seul contrôle de l'éditeur dont l'effet dépend d'un binaire optionnel : sans la
 			    bibliothèque ONNX Runtime, le compositeur dessine la webcam telle quelle et le réglage
-			    ne fait rien. On demande donc à la machine plutôt que de deviner depuis la plateforme —
-			    `process.platform` se trompait dans les deux sens : il cachait le contrôle sur des
-			    builds Linux capables de segmenter, et le montrait sur les Macs Intel, pour lesquels
-			    l'amont ne publie aucun binaire ONNX. */}
+			    ne fait rien. On demande donc à la machine plutôt que de deviner depuis la plateforme,
+			    qui ne dit rien de la présence d'ONNX Runtime. */}
 			{canSegmentCamera ? (
 				<>
 					<div className={styles.sectionLabel}>{ts("layout.webcamBackground")}</div>

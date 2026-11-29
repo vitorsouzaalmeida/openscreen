@@ -247,7 +247,7 @@ un sprite sans ce nom est extrudé.
 
 ### B.3 Le modèle (mode 15)
 
-Un seul mode de shader, identique en HLSL, MSL et WGSL (`cursor_model`), lancé de rayons par
+Un seul mode de shader, en WGSL (`cursor_model`), lancé de rayons par
 pixel dans la boîte de dessin. Deux sortes de modèles : le curseur sculpté d'un thème d'origine
 (B.3 bis), sinon la silhouette du sprite de l'état courant, extrudée comme suit.
 
@@ -256,12 +256,11 @@ pixel dans la boîte de dessin. Deux sortes de modèles : le curseur sculpté d'
   distance euclidienne exacte (Felzenszwalb), signée, puis floutée sur deux texels fins (le seuil
   laisse un escalier dont les normales striaient les flancs). Texture **R16F** de la taille du
   sprite ×4, distances en unités du modèle : un demi-flottant est exact au millième près autour
-  de zéro et filtrable sur les trois backends, là où le R32F ne l'est pas partout. Hors du rect du
+  de zéro et filtrable partout, là où le R32F ne l'est pas. Hors du rect du
   sprite, le shader prend la borne exacte `√(|p − c|² + max(d(c), 0)²)`, `c` = `p` ramené dans le
   rect. Unité = plus grand côté du sprite (= `size_px`), origine au hotspot de la face du dessus.
   Extrudé de 0,19 unité, chanfrein arrondi de 0,045. Normales par gradient du champ.
-- **Liaison** : sprite en t2 / `texture(2)` / binding 1 (`texY`), champ en t4 / `texture(4)` /
-  binding 2 (`texU`) sur Windows / macOS / Linux. Le cbuffer porte le coin du sprite
+- **Liaison** : sprite au binding 1 (`texY`), champ au binding 2 (`texU`). Le cbuffer porte le coin du sprite
   (`color.rg`), son rapport w/h (`radius_px`) et l'écrasement du clic (`color.b`, cf. B.5). Le
   texel du sprite se tire de la taille du champ (`SDF_UPSAMPLE` / plus grand côté) : même valeur
   au bit près que l'ancien emplacement.
@@ -410,7 +409,7 @@ le point brut.
 Après : 0,0001 px au pire, sur les cinq caméras (plat, `iso`, `left`, `right` avec impact du
 plan, `follow-cursor`), quatre lissages, deux vitesses, avec et sans arrêt, flèche et main. Sur
 le rendu D3D11 d'une maquette dont les cibles portent une pastille rouge
-(`tests/cursor_tap_render.rs`, lissage 0,5) : la pointe est à 0,13 à 0,35 px du centre mesuré de
+(lissage 0,5) : la pointe est à 0,13 à 0,35 px du centre mesuré de
 la pastille, à plat, en `iso` et sous la caméra réelle, et la couvre.
 
 Le sprite plat garde `at(t)` : son rendu reste celui d'avant à l'octet.
@@ -440,12 +439,12 @@ contenu (`TiltedQuad::point_px`), comme le sprite du mode 13 ; le shader inverse
 (bilinéaire sous un angle fixe, projectif sous la caméra réelle) et dessine un disque dans le
 carré. L'anneau est donc posé sur le plan : ellipse sous `iso`, perspective exacte sous
 `follow-cursor`. Rien n'est dessiné hors de l'écran. Rust porte la courbe dans le temps
-(`impact_at`) ; les trois shaders ne dessinent que la forme de l'instant (`cursor_impact`).
+(`impact_at`) ; le shader ne dessine que la forme de l'instant (`cursor_impact`).
 Dessiné sous le curseur et sa traînée ; le backend logiciel le garde. Emplacements du cbuffer :
 en tête de la section « Impact du clic » de `frame_geometry.rs`.
 
 Vérifié : centre du carré sur le pixel du clic à 0,05 px près (plat, `iso`, `follow-cursor`) ;
-sur le rendu D3D11 et lavapipe, l'écart dû à l'anneau culmine au même rayon au-dessus et à gauche
+sur le rendu lavapipe, l'écart dû à l'anneau culmine au même rayon au-dessus et à gauche
 de la pastille ; plus rien après sa fenêtre.
 
 ### B.6 Boîte, traînée, coût
@@ -476,9 +475,7 @@ de la pastille ; plus rien après sa fenêtre.
   pointe gagne un liseré noir au bas de la paume. C'est la 3D, pas un défaut.
 - Un dessus plat (curseur centré) reçoit 0,88 de la lumière : son blanc sort gris clair (226),
   là où le dessus penché de la flèche sort blanc. Mêmes constantes d'éclairage qu'avant.
-- Le repli math de Windows (mode 4, sans sprite) reste plat.
 - L'ombre s'arrête au bord du rect de l'écran, pas à ses coins arrondis.
-- Le MSL n'est compilé et exécuté que par la CI macOS.
 - Le sprite plat et l'impact du plan (`regions::click_impact`, qui lit `at(t_c)` sur la piste
   lissée) ne convergent pas sur le point brut : leur rendu reste celui d'avant à l'octet. Sous un
   lissage fort, le rebond du sprite plat tombe donc à côté de la cible.
@@ -760,7 +757,7 @@ reste vrai.
 
 ### C.7 Le mode 17
 
-Un seul mode de shader, identique en HLSL, MSL et WGSL (`device_frame`), lancé de rayons par pixel
+Un seul mode de shader, en WGSL (`device_frame`), lancé de rayons par pixel
 dans la boîte de dessin.
 
 - **Repère du MODÈLE** : unité = l'unité du cadre `u` (C.2 bis), origine au centre du plan, x à
@@ -783,7 +780,6 @@ dans la boîte de dessin.
 
 ### C.8 Limites
 
-- Le **MSL n'est compilé et exécuté que par la CI macOS**, comme le mode 15.
 - **La charnière s'ouvre sous 90°** (84,5° à 86,9°) : c'est la condition pour voir le socle par la
   tranche depuis un œil à hauteur d'écran (C.3).
 - **L'œil du modèle n'est pas celui du plan** : sous un angle fixe, le relief de l'appareil converge
@@ -816,18 +812,17 @@ dans la boîte de dessin.
 | **8** | `feat(zoom): dolly the camera` | distance de fuite par région, dolly-zoom | PR 6 |
 | **9** | `feat(cursor): the cursor picks things up` *(plus tard)* | long press : le plan reste pressé pendant un glisser (v1 §PR 2b « Later ») | 7 |
 
-La PR 6 touche surtout la géométrie partagée par les trois backends, testable sans GPU ; ses
+La PR 6 touche surtout la géométrie, testable sans GPU ; ses
 shaders n'ajoutent qu'un warp projectif et une lampe, derrière un drapeau que les angles fixes
 laissent à 0 (rendu inchangé à l'octet). Le passage à l'orbite n'a touché que `camera.rs`, le
 cadreur et l'impact du clic : ni shader ni emplacement du mode 15.
 
-La PR 7 ajoute un mode de shader, donc elle se vérifie sur les trois backends : tests unitaires
-Rust de la pose, du contact, de l'ancrage et de la boîte ; rendus D3D11 sur une frame NV12
-synthétique ; le même test de rendu dans les modules Linux (lavapipe) et macOS (CI).
+La PR 7 ajoute un mode de shader, donc elle se vérifie au rendu : tests unitaires
+Rust de la pose, du contact, de l'ancrage et de la boîte ; test de rendu sur une frame NV12
+synthétique (lavapipe).
 
 La PR 7d ajoute le mode 17, donc elle se vérifie de la même façon : tests unitaires Rust de la
-face écran, de la boîte et du réglage ; rendus D3D11 sur une frame NV12 synthétique
-(`tests/device_frame_render.rs`) ; le même test de rendu dans les modules Linux (lavapipe) et
-macOS (CI).
+face écran, de la boîte et du réglage ; test de rendu sur une frame NV12 synthétique
+(lavapipe).
 
 **État** : PR 6, 7, 7b, 7c, 7d, 7e et 7f écrites et testées. 8 et 9 restent à faire.

@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 export interface KeySoundsControl {
-	/** Key capture exists on this platform. Where false, the toggle is not offered at all. */
-	supported: boolean;
 	/** The key timing service is installed. Where false, turning the toggle on cannot work. */
 	installed: boolean;
 	enabled: boolean;
@@ -15,8 +13,8 @@ export interface KeySoundsControl {
  */
 export function useKeySoundsStatus(
 	onUnavailable?: (reason: "denied" | "unavailable") => void,
-): Pick<KeySoundsControl, "supported" | "installed"> {
-	const [status, setStatus] = useState({ supported: false, installed: false });
+): Pick<KeySoundsControl, "installed"> {
+	const [status, setStatus] = useState({ installed: false });
 	const onUnavailableRef = useRef(onUnavailable);
 	onUnavailableRef.current = onUnavailable;
 

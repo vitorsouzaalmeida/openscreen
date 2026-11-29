@@ -5,26 +5,22 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import readline from "node:readline";
-import { app, BrowserWindow, ipcMain, Menu, net, session, systemPreferences } from "electron";
+import { app, BrowserWindow, ipcMain, net, session } from "electron";
 import type { CliProgressEvent, CliSourcesResult } from "../../src/lib/cliContracts";
-import { renameWithRetry } from "../atomic-rename";
 import { isDiagnosticModeEnabled } from "../diagnostics/main-log-file";
 import { getInstallChannel, ownsItsUpdates } from "../install-channel";
 import { getSelectedDesktopSource, registerIpcHandlers } from "../ipc/handlers";
 import { frameImages } from "../mcp/frame-images";
 import { openVideoInHiddenWindow } from "../mcp/hidden-video";
-import { watchForMacMcpShutdown } from "../mcp/mac-update-shutdown";
 import { serveMcpOverStdio } from "../mcp/stdio-server";
 import { readReleaseLookup, refreshReleaseLookup, updateNotice } from "../mcp/update-notice";
 import { registerSttIpc, shutdownStt } from "../stt";
 import { sendUsagePing, USAGE_PING_INTERVAL_MS } from "../usage-ping";
 import { createRunnerWindow } from "../windows";
 import { CLI_USAGE, type CliCommand } from "./args";
-import { onCliActivate } from "./openGui";
 import { runInfoCommand, runPackCommand } from "./projectCommands";
 import { createRunnerHost } from "./runnerHost";
 import { isolateCliSessionData } from "./sessionData";
-import { openStdin } from "./stdin";
 
 interface CliOutput {
 	json: boolean;
@@ -192,14 +188,11 @@ async function writeProjectFile(projectOut: string, projectData: unknown): Promi
 }
 
 function setupRecordStopSignals(stop: (reason: string) => void): void {
-	// SIGINT covers Ctrl+C everywhere; SIGTERM never fires on Windows, where
-	// stdin "stop" or --duration are the graceful alternatives (see docs/cli.md).
+	// Beside the signals, stdin "stop" and --duration end a take (see docs/cli.md).
 	process.on("SIGINT", () => stop("SIGINT"));
 	process.on("SIGTERM", () => stop("SIGTERM"));
 	try {
-		// Touching process.stdin can throw on Windows GUI-subsystem builds when
-		// spawned with stdio "ignore"; signals and --duration still work then.
-		const rl = readline.createInterface({ input: openStdin() });
+		const rl = readline.createInterface({ input: process.stdin });
 		rl.on("line", (line) => {
 			const trimmed = line.trim().toLowerCase();
 			if (trimmed === "stop" || trimmed === "q" || trimmed === "quit") {
@@ -280,22 +273,6 @@ export function runCli(command: CliCommand): void {
 	// so the WebGL-based export renderer still works.
 	app.commandLine.appendSwitch("enable-unsafe-swiftshader");
 
-	// Never show the dock icon for CLI runs, and hand a launch of the app that macOS routed
-	// to this process on to the GUI (see openGui.ts).
-	if (process.platform === "darwin") {
-		app.dock?.hide();
-		app.on("activate", () => onCliActivate(app.dock));
-		// No application menu either. That menu shows whenever this hidden process comes to the
-		// front, as it does while it hands a launch on to the GUI, and its Quit (Cmd+Q) would end
-		// the agent's MCP server rather than anything the user knowingly started. On macOS
-		// Electron installs its default menu on `will-finish-launching`, unless a menu was set
-		// first, so this null has to come now, while the main script loads. It only stops that
-		// default: a null never touches the native menu, which still holds a bare Quit. The empty
-		// menu set once the app is ready replaces that one.
-		Menu.setApplicationMenu(null);
-		void app.whenReady().then(() => Menu.setApplicationMenu(Menu.buildFromTemplate([])));
-	}
-
 	app.on("window-all-closed", () => {
 		// Completion is signalled via cli-done; a vanished window is a failure
 		// only while the run is still in flight. The MCP server outlives its runners.
@@ -351,7 +328,7 @@ export function runCli(command: CliCommand): void {
 				callback(allowed.includes(permission)),
 			);
 
-			// Browser-pipeline recording fallback (e.g. Linux, missing native helper)
+			// Browser-pipeline recording fallback (missing native helper)
 			// resolves the pre-selected source exactly like the GUI does.
 			session.defaultSession.setDisplayMediaRequestHandler(
 				(request, callback) => {
@@ -360,25 +337,11 @@ export function runCli(command: CliCommand): void {
 						callback({});
 						return;
 					}
-					callback({
-						video: source,
-						...(request.audioRequested && process.platform === "win32"
-							? { audio: "loopback" as const }
-							: {}),
-					});
+					callback({ video: source });
 				},
 				{ useSystemPicker: false },
 			);
 			milestone("session permission handlers registered");
-
-			if (command.kind === "record" && command.mic && process.platform === "darwin") {
-				const micStatus = systemPreferences.getMediaAccessStatus("microphone");
-				if (micStatus !== "granted") {
-					await systemPreferences.askForMediaAccess("microphone");
-				}
-			}
-
-			milestone("media access checked");
 
 			let cliWindow: BrowserWindow | null = null;
 			const { agentServices } = registerAppHandlersForCli(() => cliWindow);
@@ -405,15 +368,13 @@ export function runCli(command: CliCommand): void {
 				// opening the app would not change that.
 				const tellsAboutUpdates = app.isPackaged && ownsItsUpdates(getInstallChannel());
 				let closing = false;
-				let stopWatchingUpdate: (() => void) | undefined;
 				const closeMcp = () => {
 					if (closing) return;
 					closing = true;
-					stopWatchingUpdate?.();
 					// The Whisper helper must not outlive the server.
 					void shutdownStt().finally(() => app.exit(0));
 				};
-				const mcp = await serveMcpOverStdio({
+				await serveMcpOverStdio({
 					...agentServices,
 					userDataDir,
 					runners,
@@ -424,22 +385,6 @@ export function runCli(command: CliCommand): void {
 						: undefined,
 					onClose: closeMcp,
 				});
-				if (process.platform === "darwin" && tellsAboutUpdates) {
-					stopWatchingUpdate = watchForMacMcpShutdown(
-						{ executablePath: process.execPath, version: app.getVersion() },
-						() => {
-							// Keep recording, project-save and export runners alive until the client
-							// finishes them. Squirrel can wait; an unfinished take cannot be recovered.
-							if (mcp.isBusy()) return false;
-							safeWrite(
-								process.stderr,
-								"OpenScreen is updating. Restart the MCP server after the app returns.\n",
-							);
-							closeMcp();
-							return true;
-						},
-					);
-				}
 				milestone("mcp server listening on stdio");
 				if (tellsAboutUpdates) {
 					refreshReleaseLookup({
@@ -551,7 +496,7 @@ export function runCli(command: CliCommand): void {
 								`${command.projectPath} changed while it was being captioned, so nothing was written. Run captions again.`,
 							);
 						}
-						await renameWithRetry(tmpPath, target);
+						await fs.rename(tmpPath, target);
 					} finally {
 						await fs.rm(tmpPath, { force: true }).catch(() => undefined);
 					}
@@ -577,7 +522,7 @@ export function runCli(command: CliCommand): void {
 					const tmpOutPath = `${command.jsonOutPath}.${process.pid}.tmp`;
 					try {
 						await fs.writeFile(tmpOutPath, `${JSON.stringify(result.sources, null, 2)}\n`, "utf8");
-						await renameWithRetry(tmpOutPath, command.jsonOutPath);
+						await fs.rename(tmpOutPath, command.jsonOutPath);
 					} catch (writeError) {
 						// Best-effort: the original error is what the caller needs to see.
 						await fs.rm(tmpOutPath, { force: true }).catch(() => undefined);

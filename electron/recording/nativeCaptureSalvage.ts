@@ -1,22 +1,22 @@
 import fs from "node:fs/promises";
 
 /**
- * Recovering what a macOS take left on disk when its stop failed.
+ * Recovering what a native take left on disk when its helper died or its stop failed.
  *
  * # What a failed take leaves behind
  *
- * The helper's AVAssetWriter writes fragmented MP4 (`movieFragmentInterval` = 1 s).
- * A clean stop rewrites it flat — `ftyp mdat moov` — but a writer that died, or a
- * helper that was killed, leaves the fragmented shape as it was:
+ * The capture helper writes fragmented MP4, about one fragment a second
+ * (`electron/native/pipewire-capture/src/encoder.rs`). A helper that died or was
+ * killed leaves the fragments it had closed, and whatever it had begun after them:
  *
- *     ftyp  mdat  moov[… mvex]  (mdat moof)*  wide  mdat
+ *     ftyp  moov[… mvex]  (moof mdat)*  …torn tail
  *
- * The first `mdat` holds the first second, indexed by the `moov` sample table.
- * Each later fragment writes its `mdat` BEFORE the `moof` that indexes it, with an
- * absolute data offset (`tfhd` flag 0x1). The final `mdat` is the fragment that was
- * still open, and no `moof` indexes it. ffmpeg, libavformat, Chromium and the editor
- * all open such a file as it is, with the right duration (measured on real takes:
- * 4 s, 10 s, 29 s, 73 s).
+ * Each `moof` indexes its own fragment, with data offsets relative to itself
+ * (`default_base_moof`) or absolute ones (`tfhd` flag 0x1): the walk reads both, and
+ * also the layout that writes each `mdat` BEFORE its `moof` and leaves a last,
+ * unindexed `mdat` of size 0, which is what the test fixtures are. ffmpeg,
+ * libavformat, Chromium and the editor all open such a file as it is, with the
+ * right duration (measured on real takes: 4 s, 10 s, 29 s, 73 s).
  *
  * # Why this is not mp4box
  *
@@ -36,14 +36,12 @@ import fs from "node:fs/promises";
  * recoverable while bytes that could break it are still on disk.
  */
 
-import type { NativeMacCaptureStopResult } from "./nativeMacCaptureStop";
-
 /** Guards against a corrupt size field making a structural box look enormous. */
 const MAX_INDEX_BOX_BYTES = 64 * 1024 * 1024;
 
 type Box = { type: string; start: number; headerSize: number; size: number };
 
-export type NativeMacCaptureInspection =
+export type NativeCaptureInspection =
 	| {
 			ok: true;
 			fileBytes: number;
@@ -56,7 +54,7 @@ export type NativeMacCaptureInspection =
 	  }
 	| { ok: false; reason: string; fileBytes: number; validBytes: number };
 
-export type NativeMacSalvageResult =
+export type NativeSalvageResult =
 	| {
 			ok: true;
 			screenVideoPath: string;
@@ -369,16 +367,14 @@ function tallyFragmentSamples(
 }
 
 /** What a capture file on disk can still give back, without changing it. */
-export async function inspectNativeMacCapture(
-	filePath: string,
-): Promise<NativeMacCaptureInspection> {
+export async function inspectNativeCapture(filePath: string): Promise<NativeCaptureInspection> {
 	let handle: fs.FileHandle | null = null;
 	let fileBytes = 0;
 	try {
 		handle = await fs.open(filePath, "r");
 		fileBytes = (await handle.stat()).size;
 		const { boxes, validBytes } = await walkTopLevel(handle, fileBytes);
-		const fail = (reason: string): NativeMacCaptureInspection => ({
+		const fail = (reason: string): NativeCaptureInspection => ({
 			ok: false,
 			reason,
 			fileBytes,
@@ -447,8 +443,8 @@ export async function inspectNativeMacCapture(
  * A torn tail is cut off and the result inspected again, so success always means
  * the file on disk opens as it is.
  */
-export async function salvageNativeMacCapture(filePath: string): Promise<NativeMacSalvageResult> {
-	const first = await inspectNativeMacCapture(filePath);
+export async function salvageNativeCapture(filePath: string): Promise<NativeSalvageResult> {
+	const first = await inspectNativeCapture(filePath);
 	if (!first.ok) {
 		return { ok: false, reason: first.reason };
 	}
@@ -470,7 +466,7 @@ export async function salvageNativeMacCapture(filePath: string): Promise<NativeM
 			reason: `could not cut off the torn end: ${error instanceof Error ? error.message : String(error)}`,
 		};
 	}
-	const second = await inspectNativeMacCapture(filePath);
+	const second = await inspectNativeCapture(filePath);
 	if (!second.ok) {
 		return { ok: false, reason: second.reason };
 	}
@@ -494,50 +490,4 @@ export function formatDuration(seconds: number) {
 	const minutes = Math.floor((total % 3600) / 60);
 	const rest = String(total % 60).padStart(2, "0");
 	return hours > 0 ? `${hours}:${String(minutes).padStart(2, "0")}:${rest}` : `${minutes}:${rest}`;
-}
-
-/**
- * The file a failed stop may be salvaged from, or null.
- *
- * Only once the helper has exited: a stop that timed out leaves a helper that may
- * still be inside finishWriting, and salvaging truncates.
- */
-export function nativeMacSalvageTarget(
-	result: NativeMacCaptureStopResult,
-	targetPath: string | null,
-): string | null {
-	return !result.ok && result.exited && targetPath ? targetPath : null;
-}
-
-/** NSError descriptions that say nothing a person can act on. */
-const GENERIC_ERROR_DESCRIPTIONS = new Set(["The operation could not be completed"]);
-
-/**
- * The warning for a take whose stop failed but whose file was recovered.
- *
- * The helper's messages are a sentence followed by a raw NSError, e.g. "Recording
- * stopped: the video file could not be written (video append: Error Domain=…
- * NSLocalizedDescription=Disk Full …)". The sentence is kept; the NSError is
- * reduced to its localized description, and only when that says something —
- * AVFoundation's -11800 says "The operation could not be completed".
- */
-export function describeSalvagedTake(failureMessage: string, durationSec: number) {
-	const text = failureMessage.trim().replace(/^Recording stopped:\s*/i, "");
-	const description = /NSLocalizedDescription=([^,}]+)/.exec(text)?.[1]?.trim();
-	const usefulDescription =
-		description && !GENERIC_ERROR_DESCRIPTIONS.has(description) ? description : undefined;
-
-	let reason = text;
-	const errorStart = text.indexOf("Error Domain=");
-	if (errorStart !== -1) {
-		const openParen = text.lastIndexOf("(", errorStart);
-		const sentence = text.slice(0, openParen === -1 ? errorStart : openParen).trim();
-		if (sentence && usefulDescription) {
-			reason = `${sentence} (${usefulDescription})`;
-		} else {
-			reason = sentence || usefulDescription || description || "the recorder failed";
-		}
-	}
-	reason = reason.replace(/[.\s]+$/, "");
-	return `Recording stopped after ${formatDuration(durationSec)}: ${reason}. The part recorded until then was saved.`;
 }

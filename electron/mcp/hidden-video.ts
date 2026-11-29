@@ -1,7 +1,6 @@
 // A video decoded by Chromium's own <video> element, in a blank hidden page: its
 // duration and size, and still frames of it. A GIF goes through WebCodecs' ImageDecoder
-// instead (see openGif). No renderer bundle and no ffmpeg (the Windows installer ships no
-// ffmpeg executable).
+// instead (see openGif). No renderer bundle and no ffmpeg.
 
 import { pathToFileURL } from "node:url";
 import { BrowserWindow } from "electron";

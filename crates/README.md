@@ -1,96 +1,63 @@
-# crates/ — le compositeur natif D3D11 (le fast-path natif retenu)
+# crates/ — le compositeur natif
 
 | Crate | Rôle |
 |---|---|
-| [`compositor/`](compositor) | La bibliothèque : D3D11, décodage, pipeline, effets HLSL, scène, curseur, audio, vue live. **Code de production** — la preview et l'export de l'app passent par là. |
+| [`compositor/`](compositor) | La bibliothèque : wgpu (Vulkan), décodage ffmpeg, pipeline d'export, effets WGSL, scène, curseur, audio, vue live. **Code de production** — la preview et l'export de l'app passent par là. |
 | [`compositor-view-napi/`](compositor-view-napi) | L'addon napi-rs. C'est lui qui produit `compositor_view.node`, **le binaire packagé dans l'app**. |
+
+Linux seulement. Le rendu passe par Vulkan : un vrai GPU quand il y en a un, le rastériseur
+logiciel de Mesa (lavapipe) sinon, que l'app signale comme backend `"cpu"`.
 
 Un `.node` périmé s'est déjà retrouvé packagé sans que personne tique. Le garde-fou est
 décrit dans
-[`build-and-packaging.md`](../technical-documentation/engineering/build-and-packaging.md#stale-native-artifacts) ;
-en un mot : sur Windows, packager avec `npm run build:win`, jamais `npm run build`.
+[`build-and-packaging.md`](../technical-documentation/engineering/build-and-packaging.md#stale-native-artifacts).
 
-Le reste de ce document est l'historique du POC qui a produit ce compositeur. La crate
-`poc-d3d` (GUI Win32 de preview/export et harnais de bench fps) a depuis été retirée du
-dépôt : les sections « Build & run » et « Fixture » ci-dessous décrivent un binaire qui
-n'existe plus, et restent comme trace de la façon dont les chiffres ont été mesurés.
+## Disposition
 
-Troisième POC de rendu d'OpenScreen, à côté de [`poc/`](../poc) (web, WebCodecs + WebGPU)
-et [`poc-native/`](../poc-native) (Rust + wgpu/Vulkan). Voir la spec :
-[`technical-documentation/engineering/rendering-performance.md`](../technical-documentation/engineering/rendering-performance.md),
-annexe D (D.6 en particulier).
-
-**Ce qu'il prouve.** Le chemin natif GPU-résident — celui que `poc-native` a montré bloqué
-sur le driver AMD (Vulkan Video absent, cf. D.5) — est en réalité **débloqué via D3D11**,
-sur le driver actuel, sans mise à jour. Application Windows native écrite de zéro (pas un
-fork) : **un seul `ID3D11Device`, zéro readback CPU entre les étapes** —
-
-```
-décode D3D11VA (×2 sources, NV12 GPU) → compositeur HLSL → RGB→NV12 (2 passes RTV)
-                                      → encode h264_amf (GPU→GPU) → mux MP4
-```
-
-Effets, écrits depuis les maths (mêmes que le compositeur WGSL) : layout animé, zooms,
-NV12→RGB BT.709, coins arrondis + masques (SDF), ombres portées (pénombre SDF), fond flouté
-(dual-Kawase), flou de mouvement par vélocité, curseur custom + click bounce.
-
-**Résultat mesuré** (protocole §C.2 du doc : régime soutenu, tour de chauffe jeté,
-spread < 15 %) : config tous-effets **~126 fps** en 1080p60, au-dessus du web (79) et de
-wgpu (48–68). Le fps enveloppe demux → décode → composite → encode → mux (§10 : une lecture
-d'horloge avant/après tout le run). Détail des couches C0→C8 : [`technical-documentation/architecture/native-compositor.md`](../technical-documentation/architecture/native-compositor.md).
-
-C'est le **fast-path natif retenu** pour Windows (cf. le marqueur de décision dans l'annexe D).
-`poc/` reste l'hôte de lancement portable ; `poc-native` reste la preuve de portabilité du
-compositeur (WGSL natif à l'identique) + la carte des coûts.
-
-## Stack
-
-- **Rust + windows-rs**, D3D11 nu (feature level 11_1, `VIDEO_SUPPORT`, multithread-protected).
-  Décision framework en [`technical-documentation/architecture/native-compositor.md`](../technical-documentation/architecture/native-compositor.md) (Vulkan/Direct2D/GStreamer/wgpu instruits, écartés).
-- **ffmpeg (libav\*)** LGPL pour demux / décode D3D11VA / encode `h264_amf` / mux. Bindings
-  générés par `bindgen` (choix vs `ffmpeg-next` : suit ffmpeg 8.x — voir [`technical-documentation/architecture/native-compositor.md`](../technical-documentation/architecture/native-compositor.md)),
-  shim C (`shim.c`) pour les structs opaques.
-- Compositeur HLSL (`src/shaders.hlsl`) compilé au build (`build.rs`), embarqué en bytecode.
+- `compositor/src/lib.rs` ré-exporte les modules du backend sous les noms que le reste du
+  code utilise : `d3d` (`d3d_linux.rs`, le device), `compositor` (`compositor_linux.rs`, le
+  moteur), `pipeline` (`pipeline_linux.rs`, décodeur et export), `text` (`text_linux.rs`).
+- `frame_geometry.rs`, `regions.rs`, `scene.rs`, `cursor.rs`, `timeline_walk.rs` : tout ce
+  qui se calcule sans GPU, donc se teste sans device.
+- `src/vk_shaders/*.wgsl` : les shaders. Ce sont des ports des shaders HLSL et Metal des
+  anciens backends Windows et macOS, auxquels leurs commentaires renvoient encore pour le
+  détail ; ils se lisent dans l'historique git
+  (`git show 035f4fac:crates/compositor/src/shaders.hlsl`).
+- `shim.c` + `wrapper_linux.h` : ce que `build.rs` donne à `cc` et à `bindgen` pour lier
+  ffmpeg.
 
 ## Prérequis
 
-- Rust (toolchain msvc), Visual Studio (MSVC + Windows SDK), LLVM (libclang, pour bindgen).
-- **Build ffmpeg LGPL-shared** dans `thirdparty/` (non versionné) : récupérer
-  `ffmpeg-n8.1.2-win64-lgpl-shared` (le build pinné dans `.cargo/config.toml` — le
-  MÊME que `scripts/fetch-ffmpeg.mjs` vendorise, sinon le require() de l'addon échoue),
-  dézipper dans
-  `thirdparty/`. Le chemin est relatif au dossier, fixé dans `.cargo/config.toml` (`FFMPEG_DIR`).
-  `LIBCLANG_PATH` y pointe l'install LLVM. Ajuste le chemin vcvars dans `x.bat` si besoin.
+- Rust, un compilateur C, et libclang (pour `bindgen`).
+- Le build ffmpeg **LGPL-shared** dans `thirdparty/ffmpeg-linux64-lgpl-shared` (non
+  versionné) : `npm run fetch:ffmpeg:sdk` le pose. `FFMPEG_DIR` désigne un autre arbre
+  s'il contient `include/` et `lib/`.
 
-## Build & run
+## Build et tests
 
-`x.bat` encapsule vcvars + ffmpeg/bin sur le PATH runtime. Deux modes :
+L'addon de l'app se construit depuis la racine du dépôt :
 
-**GUI (défaut)** — preview/playback interactive + export. Rapproche le POC d'une intégration
-app : le même compositeur/pipeline mesuré alimente une vraie boucle de rendu.
-
-```
-x.bat run --release [-- --fixture fixture --out out]
+```sh
+npm run build:native:compositor:linux
 ```
 
-Fenêtre native : preview du compositing en lecture bouclée (swapchain DXGI flip, blit
-zéro-copie du RT), sélecteur de preset C0→C8, Play/Pause, **Export** (barre de progression +
-bilan _temps + fps_). Écrit `out/export.mp4`. Détail : [`technical-documentation/architecture/native-compositor.md`](../technical-documentation/architecture/native-compositor.md).
+Le script renomme les symboles ffmpeg des bibliothèques vendorisées avant l'édition de
+liens (sans quoi l'addon se rattacherait au ffmpeg de Chromium) et pose le `.node` dans
+`electron/native/bin/linux-<arch>/`.
 
-**Bench (§9/§10)** — la mesure fps headless, inchangée :
+Pour travailler sur les crates, `cargo` suffit, depuis ce dossier :
 
+```sh
+cargo check --all-targets
+LD_LIBRARY_PATH=$PWD/thirdparty/ffmpeg-linux64-lgpl-shared/lib cargo test --workspace --lib --tests
 ```
-x.bat run --release -- --cfg C0..C8 --fixture fixture --repeat 3 --out out/
-```
 
-Produit `out/C{0..8}.mp4` (1080p60, 360 frames), `out/C{n}_f{60,180,300}.png`,
-`out/report.json` + table markdown sur stdout.
+`--lib --tests` écarte les doc-tests : `bindgen` recopie les commentaires des en-têtes
+ffmpeg dans `ffi.rs`, et rustdoc prend leurs exemples C pour du Rust.
 
-## Fixture
-
-Deux flux screen (le 2ᵉ simule une webcam HQ), 1080p60 CBP, 360 frames, coupés en `-c copy`.
-Médias non versionnés (convention des autres POC) — provenance et commandes de régénération
-dans `fixture/fixture.json`, qui est suivi.
+Les tests qui rendent des pixels se sautent d'eux-mêmes sans device Vulkan (lavapipe
+suffit), et ceux qui lisent un vrai média sont opt-in par variable d'environnement — chaque
+fichier de `compositor/tests/` dit laquelle en tête.
 
 ## Docs
 
@@ -98,5 +65,3 @@ L'architecture du compositeur est documentée dans
 [`technical-documentation/architecture/native-compositor.md`](../technical-documentation/architecture/native-compositor.md),
 et les mesures qui l'ont choisie dans
 [`technical-documentation/engineering/rendering-performance.md`](../technical-documentation/engineering/rendering-performance.md).
-Ce README ne couvre que le build et le run de la crate. `spikes/` = les probes jetables
-(Direct2D, NV12 render-target) conservés comme preuve.

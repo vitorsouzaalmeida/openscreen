@@ -1,12 +1,11 @@
 import fs from "node:fs/promises";
-import { renameWithRetry } from "../atomic-rename";
 import { CompositorViewService } from "../native-bridge/services/compositorViewService";
 
 export type ReindexResult =
 	| { reindexed: true; packets: number; streams: number; wallS: number }
 	| {
 			reindexed: false;
-			reason: "unsupported-platform" | "no-addon" | "remux-failed" | "empty-output" | "io-error";
+			reason: "no-addon" | "remux-failed" | "empty-output" | "io-error";
 	  };
 
 /**
@@ -37,7 +36,7 @@ export type ReindexResult =
  *   - A standards-conformant container, rather than the H.264-in-WebM
  *     combination only Chromium emits.
  *
- * So this REPLACES the duration patch on Linux rather than adding to it. Both
+ * So this REPLACES the duration patch rather than adding to it. Both
  * rewrite the file exactly once, so the I/O cost is unchanged; the output is
  * strictly more correct. When the remux is unavailable or fails, the caller
  * falls back to the header patch and behaviour is exactly what it was before.
@@ -56,14 +55,6 @@ export async function reindexRecordingOnDisk(
 	filePath: string,
 	service: Pick<CompositorViewService, "remuxSeekable"> = new CompositorViewService(),
 ): Promise<ReindexResult> {
-	// Linux-only by intent, not by capability: it is the only platform whose
-	// screen capture goes through MediaRecorder. Windows and macOS record via
-	// native helpers that write indexed files at the source, so rewriting their
-	// output would be pure cost.
-	if (process.platform !== "linux") {
-		return { reindexed: false, reason: "unsupported-platform" };
-	}
-
 	// Same directory as the recording, so the final rename is a same-filesystem
 	// operation and therefore atomic. A temp dir could sit on another mount,
 	// where rename() degrades to copy+unlink and stops being atomic.
@@ -91,7 +82,7 @@ export async function reindexRecordingOnDisk(
 			return { reindexed: false, reason: "empty-output" };
 		}
 
-		await renameWithRetry(tmpPath, filePath);
+		await fs.rename(tmpPath, filePath);
 		return {
 			reindexed: true,
 			packets: stats.packets,

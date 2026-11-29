@@ -1,11 +1,5 @@
-//! Le modèle de boîte de la plaque de fond d'un bloc de texte, partagé par les deux
-//! rastériseurs.
-//!
-//! `text_windows.rs` (Direct2D) et `text_macos.rs` (CoreText) dessinent la même chose avec
-//! deux API qui n'ont rien en commun ; ce qu'elles PEUVENT partager, ce sont les trois
-//! nombres qui décident de l'allure du bloc. Ils vivent ici parce que c'est exactement le
-//! genre de constante qui dérive en silence quand elle est recopiée : rien dans un rendu
-//! Windows ne signale qu'une marge macOS a bougé, et personne ne compare les deux à l'œil.
+//! Le modèle de boîte de la plaque de fond d'un bloc de texte : les trois nombres qui
+//! décident de l'allure du bloc.
 //!
 //! Les valeurs viennent du modèle de boîte de référence de l'app — le `<span>` que
 //! l'overlay DOM posait derrière le texte et son jumeau canvas
@@ -33,8 +27,7 @@ pub fn padding(font_px: f32) -> (f32, f32) {
 }
 
 /// Rayon des coins de la plaque, en pixels de sortie. `plate_w`/`plate_h` le bornent à la
-/// moitié du plus petit côté : au-delà, Direct2D comme CoreGraphics rendent une forme
-/// dégénérée plutôt qu'un rectangle arrondi.
+/// moitié du plus petit côté : au-delà, la forme dégénère au lieu d'un rectangle arrondi.
 pub fn radius(font_px: f32, plate_w: f32, plate_h: f32) -> f32 {
     (font_px.max(1.0) * RADIUS_EM)
         .min(plate_w * 0.5)

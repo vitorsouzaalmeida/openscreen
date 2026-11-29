@@ -3,13 +3,11 @@
 # WHY IT LIVES HERE AND NOT IN crates/.
 #
 # `crates/` is the compositor workspace: a rendering library plus the napi addon
-# the app links, sharing wgpu/ffmpeg/windows dependencies and a French comment
-# convention. This is not that. It is a sidecar executable spawned over stdio,
-# exactly like `electron/native/screencapturekit/` (Swift) and
-# `electron/native/wgc-capture/` (C++). Putting it in the compositor workspace
-# would drag its dependency tree (ashpd/zbus, cc, png) into every
-# `cargo build -p compositor-view-napi` resolution for no benefit, and would put
-# a Linux-only binary behind a workspace whose default member is a Windows POC.
+# the app links, sharing wgpu/ffmpeg dependencies and a French comment
+# convention. This is not that. It is a sidecar executable spawned over stdio.
+# Putting it in the compositor workspace would drag its dependency tree
+# (ashpd/zbus, cc, png) into every `cargo build -p compositor-view-napi`
+# resolution for no benefit.
 #
 # IT DOES SHARE FFMPEG — and only ffmpeg. Stage 2 encodes H.264 here, against the
 # same vendored tree the compositor uses (crates/thirdparty/). The crucial

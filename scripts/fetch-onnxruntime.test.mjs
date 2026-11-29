@@ -48,7 +48,7 @@ describe("fetch-onnxruntime pins", () => {
 	// assertion iterating an empty array and passing vacuously.
 	it("still finds the pin table", () => {
 		expect(version, "VERSION not found in fetch-onnxruntime.mjs").toMatch(/^\d+\.\d+\.\d+$/);
-		expect(slugs.length).toBeGreaterThanOrEqual(4);
+		expect(slugs.length).toBeGreaterThanOrEqual(2);
 		expect(digests).toHaveLength(slugs.length);
 		expect(tags).toHaveLength(slugs.length);
 	});
@@ -97,78 +97,69 @@ describe("fetch-onnxruntime pins", () => {
 		}
 	});
 
-	// The keys are matched against `${process.platform}-${process.arch}`, so a
-	// plausible-looking typo (`darwin-aarch64`, `win-x64`) silently provisions
-	// nothing and the effect is off with no error anywhere.
-	it("keys the table by real process.platform-process.arch tags", () => {
+	// The keys are matched against `linux-${process.arch}`, so a plausible-looking
+	// typo (`linux-aarch64`) silently provisions nothing and the effect is off with no
+	// error anywhere.
+	it("keys the table by real linux-<process.arch> tags", () => {
 		for (const tag of tags) {
-			expect(tag).toMatch(/^(win32|darwin|linux)-(x64|arm64)$/);
+			expect(tag).toMatch(/^linux-(x64|arm64)$/);
 		}
 		expect(new Set(tags).size, "duplicate tag in the pin table").toBe(tags.length);
 	});
-
-	// Microsoft publishes no osx-x86_64 asset from 1.27 on. main() has a branch that
-	// explains that and exits 0 so the Intel release build still succeeds; if someone
-	// adds a darwin-x64 entry, that branch makes it dead and the effect stays off.
-	it("does not pin darwin-x64, which upstream does not publish", () => {
-		expect(tags).not.toContain("darwin-x64");
-		expect(source).toMatch(/tag === "darwin-x64"/);
-	});
 });
 
-// The version string cannot tell two builds of one release apart: Microsoft's osx-arm64
-// 1.27.1 (minos 14.0) and the floor-pinned one built here (minos 13.0) both carry it, and
-// a checkout that had staged the first kept hearing "Already present" until
-// before-pack.cjs refused to package it.
+// The version string cannot tell two builds of one release apart: a library from another
+// archive of the same version carries it too, and a checkout that had staged that one
+// kept hearing "Already present".
 describe("fetch-onnxruntime staged library", () => {
 	const pinned = { sha256: "a".repeat(64) };
 	let dir;
 	let dest;
 	let stamp;
 
-	/** A library the version-string check alone accepted: Mach-O magic + `\0VERSION\0`. */
+	/** A library the version-string check alone accepted: ELF magic + `\0VERSION\0`. */
 	const stage = (build) =>
 		fs.writeFileSync(
 			dest,
 			Buffer.concat([
-				Buffer.from([0xcf, 0xfa, 0xed, 0xfe]),
+				Buffer.from([0x7f, 0x45, 0x4c, 0x46]),
 				Buffer.from(`\0${version}\0${build}`, "latin1"),
 			]),
 		);
 
 	beforeEach(() => {
 		dir = fs.mkdtempSync(path.join(os.tmpdir(), "openscreen-ort-test-"));
-		dest = path.join(dir, "libonnxruntime.dylib");
-		stamp = path.join(dir, ".onnxruntime-darwin-arm64.json");
+		dest = path.join(dir, "libonnxruntime.so");
+		stamp = path.join(dir, ".onnxruntime-linux-x64.json");
 	});
 	afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 	it("keeps the library it vendored", () => {
-		stage("floor-pinned");
+		stage("pinned");
 		writeStamp(dest, stamp, pinned);
 		expect(stagedMismatch(dest, stamp, pinned)).toBeNull();
 	});
 
 	it("re-fetches the right version string with no record of its archive", () => {
-		stage("upstream");
+		stage("other");
 		expect(stagedMismatch(dest, stamp, pinned)).toMatch(/no record/);
 	});
 
 	it("re-fetches the right version string vendored from another archive", () => {
-		stage("upstream");
+		stage("other");
 		writeStamp(dest, stamp, { sha256: "b".repeat(64) });
 		expect(stagedMismatch(dest, stamp, pinned)).toMatch(/different archive/);
 	});
 
 	it("re-fetches the right version string copied over a vendored library", () => {
-		stage("floor-pinned");
+		stage("pinned");
 		writeStamp(dest, stamp, pinned);
-		stage("upstream");
+		stage("other");
 		expect(stagedMismatch(dest, stamp, pinned)).toMatch(/replaced/);
 	});
 
 	it("keeps the stamp out of the per-target directories electron-builder ships", () => {
 		const bin = path.join(HERE, "..", "electron", "native", "bin");
-		expect(path.dirname(stampPathFor("darwin-arm64"))).toBe(bin);
+		expect(path.dirname(stampPathFor("linux-x64"))).toBe(bin);
 	});
 });

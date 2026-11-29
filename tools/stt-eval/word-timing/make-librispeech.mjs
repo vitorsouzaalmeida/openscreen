@@ -3,7 +3,7 @@
 // 10-20 ms from a human's).
 // Usage: OSC_WORD_TIMING_DATA=<another data dir> node make-librispeech.mjs \
 //          <LibriSpeech/test-clean> <librispeech_alignments/test-clean> [--max-min 60]
-//   -> the same layout as make-corpus.mjs (clips/<id>.wav + <id>.ref.json,
+//   -> the layout the harness reads (clips/<id>.wav + <id>.ref.json,
 //      corpus-manifest.json), clean condition only, so run-helper.mjs
 //      --condition clean, run-align.mjs and evaluate.mjs work unchanged.
 // Consecutive utterances of a chapter are joined into clips of up to 40 s, so a

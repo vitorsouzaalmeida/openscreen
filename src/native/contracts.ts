@@ -3,7 +3,7 @@ import type { StylePreset, StylePresetAppearance } from "../lib/ai-edition/style
 export const NATIVE_BRIDGE_CHANNEL = "native-bridge:invoke";
 export const NATIVE_BRIDGE_VERSION = 1;
 
-export type NativePlatform = "darwin" | "win32" | "linux";
+export type NativePlatform = "linux";
 export type CursorProviderKind = "native" | "none";
 export type NativeCursorType =
 	| "arrow"
@@ -99,7 +99,7 @@ export interface ProjectFileResult {
 }
 
 // ---- Compositor view domain (Option A embed) -----------------------------
-// Drives a native D3D11 compositor preview window embedded in the main app
+// Drives a native compositor preview window embedded in the main app
 // window. The Rust napi-rs addon (`compositor_view.node`) lives at
 // `electron/native/compositor-view/` and is built OUT OF SCOPE for the TS
 // layer; the service falls back to a safe no-op when the addon is absent so
@@ -123,9 +123,9 @@ export interface CompositorViewResult {
 
 /** Which backend the native compositor runs on.
  *
- *  `"cpu"` = WARP rasterisation with software decode and encode, selected automatically
- *  when no usable D3D11 GPU is present. Output is identical to the GPU path — the effects
- *  all render — but the preview runs at roughly 8 fps with everything on and exports take
+ *  `"cpu"` = software rasterisation with software decode and encode, selected automatically
+ *  when no usable GPU is present. Output is identical to the GPU path — the effects
+ *  all render — but the preview is slow with everything on and exports take
  *  minutes rather than seconds, so it is worth telling the user about.
  *
  *  `"none"` = no native compositor at all (addon absent: pure-web dev, jsdom). NOT a
@@ -139,14 +139,14 @@ export interface CompositorBackendResult {
 /** Whether this machine can segment the camera, and if not, what is missing.
  *
  *  `"ready"` — runtime and model both present.
- *  `"no-runtime"` — no ONNX Runtime library. Upstream publishes none for Intel Macs, and a dev
- *  checkout or a `--dir` build has none staged either.
+ *  `"no-runtime"` — no ONNX Runtime library: a dev checkout or a `--dir` build has none
+ *  staged.
  *  `"no-model"` — the runtime is there but the `.onnx` does not resolve.
  *  `"none"` — no usable native addon: none loaded at all (the pure-web/dev case), or one
  *  too old to answer the probe. Not a degraded machine, and not a verdict on the runtime.
  *
- *  Asked rather than guessed. Gating on `process.platform` was wrong in both directions: it hid
- *  the control on a Linux box that could segment, and showed it on an Intel Mac that never can. */
+ *  Asked rather than guessed: a gate on the platform hid the control on a box that could
+ *  segment, and would show it on one that cannot. */
 export type SegmentationSupport = "ready" | "no-runtime" | "no-model" | "none";
 
 export interface SegmentationSupportResult {
@@ -171,27 +171,6 @@ export interface CompositorFramePacket {
 	 *  the screen frame's time in its source file. Absent from an older addon. */
 	clipIndex?: number;
 	sourceTimeSec?: number;
-}
-
-/** What travels with a preview frame handed over as a shared GPU texture (Windows): all a
- *  {@link CompositorFramePacket} says but the pixels, plus the view the frame belongs to. The
- *  main process sends it alongside the texture, to `electronAPI.onCompositorFrame`. */
-export interface CompositorSharedFrameMeta {
-	viewId: number;
-	gen: number;
-	width: number;
-	height: number;
-	footage: number[] | null;
-	footageProjective: boolean;
-	/** See {@link CompositorFramePacket.clipIndex}. */
-	clipIndex?: number;
-	sourceTimeSec?: number;
-}
-
-/** `readFrame`'s answer for a frame sent as a shared texture. The texture reached
- *  `onCompositorFrame` before this reply did, so only the generation is news here. */
-export interface CompositorSharedFrameReceipt extends CompositorSharedFrameMeta {
-	shared: true;
 }
 
 /** Un clip de la timeline pour l'export multiclip natif (fichiers screen+webcam + trim). */
@@ -403,12 +382,6 @@ type EmptyPayload = Record<string, never>;
 export type NativeBridgeRequest =
 	| {
 			domain: "system";
-			action: "getPlatform";
-			payload?: EmptyPayload;
-			requestId?: string;
-	  }
-	| {
-			domain: "system";
 			action: "getAssetBasePath";
 			payload?: EmptyPayload;
 			requestId?: string;
@@ -605,14 +578,6 @@ export type NativeBridgeRequest =
 			 *  already holds the current generation — the idle path, no buffer copied).
 			 *  The nested `data` Buffer survives IPC via Electron's structured clone. */
 			payload: { id: number; sinceGen: number };
-			requestId?: string;
-	  }
-	| {
-			domain: "compositor";
-			/** Back to read-back frames: a shared frame reached the canvas as nothing, i.e.
-			 *  Chromium could not open the texture. */
-			action: "stopSharedFrames";
-			payload: { id: number };
 			requestId?: string;
 	  }
 	| {

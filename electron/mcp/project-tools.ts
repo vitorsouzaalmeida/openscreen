@@ -1,7 +1,7 @@
 // The project's own fields and its media, as MCP tools: rename the project, import a
 // file into its media, remove one. Run by the tool runner like any document edit
 // (openscreen-mcp-server.ts), so the project open in the editor changes there, live
-// and one Ctrl/Cmd+Z step, and any other project meets the same checkpoint rule. The
+// and one Ctrl+Z step, and any other project meets the same checkpoint rule. The
 // app's channel serves them too, so `openscreen mcp` hands them to the running app.
 //
 // Deleting a project is deliberately not here: it cannot be undone, and nothing an

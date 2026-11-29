@@ -33,16 +33,6 @@ interface Window {
 		 *  `compositor.export`/`compositor.exportMulti` runs. Distinct from `exportOnFrameAck`,
 		 *  the OLD web/CPU pipeline's per-frame ack, not a progress signal. */
 		onNativeExportProgress?: (callback: (frames: number, exportId?: string) => void) => () => void;
-		/** Preview frames the main process hands over as shared GPU textures (Windows). The
-		 *  listener draws `frame` and closes it; one listener at a time. Returns the
-		 *  unsubscribe. Optional: shim/web contexts have no bridge. */
-		onCompositorFrame?: (
-			listener: (
-				frame: VideoFrame,
-				meta: import("../src/native/contracts").CompositorSharedFrameMeta,
-			) => void,
-		) => () => void;
-
 		getSources: (opts: Electron.SourcesOptions) => Promise<ProcessedDesktopSource[]>;
 		switchToEditor: () => Promise<void>;
 		switchToHud: () => Promise<void>;
@@ -51,10 +41,6 @@ interface Window {
 			opened: boolean;
 			reason?: string;
 		}>;
-		/** Sources are picked in Apple's system picker (macOS 15.2+), not in an app list. */
-		usesSystemSourcePicker?: () => Promise<boolean>;
-		/** Name of the last source picked in Apple's picker, for display only: it is not selected. */
-		getLastPickedSource?: () => Promise<string | null>;
 		prepareCameraPreviewCapture?: () => Promise<number | undefined>;
 		restoreCameraPreviewCapture?: (token: number) => Promise<void>;
 		onCameraPreviewAvailability?: (callback: (available: boolean) => void) => () => void;
@@ -83,7 +69,7 @@ interface Window {
 		onRecordingPrefsChanged: (
 			callback: (prefs: import("./ipc/handlers").RecordingPrefs) => void,
 		) => () => void;
-		/** Key press timing for takes: whether this platform has it, and whether its service is installed. */
+		/** Key press timing for takes: whether its service is installed. */
 		getKeySoundsStatus: () => Promise<import("./keystrokes/keySoundsRecording").KeySoundsStatus>;
 		/** The "Key sounds" toggle was turned back off: the prompt was dismissed, or there is no service. */
 		onKeySoundsUnavailable: (callback: (reason: "denied" | "unavailable") => void) => () => void;
@@ -101,29 +87,6 @@ interface Window {
 		) => () => void;
 		/** Optional for the same reason. */
 		setAiEditionOpenProject?: (projectId: string | null) => void;
-		requestCameraAccess: () => Promise<{
-			success: boolean;
-			granted: boolean;
-			status: string;
-			error?: string;
-		}>;
-		/** macOS privacy permissions; see electron/permissions/macPermissions.ts. */
-		permissions: {
-			get: () => Promise<import("./permissions/macPermissions").PermissionsSnapshot>;
-			request: (kind: import("./permissions/macPermissions").PermissionKind) => Promise<void>;
-			openSettings: (kind: import("./permissions/macPermissions").PermissionKind) => Promise<void>;
-			relaunch: () => Promise<void>;
-			close: () => Promise<void>;
-		};
-		requestNativeMacCursorAccess: () => Promise<{
-			success: boolean;
-			granted: boolean;
-			// "not-determined" is the only genuine denial; the rest mean the helper
-			// never got to ask. See macNativeCursorRecordingSession.ts.
-			status: "granted" | "not-determined" | "missing-helper" | "error" | "exited" | "timeout";
-			accessibilityTrusted: boolean;
-			error?: string;
-		}>;
 		assetBaseUrl: string;
 		storeRecordedVideo: (
 			videoData: ArrayBuffer,
@@ -162,93 +125,12 @@ interface Window {
 			cursorCaptureMode?: import("../src/lib/recordingSession").CursorCaptureMode,
 			reserveOnly?: boolean,
 		) => Promise<{ success: boolean; error?: string }>;
-		isNativeWindowsCaptureAvailable: () => Promise<{
-			success: boolean;
-			available: boolean;
-			helperPath?: string;
-			reason?: string;
-			error?: string;
-		}>;
-		isNativeMacCaptureAvailable: () => Promise<{
-			success: boolean;
-			available: boolean;
-			helperPath?: string;
-			reason?: "unsupported-platform" | "missing-helper" | string;
-			error?: string;
-		}>;
-		startNativeWindowsRecording: (
-			request: import("../src/lib/nativeWindowsRecording").NativeWindowsRecordingRequest,
-		) => Promise<import("../src/lib/nativeWindowsRecording").NativeWindowsRecordingStartResult>;
-		stopNativeWindowsRecording: (discard?: boolean) => Promise<{
-			success: boolean;
-			path?: string;
-			session?: import("../src/lib/recordingSession").RecordingSession;
-			message?: string;
-			discarded?: boolean;
-			error?: string;
-			/**
-			 * A camera was recorded but produced nothing usable, so the session was
-			 * saved without it. Still a success — the screen video is intact.
-			 */
-			webcamDropped?: boolean;
-		}>;
-		pauseNativeWindowsRecording: () => Promise<{
-			success: boolean;
-			error?: string;
-		}>;
-		resumeNativeWindowsRecording: () => Promise<{
-			success: boolean;
-			error?: string;
-		}>;
-		startNativeMacRecording: (
-			request: import("../src/lib/nativeMacRecording").NativeMacRecordingRequest,
-		) => Promise<import("../src/lib/nativeMacRecording").NativeMacRecordingStartResult>;
-		onNativeMacPresenterOverlayChanged: (
-			callback: (
-				event: import("../src/lib/nativeMacRecording").NativeMacPresenterOverlayEvent,
-			) => void,
-		) => () => void;
-		onNativeMacSystemAudioUnavailable: (callback: () => void) => () => void;
-		pauseNativeMacRecording: () => Promise<{
-			success: boolean;
-			error?: string;
-		}>;
-		resumeNativeMacRecording: () => Promise<{
-			success: boolean;
-			error?: string;
-		}>;
-		stopNativeMacRecording: (discard?: boolean) => Promise<{
-			success: boolean;
-			path?: string;
-			session?: import("../src/lib/recordingSession").RecordingSession;
-			message?: string;
-			discarded?: boolean;
-			/** The take ended before it was stopped, but its recording was kept. */
-			warning?: string;
-			/** The stop failed and the recording was recovered from what was on disk. */
-			recovered?: boolean;
-			error?: string;
-		}>;
-		attachNativeMacWebcamRecording: (payload: {
-			screenVideoPath: string;
-			recordingId: number;
-			webcam: import("../src/lib/recordingSession").RecordedVideoAssetInput;
-			cursorCaptureMode?: import("../src/lib/recordingSession").CursorCaptureMode;
-			durationMs?: number;
-			webcamOffsetMs?: number;
-		}) => Promise<{
-			success: boolean;
-			path?: string;
-			session?: import("../src/lib/recordingSession").RecordingSession;
-			message?: string;
-			error?: string;
-		}>;
 		isNativeLinuxCaptureAvailable: () => Promise<{
 			success: boolean;
 			available: boolean;
 			backend?: "x11" | "pipewire";
 			helperPath?: string;
-			reason?: "unsupported-platform" | "missing-helper" | string;
+			reason?: "missing-helper" | string;
 			error?: string;
 		}>;
 		/**
@@ -312,9 +194,8 @@ interface Window {
 		onStopRecordingFromTray: (callback: () => void) => () => void;
 		openExternalUrl: (url: string) => Promise<{ success: boolean; error?: string }>;
 		openRepoPage: () => Promise<void>;
-		starPromptExportFinished: () => Promise<{ offer: boolean; store: boolean }>;
+		starPromptExportFinished: () => Promise<{ offer: boolean }>;
 		dismissStarPrompt: () => Promise<void>;
-		openStoreReview: () => Promise<{ success: boolean }>;
 		pickExportSavePath: (
 			fileName: string,
 			exportFolder?: string,
@@ -425,12 +306,6 @@ interface Window {
 			message?: string;
 			error?: string;
 		}>;
-		preparePreviewAudioTrack: (filePath: string) => Promise<{
-			success: boolean;
-			path?: string | null;
-			message?: string;
-			error?: string;
-		}>;
 		getLoudnessGain: (filePath: string) => Promise<{
 			success: boolean;
 			gainDb: number;
@@ -480,13 +355,10 @@ interface Window {
 		onMenuLoadProject: (callback: () => void) => () => void;
 		onMenuSaveProject: (callback: () => void) => () => void;
 		onMenuSaveProjectAs: (callback: () => void) => () => void;
-		/** Edit > Undo / Redo. On macOS the menu is the only route Cmd+Z has to the
-		 *  renderer at all — see `electron/edit-menu.ts`. */
+		/** Edit > Undo / Redo, forwarded from the menu — see `electron/edit-menu.ts`. */
 		onMenuUndo: (callback: () => void) => () => void;
 		onMenuRedo: (callback: () => void) => () => void;
 		quitApp: () => void;
-		getPlatform: () => string;
-		getSystemVersion: () => string;
 		getAppInfo: () => Promise<{ version: string; canCheckForUpdates: boolean }>;
 		checkForUpdates: () => Promise<void>;
 		showAbout: () => Promise<void>;
@@ -523,15 +395,6 @@ interface Window {
 		isGlobalShortcutAvailable: () => Promise<boolean>;
 		hudOverlayHide: () => void;
 		hudOverlayClose: () => void;
-		setHudOverlayIgnoreMouseEvents: (ignore: boolean) => void;
-		/** Window-relative cursor position, pushed while the HUD is click-through and
-		 *  therefore receiving no pointer events of its own. Returns an unsubscribe. */
-		onHudOverlayCursor: (callback: (x: number, y: number) => void) => () => void;
-		/** Pins the overlay's current position as the origin for `dragHudOverlayTo`. */
-		beginHudOverlayDrag: () => void;
-		/** Total pointer travel since `beginHudOverlayDrag`, not a per-frame delta. */
-		dragHudOverlayTo: (deltaX: number, deltaY: number) => void;
-		endHudOverlayDrag: () => void;
 		/** Resizes the overlay and reports the visible stack's rect inside the requested
 		 *  size (window-relative); positioning decisions are made on that rect. */
 		setHudOverlaySize: (

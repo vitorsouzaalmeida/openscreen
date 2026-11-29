@@ -1,29 +1,23 @@
-//! Moteur de composition Linux -- wgpu / WGSL.
+//! Moteur de composition -- wgpu / WGSL.
 //!
-//! Equivalent Linux de `compositor_windows.rs` / `compositor_macos.rs` : meme
-//! surface publique (`Compositor::{new, new_sized, normalize_render_size,
+//! Surface publique (`Compositor::{new, new_sized, normalize_render_size,
 //! render_size, set_scene, set_live_params, set_cursor, set_cursor_time,
 //! set_timeline_time, set_programme_time, clear_cursor, scene_snapshot,
-//! clear_srv_cache, compose_frame, readback_direct}`) pour que `live.rs` et `compositor-view-napi`
-//! (cfg-re-exportes via `crate::compositor`) l'utilisent sans connaitre la
-//! plateforme. S'y ajoutent, specifiques a ce backend, les trois entrees de la
-//! ring de staging (`set_readback_depth`, `readback_submit`, `readback_take`) :
-//! seul l'export Linux les utilise, cf. `ReadbackRing`.
+//! clear_srv_cache, compose_frame, readback_direct}`) que `live.rs` et
+//! `compositor-view-napi` consomment via `crate::compositor`. S'y ajoutent les
+//! trois entrees de la ring de staging (`set_readback_depth`, `readback_submit`,
+//! `readback_take`) : seul l'export les utilise, cf. `ReadbackRing`.
 //!
-//! **Iso-render.** La GEOMETRIE (placement de chaque calque) vient de
-//! `frame_geometry::plan_frame` -- la MEME fonction que Windows/macOS, au pixel
-//! pres. Ce module ne fait que RENDRE le `FrameGeometry` via wgpu/WGSL
-//! (`vk_shaders/layer.wgsl`), la ou macOS le rend via Metal/MSL.
+//! **Geometrie.** Le placement de chaque calque vient de
+//! `frame_geometry::plan_frame`. Ce module ne fait que RENDRE le `FrameGeometry`
+//! via wgpu/WGSL (`vk_shaders/layer.wgsl`).
 //!
-//! **Portee actuelle.** `compose_frame` rend le coeur : fond uni + calque ecran
-//! cover-fit (coins arrondis). Les calques riches (webcam PiP, curseur,
-//! annotations texte mode 11, blur de fond, motion blur) sont dessines
-//! par les memes primitives (`draw_layer`) et arrivent par iterations, comme le
-//! port Metal les a ajoutes -- chacun reutilise `layer.wgsl` (modes deja portes)
-//! ou une passe dediee (`blur.wgsl`).
+//! **Calques.** `compose_frame` rend le fond, le calque ecran cover-fit (coins
+//! arrondis) et les calques riches (webcam PiP, curseur, annotations texte
+//! mode 11, blur de fond, motion blur) par les memes primitives (`draw_layer`) :
+//! chacun reutilise `layer.wgsl` ou une passe dediee (`blur.wgsl`).
 //!
-//! **Segmentation du sujet webcam.** Les quatre etages tournent ici comme sur les
-//! deux autres back-ends : `capture_webcam_rgb` rend la camera dans une cible
+//! **Segmentation du sujet webcam.** `capture_webcam_rgb` rend la camera dans une cible
 //! 256x144 et la relit, `segmentation.rs` (partage, EP CPU d'ONNX Runtime) produit
 //! le masque sur son propre thread, `set_webcam_mask` le televerse en R8, et
 //! `layer.wgsl` branche dessus sur `fx.z`. Cf.
@@ -37,8 +31,7 @@ use wgpu::util::DeviceExt;
 use crate::config::Cfg;
 use crate::d3d::Gpu;
 use crate::ffi::AVFrame;
-// Re-exports que le code partage (live.rs, compositor-view-napi) consomme via
-// `crate::compositor::…`, a l'identique de `compositor_macos`.
+// Re-exports que live.rs et compositor-view-napi consomment via `crate::compositor::…`.
 pub use crate::frame_geometry::{
     live_params_from_scene, webcam_shape_code, FIXTURE_FRAMES, LayerCB, LiveParams, OUT_H, OUT_W,
 };
@@ -87,9 +80,7 @@ fn prism_mesh_bytes() -> Vec<u8> {
 
 /// Un calque de fond deja lie, en attente de son `draw`. `_buf`/`_tex`/`_view`
 /// ne sont jamais relus : ils gardent en vie ce que le bind group reference
-/// jusqu'au submit. Ce backend encode toute la frame avant de la soumettre, la
-/// ou D3D11 dessine au fil de l'eau ; d'ou cette boite, la que Windows n'a pas
-/// besoin d'equivalent.
+/// jusqu'au submit. wgpu encode toute la frame avant de la soumettre ; d'ou cette boite.
 ///
 /// Vit au niveau module (et non dans `compose_frame`) parce que le fond d'ecran
 /// ET le fond de la bulle webcam sont desormais construits par les memes
@@ -249,18 +240,15 @@ struct YuvTargets {
 // Segmentation du sujet webcam
 // ---------------------------------------------------------------------------
 
-/// Cadence de l'inference. Meme valeur et meme raison que
-/// `compositor_windows::SEGMENTATION_HZ` : une silhouette ne bouge pas de facon
+/// Cadence de l'inference : une silhouette ne bouge pas de facon
 /// perceptible en 16 ms, et c'est le seul levier mesure qui divise le cout par
 /// deux sans toucher au modele.
 const SEGMENTATION_HZ: u32 = 30;
 
 /// Cible RGBA + buffer de staging pour extraire la frame webcam a la resolution
-/// du modele. Pendant wgpu de `compositor_windows::SegCapture`.
+/// du modele.
 ///
-/// La divergence tient au `bpr`. D3D11 rend un row pitch decide par le driver et
-/// Metal accepte la largeur nue ; `copy_texture_to_buffer` exige, lui, un
-/// `bytes_per_row` multiple de 256. Il est donc padde ICI, a la creation, et
+/// `copy_texture_to_buffer` exige un `bytes_per_row` multiple de 256. Il est donc padde ICI, a la creation, et
 /// depadde a la lecture — exactement ce que `ReadbackRing` fait deja pour le RT.
 /// A 256 px de large le padding est nul (1024 est deja aligne), mais rien dans
 /// cette structure ne le suppose : c'est `width` qui decide, pas le modele.
@@ -313,7 +301,7 @@ pub struct Compositor {
     pipeline: wgpu::RenderPipeline,
     /// Meme shader et meme layout que `pipeline`, blend ADDITIF pondere par la
     /// constante de blend. Sert a sommer les copies de la trainee du curseur
-    /// dans `accum` ; cf. `blend_add` cote Windows.
+    /// dans `accum`.
     pipeline_add: wgpu::RenderPipeline,
     /// `pipeline` et `pipeline_add` avec les modeles 3D : le curseur modelise, l'impact de son
     /// clic, l'appareil et son ombre, et rien d'autre (cf. `layer_source`, `draw_layer`).
@@ -382,8 +370,8 @@ pub struct Compositor {
     #[allow(dead_code)]
     text_raster: Option<crate::text::TextRasterizer>,
 
-    /// Cache des sprites curseur (PNG RGBA -> texture wgpu), par chemin. Meme
-    /// role que `img_cache` cote macOS. Charge une fois, PAS pour la session : l'entree
+    /// Cache des sprites curseur (PNG RGBA -> texture wgpu), par chemin.
+    /// Charge une fois, PAS pour la session : l'entree
     /// est evincable des qu'elle sort du jeu actif d'une frame, et un retour dessus la
     /// rechargera -- cf. `cached_image`.
     /// Le quatrieme champ du tuple est le tick d'usage, qui donne l'ordre LRU
@@ -415,18 +403,17 @@ pub struct Compositor {
     /// Pyramide de profondeur de champ (mode 8) : la video en RGBA8 a demi-resolution
     /// de la texture DECODEUR, mips compris (texture, vue tous niveaux, vue par niveau),
     /// et sa taille de niveau 0. Allouee au premier ecran incline, recreee quand la
-    /// texture decodeur change de taille. Cf. `compositor_windows::RgbaTarget`.
+    /// texture decodeur change de taille.
     dof_pyramid: RefCell<Option<DofPyramid>>,
     /// L'enregistrement a sa resolution, pour les effets qui lisent `footage()` (taille, texture,
     /// vue) : alloue au premier d'entre eux, recree quand la coupe change de taille, peint
-    /// seulement aux frames ou un tel effet est actif. Cf. `compositor_windows::fill_footage_copy`.
+    /// seulement aux frames ou un tel effet est actif.
     footage_copy: RefCell<Option<(u32, u32, wgpu::Texture, wgpu::TextureView)>>,
 
     /// Images d'annotation, indexees par ID d'annotation -- PAS par chemin comme
     /// `img_cache`. Une annotation image porte souvent une data-URI de plusieurs
     /// mega-octets ; s'en servir comme cle de HashMap la ferait hacher a chaque
-    /// frame. La longueur de la source sert de temoin de changement, comme cote
-    /// macOS.
+    /// frame. La longueur de la source sert de temoin de changement.
     ann_img_cache: RefCell<std::collections::HashMap<String, (wgpu::Texture, u32, u32, usize)>>,
 
     // --- Segmentation du sujet webcam (cf. `pump_segmentation`) ---
@@ -619,9 +606,8 @@ impl Compositor {
         let pipeline_models = mk_layer("layer-models", &module_models, over);
         // SOMME pondere : `src * constante + dst`. La constante (posee par pass
         // via `set_blend_constant`) vaut 1/taps, donc N copies d'un curseur
-        // parfaitement immobile redonnent exactement ce curseur. Transcription
-        // du `blend_add` D3D11 (BLEND_FACTOR / ONE / OP_ADD sur couleur ET
-        // alpha) ; l'alpha doit suivre la couleur, sinon la somme n'est plus
+        // parfaitement immobile redonnent exactement ce curseur. Blend
+        // BLEND_FACTOR / ONE / OP_ADD sur couleur ET alpha ; l'alpha doit suivre la couleur, sinon la somme n'est plus
         // premultipliee et la composition finale delave la trainee.
         let sum = wgpu::BlendComponent {
             src_factor: wgpu::BlendFactor::Constant,
@@ -875,8 +861,8 @@ impl Compositor {
     }
 
     /// Le meme compositeur, rasterisant a `w`x`h` : seules les cibles qui ont la taille du
-    /// rendu sont reallouees. Cf. `compositor_windows::Compositor::resized`. Ici, reconstruire
-    /// le compositeur entier refaisait en plus tous les shaders et pipelines wgpu.
+    /// rendu sont reallouees. Reconstruire le
+    /// compositeur entier referait en plus tous les shaders et pipelines wgpu.
     ///
     /// Les rings de relecture repartent vides a leur profondeur : leurs buffers ont l'ancienne
     /// taille, comme les cibles YUV, reconstruites a la premiere demande. Une copie encore en
@@ -1057,8 +1043,7 @@ impl Compositor {
     ///
     /// UNE seule fois par frame, AVANT toute annotation : les flous doivent voir
     /// l'image composee SANS les flous eux-memes, sinon deux zones qui se
-    /// recouvrent s'echantillonnent l'une l'autre selon l'ordre de dessin. Meme
-    /// contrat que le `blit` + `generate_mipmaps` de `compositor_macos`.
+    /// recouvrent s'echantillonnent l'une l'autre selon l'ordre de dessin.
     ///
     fn generate_ann_mips(&self, encoder: &mut wgpu::CommandEncoder) {
         encoder.copy_texture_to_texture(
@@ -1093,7 +1078,7 @@ impl Compositor {
     /// wgpu n'a pas de `generate_mipmaps` : chaque niveau est une passe de rendu
     /// plein ecran qui echantillonne le precedent. Le filtre lineaire sur une
     /// source exactement deux fois plus grande EST la moyenne 2x2, donc cette
-    /// boucle produit la meme pyramide que le blit Metal.
+    /// boucle produit une pyramide exacte.
     fn generate_mips(&self, encoder: &mut wgpu::CommandEncoder, mips: &[wgpu::TextureView]) {
         // Les bind groups doivent survivre a leur passe : on les garde tous ici.
         let mut keep: Vec<(wgpu::Buffer, wgpu::BindGroup)> = Vec::new();
@@ -1172,8 +1157,7 @@ impl Compositor {
         let cb = LayerCB {
             mode: -1.0,
             color: [1.0, 1.0, 1.0, 1.0],
-            // Convention HLSL/Metal (`compositor_windows::blur_bg`) : texel de la
-            // SOURCE en .xy, offset en .z. Parite des trois backends.
+            // Texel de la SOURCE en .xy, offset en .z.
             fx: [1.0 / src_px[0], 1.0 / src_px[1], off, 0.0],
             ..Default::default()
         };
@@ -1221,7 +1205,7 @@ impl Compositor {
 
     /// Floute le RT (le fond deja dessine) : dual-Kawase, `levels` down (RT -> 1/2 ->
     /// 1/4 -> 1/8) puis autant d'up, niveaux et ecart tires de la force
-    /// (`background_blur_steps`, partage avec D3D/Metal). ~gaussien a cout borne.
+    /// (`background_blur_steps`). ~gaussien a cout borne.
     fn blur_bg(&self, encoder: &mut wgpu::CommandEncoder, amount: f32) {
         let Some((levels, off)) = crate::frame_geometry::background_blur_steps(amount) else {
             return;
@@ -1258,7 +1242,7 @@ impl Compositor {
         *self.live_params.borrow_mut() = p;
     }
 
-    /// Cf. `compositor_windows::set_has_webcam` — le seul champ de `LiveParams` qui dépend du
+    /// Le seul champ de `LiveParams` qui dépend du
     /// clip courant, rebranché par `walk_composited_timeline` sans écraser le reste.
     pub fn set_has_webcam(&self, v: bool) {
         self.live_params.borrow_mut().has_webcam = v;
@@ -1495,8 +1479,8 @@ impl Compositor {
         rpass.draw(0..3, 0..1);
     }
 
-    /// Peint l'enregistrement a sa resolution pour `footage()` (`docs/shader-effects.md`, C.2). Port
-    /// de `compositor_windows::fill_footage_copy` : la coupe du metrage (`content_cut`, le repere de
+    /// Peint l'enregistrement a sa resolution pour `footage()` (`docs/shader-effects.md`, C.2). La
+    /// coupe du metrage (`content_cut`, le repere de
     /// `fx_to_footage`) en UN draw du mode 0, par la meme conversion que l'ecran dessine.
     #[allow(clippy::too_many_arguments)]
     fn encode_footage_copy(
@@ -1644,8 +1628,7 @@ impl Compositor {
     /// (uniform + deux textures + sampler). Cree AVANT la render pass pour que
     /// les ressources vivent pendant tout le pass. Un buffer PAR draw :
     /// `write_buffer` entre draws d'une meme pass ne s'entrelace pas.
-    /// `LayerCB` d'une ombre portee (mode 2), identique a `draw_shadow` cote
-    /// macOS et au bloc equivalent cote Windows.
+    /// `LayerCB` d'une ombre portee (mode 2).
     ///
     /// Le quad est ELARGI de `spread` de chaque cote et decale de `offset_px` ;
     /// le shader y trace un SDF de rect arrondi dont l'alpha decroit sur la
@@ -1676,8 +1659,7 @@ impl Compositor {
     }
 
     /// `LayerCB` de l'ombre d'un ecran INCLINE (mode 12) : la penombre suit le
-    /// quadrilatere projete, pas son rect englobant. Port de
-    /// `compositor_macos::draw_quad_shadow`.
+    /// quadrilatere projete, pas son rect englobant.
     #[allow(clippy::too_many_arguments)]
     fn quad_shadow_cb(
         &self,
@@ -1838,9 +1820,8 @@ impl Compositor {
         }
     }
 
-    /// Charge un PNG/JPEG (chemin fichier ou data URI) en texture RGBA8. Port
-    /// wgpu du `load_image_texture` macOS, memes chemins (`decode_data_uri`
-    /// partage, crate `image`). Sert aux sprites de curseur (mode 7).
+    /// Charge un PNG/JPEG (chemin fichier ou data URI) en texture RGBA8
+    /// (`decode_data_uri`, crate `image`). Sert aux sprites de curseur (mode 7).
     fn load_image_texture(&self, path: &str) -> Result<(wgpu::Texture, u32, u32)> {
         let img = if let Some(bytes) = crate::frame_geometry::decode_data_uri(path) {
             image::load_from_memory(&bytes)
@@ -1909,7 +1890,7 @@ impl Compositor {
     }
 
     /// Champ de distance du sprite `path` (binding 2 du mode 15) et sa forme, calcules au
-    /// premier appel. Parite `compositor_windows::cursor_sdf`.
+    /// premier appel.
     fn cursor_sdf(&self, path: &str) -> Result<(wgpu::Texture, SpriteShape)> {
         if let Some(hit) = self.sdf_cache.borrow().get(path) {
             return Ok(hit.clone());
@@ -1983,9 +1964,7 @@ impl Compositor {
         let (tex, w, h) = self.load_image_texture(path)?;
         let mut cache = self.img_cache.borrow_mut();
         cache.insert(path.to_string(), (tex.clone(), w, h, tick));
-        // La politique vit dans `frame_geometry` : les trois backends la
-        // partagent, comme la geometrie, plutot que d'entretenir trois copies
-        // qui finiraient par diverger.
+        // La politique vit dans `frame_geometry`, comme la geometrie.
         let entries: Vec<(String, u64, u64)> =
             cache.iter().map(|(k, e)| (k.clone(), e.1 as u64 * e.2 as u64 * 4, e.3)).collect();
         let protect_from = self.img_frame_start.get();
@@ -2054,7 +2033,7 @@ impl Compositor {
     /// selecteur montrait. Peindre le fond puis composer la camera en detourage
     /// donne exactement le meme resultat (`lerp(fond, camera, personne)`, ici par
     /// le melange alpha) pour les trois sortes de fond, en reutilisant les chemins
-    /// deja eprouves du fond d'ecran, et sans rien ajouter aux trois shaders.
+    /// deja eprouves du fond d'ecran, et sans rien ajouter au shader.
     ///
     /// `quad_px` / `radius_px` sont ceux de la bulle : le fond doit epouser ses
     /// coins arrondis, sinon un rectangle deborde derriere la camera.
@@ -2121,10 +2100,8 @@ impl Compositor {
 
     /// Extrait la frame webcam en RGB8 a la resolution du modele, dans `out`.
     ///
-    /// Pendant wgpu de `compositor_windows::capture_webcam_rgb`, avec les memes
-    /// contraintes d'appel. Comme cote Metal, rien n'est « requisitionne » : la
-    /// passe s'ouvre sur `SegCapture::view` et se referme. La contrainte d'ordre
-    /// tient malgre tout, et pour une autre raison — cette methode ATTEND sa
+    /// Rien n'est « requisitionne » : la passe s'ouvre sur `SegCapture::view` et se
+    /// referme. Une contrainte d'ordre tient malgre tout — cette methode ATTEND sa
     /// propre soumission, donc l'appeler une fois la passe de composition
     /// encodee serialiserait CPU et GPU sur exactement le chemin que cette
     /// conception garde recouvert. Elle tourne donc dans le prologue de
@@ -2303,7 +2280,7 @@ impl Compositor {
     /// NV12 avec les strides SIMD de swscale. La texture n'est recreee que si la
     /// resolution du modele change, ce qui n'arrive pas en regime etabli.
     ///
-    /// Pas de double buffer, et pour la meme raison que cote Metal : quand
+    /// Pas de double buffer : quand
     /// `pump_segmentation` appelle ceci, la frame precedente est deja drainee —
     /// `capture_webcam_rgb` attend sa soumission, et la preview comme l'export
     /// passent par `readback_take`, qui attend la sienne. Si cet invariant
@@ -2357,10 +2334,8 @@ impl Compositor {
     }
 
     /// Un tour de segmentation : televerse le masque pret, puis soumet une
-    /// nouvelle frame si la cadence l'autorise. Port de
-    /// `compositor_windows::pump_segmentation` — worker, boite aux lettres,
-    /// limiteur de cadence et demarrage paresseux sont independants de la
-    /// plateforme, seuls les deux appels GPU changent.
+    /// nouvelle frame si la cadence l'autorise : worker, boite aux lettres,
+    /// limiteur de cadence et demarrage paresseux.
     ///
     /// Les deux moities sont volontairement desynchronisees. Le masque televerse
     /// ici vient de la frame precedente — une frame de retard sur une silhouette
@@ -2576,8 +2551,7 @@ impl Compositor {
         // Etendue valide de la texture webcam : les decodeurs allouent des
         // textures alignees (`linux_frames` arrondit deja aux dimensions paires),
         // donc la frame n'occupe pas forcement toute la texture. `.max(1)` au
-        // denominateur — `tex_dims` rend (1, 1) sur une webcam absente, la ou le
-        // chemin Windows divise sans garde parce qu'il a toujours les deux frames.
+        // denominateur — `tex_dims` rend (1, 1) sur une webcam absente.
         let w_valid = [wcw / (wtw.max(1)) as f32, wch / (wth.max(1)) as f32];
 
         // Segmentation, AVANT le moindre encodeur de composition :
@@ -2659,7 +2633,7 @@ impl Compositor {
         // ROTATION 3D (presets iso/left/right d'une zoom region). La geometrie du
         // tilt est calculee UNE fois : l'ombre et l'ecran doivent porter exactement
         // le meme quadrilatere, sinon l'ombre se decolle des que l'un des deux
-        // change. `regions` fait toute la trigo (partagee avec macOS/Windows) ; ici
+        // change. `regions` fait toute la trigo ; ici
         // on ne fait que l'empaqueter.
         let s_px = [g.s_dst[2] * rw, g.s_dst[3] * rh];
         let tilt = g.screen_tilt(s_px);
@@ -2687,8 +2661,7 @@ impl Compositor {
         // par ce couple pour retrouver l'UV qu'il occupait alors, et floute le long
         // du segment. `src_prev = g.screen_src(g.cut)` et non un `cut` d'avant : la coupe est
         // identique aux deux frames (`plan_frame` ne fait varier que le rect de
-        // DESTINATION entre `s_dst` et `s_dst_prev`), ce que Windows documente
-        // aussi. Le mouvement vient donc entierement de `dst_prev`.
+        // DESTINATION entre `s_dst` et `s_dst_prev`). Le mouvement vient donc entierement de `dst_prev`.
         //
         // Au mode 8, ces deux champs portent deja les coins projetes du quad
         // (BR/BL dans `src_prev`, `plane_px` dans `dst_prev`) : le plan d'avant
@@ -2722,7 +2695,7 @@ impl Compositor {
                     ..Default::default()
                 }
             }
-            // Mode 8, partage avec Windows et macOS (`tilted_screen_cb`).
+            // Mode 8 (`tilted_screen_cb`).
             Some(quad) => tilted_screen_cb(
                 quad,
                 s_px,
@@ -2749,8 +2722,8 @@ impl Compositor {
             None,
             dof_pyramid.map(|p| &p.view),
         );
-        // Remplissage de la pyramide : UN draw du mode 0 en UV plein vers son niveau 0
-        // (cf. `compositor_windows::fill_dof_pyramid`), `color.a = 1`, un seul tap.
+        // Remplissage de la pyramide : UN draw du mode 0 en UV plein vers son niveau 0,
+        // `color.a = 1`, un seul tap.
         let dof_fill = dof_pyramid.map(|p| {
             let full = [0.0, 0.0, 1.0, 1.0];
             let cb = LayerCB {
@@ -2772,9 +2745,8 @@ impl Compositor {
         // cote Rust, si bien que le curseur « Ombre » de l'UI ne faisait rien sur
         // Linux.
         //
-        // Les fractions de reglage viennent de `frame_geometry`, partagees avec
-        // macOS/Windows : l'ombre a la meme taille relative sur les trois
-        // plateformes quelle que soit la resolution de sortie.
+        // Les fractions de reglage viennent de `frame_geometry` : l'ombre a la meme
+        // taille relative quelle que soit la resolution de sortie.
         //
         // L'ombre suit la silhouette REELLEMENT affichee : rect arrondi (mode 2)
         // quand l'ecran est droit, quadrilatere projete (mode 12) quand il penche. Avec un
@@ -2852,8 +2824,7 @@ impl Compositor {
         // `g.w_radius`). `g.shape_fade` ne regit que la bulle (coins, ombre) : il
         // vaut 0 pendant un palier Full Camera, ou la webcam remplit le cadre.
         // `webcam_planes` garde les vues en vie pendant le pass.
-        // `lp.has_webcam` is the gate Windows (`compositor_windows.rs`) and macOS
-        // (`compositor_macos.rs`) both apply and this backend did not. It is false
+        // `lp.has_webcam` is the gate. It is false
         // when the clip has no camera — and in that case the "webcam" decoder holds
         // the SCREEN video, because `open_and_seek_clip` falls back to it rather
         // than leave the pair half-open. Without this check a recording with no
@@ -2906,8 +2877,7 @@ impl Compositor {
         };
         // L'ombre se juge sur le mode DE LA SCENE, pas sur `effect_code` : le fond
         // personnalise se compose desormais en detourage (code 1) tout en gardant
-        // sa bulle, et tester le code compose la lui retirerait. Meme lecture que
-        // `is_cutout` cote Windows.
+        // sa bulle, et tester le code compose la lui retirerait.
         let is_cutout = matches!(
             scene_ref.as_ref().and_then(|s| s.webcam_effect.as_ref()),
             Some(e) if e.shader_code() == 1.0
@@ -2920,8 +2890,7 @@ impl Compositor {
             // spectaculaire des que le masque est un cercle ou un carre, ou la
             // boite est forcee carree et une camera 16:9 s'ecrase de 1,78x.
             //
-            // `cover_crop_uv` est la primitive partagee que macOS et Windows
-            // utilisent ; elle rend le rect inchange quand il a deja le bon
+            // `webcam_source_rect` rend le rect inchange quand il a deja le bon
             // ratio, donc aucun placement correct ne bouge.
             let [cu0, cv0, cu1, cv1] = crate::frame_geometry::webcam_source_rect(
                 [wcw, wch],
@@ -2968,8 +2937,7 @@ impl Compositor {
 
         // OMBRE de la camera. Pas dans les presets « bloc » (dual-frame,
         // vertical-stack) : la camera y est collee a l'ecran comme une tuile,
-        // et une ombre entre les deux dessinerait une couture. Meme condition
-        // que macOS.
+        // et une ombre entre les deux dessinerait une couture.
         //
         // Pas en detourage non plus : l'ombre appartient a la bulle PiP, et en
         // detourage il n'y a plus de bulle — une ombre portee par un rectangle
@@ -2999,14 +2967,12 @@ impl Compositor {
         // en place pendant que le contenu grossit dessous. `s_dst` a tenu ce role
         // gratuitement tant que le zoom vivait dans la coupe source ; depuis
         // l'issue #179 il vit dans la BOITE, et l'ancrer dessus fait zoomer les
-        // sous-titres avec l'ecran. Windows et macOS ont ete corriges alors, ce
-        // backend non. Le natif peignant AUSSI l'apercu, la derive se voyait des
-        // l'edition, pas seulement a l'export.
+        // sous-titres avec l'ecran. Le natif peignant AUSSI l'apercu, la derive se voyait
+        // des l'edition, pas seulement a l'export.
         // Exception : le flou de confidentialite suit le contenu, via
         // `FrameGeometry::privacy_mask` -- un masque doit rester sur ce qu'il cache.
-        // Port de `compositor_macos::draw_annotations` : memes modes, memes
-        // replis, meme ordre. Seul le texte diverge, tinte cote shader (atlas R8)
-        // au lieu d'une couleur bakee dans la texture.
+        // Le texte est teinte cote shader (atlas R8), pas par une couleur bakee
+        // dans la texture.
         struct AnnDraw {
             layer: LayerBind,
             /// Gardent l'atlas / la texture image en vie jusqu'au submit. `None`
@@ -3023,7 +2989,7 @@ impl Compositor {
         // peintes sur TOUTES les frames : cinq sous-titres s'empilent les uns sur
         // les autres du debut a la fin de l'export. C'est le defaut qui se lit
         // comme « le texte s'affiche bizarrement » avant meme de regarder les
-        // glyphes. Mirroir de `visible()` dans compositor_macos.rs.
+        // glyphes.
         let visible = |a: &crate::scene::SceneAnnotation| {
             g.source_t >= a.start_sec as f32 && g.source_t < a.end_sec as f32
         };
@@ -3047,14 +3013,11 @@ impl Compositor {
                 // revenu : `anchor_rect` ne rend que `s_ann` ou le cadre de
                 // sortie -- un sous-titre (`space: "frame"`) se mesure sur le
                 // cadre. `s_dst` reste inatteignable, ce que `annotation_dst`
-                // garantissait en ne prenant aucun parametre. L'arithmetique
-                // elle-meme reste partagee, et les trois backends font
-                // desormais exactement ces deux lignes.
+                // garantissait en ne prenant aucun parametre.
                 let anchor = a.anchor_rect(g.s_ann);
                 let dst = crate::frame_geometry::annotation_dst_in(anchor, a.x, a.y, a.w, a.h);
                 let quad_px = [dst[2] * rw, dst[3] * rh];
-                // Une boite degeneree ferait un atlas 0x0 et un draw invisible ;
-                // macOS l'ecarte de la meme facon.
+                // Une boite degeneree ferait un atlas 0x0 et un draw invisible.
                 if quad_px[0] <= 0.0 || quad_px[1] <= 0.0 {
                     continue;
                 }
@@ -3220,8 +3183,7 @@ impl Compositor {
                             }
                         };
 
-                        // ANIMATION D'APPARITION (`text_anim`, partage avec macOS
-                        // et Windows). Les decalages sont exprimes en px A 1080p
+                        // ANIMATION D'APPARITION (`text_anim`). Les decalages sont exprimes en px A 1080p
                         // et remis a l'echelle de la sortie, comme la taille de
                         // police : en px absolus la meme animation sauterait deux
                         // fois plus haut dans un rendu 4K que dans l'apercu.
@@ -3255,9 +3217,9 @@ impl Compositor {
 
                         // PLAQUE DE FOND, dessinee AVANT les glyphes.
                         //
-                        // macOS et Windows la peignent dans la texture de texte
-                        // elle-meme ; ici c'est impossible : l'atlas est en R8, il
-                        // ne porte qu'une couverture alpha et aucune couleur.
+                        // Elle ne peut pas vivre dans la texture de texte
+                        // elle-meme : l'atlas est en R8, il ne porte qu'une
+                        // couverture alpha et aucune couleur.
                         // Plutot que de convertir tout l'atlas en RGBA pour un
                         // aplat, on emet un quad mode 1 (couleur pleine + SDF de
                         // rect arrondi, cf. layer.wgsl) sous le quad de texte.
@@ -3271,7 +3233,7 @@ impl Compositor {
                         // la plaque prenait toute la boite, ce qui sur un
                         // sous-titre — dont la boite est la bande de 22 % de
                         // hauteur — donnait un aplat bien plus haut que le texte,
-                        // la ou Windows et macOS le serrent a `0.1em` pres.
+                        // au lieu de le serrer a `0.1em` pres.
                         if background[3] > 0.0 && glyphs.plate[2] > 0.0 && glyphs.plate[3] > 0.0 {
                             // Le rect est en px DANS la boite ; on le ramene en
                             // fractions pour le reporter sur le quad anime (que
@@ -3303,8 +3265,7 @@ impl Compositor {
                                         background[2],
                                         background[3] * anim.opacity,
                                     ],
-                                    // Meme rayon que les deux autres backends —
-                                    // en em de la police, borne par la plaque.
+                                    // En em de la police, borne par la plaque.
                                     radius_px: crate::text_plate::radius(
                                         spec.font_size_px,
                                         pw_px,
@@ -3337,7 +3298,7 @@ impl Compositor {
         // Curseur thematise : sprite RGBA droit (mode 7), pose sur le plan
         // incline (mode 13) ou curseur modelise (mode 15) selon ce que
         // `plan_cursor` a resolu. `_tex`/`_bufs` gardent le sprite et les uniformes en vie
-        // pendant le pass. Miroir de la branche curseur de `compositor_macos`.
+        // pendant le pass.
         //
         // TRAINEE (`plan.taps > 1`) : `binds` porte une copie par echantillon,
         // interpolee entre `prev_placement` et le placement courant. Elles ne
@@ -3383,8 +3344,7 @@ impl Compositor {
             // `taps == 1` : un seul placement, celui de l'instant rendu -- le
             // chemin net d'avant, inchange. Au-dela, on echelonne les copies
             // regulierement de `prev_placement` (inclus) au placement courant
-            // (inclus) : c'est ce que font les deux autres backends, et inclure
-            // les deux bornes est ce qui fait que la trainee touche a la fois
+            // (inclus) : inclure les deux bornes est ce qui fait que la trainee touche a la fois
             // l'endroit d'ou le curseur vient et celui ou il est.
             //
             // On interpole des PLACEMENTS et non des centres : `lerp` sait
@@ -3444,7 +3404,6 @@ impl Compositor {
             // Curseur modelise (mode 15) : ce meme sprite extrude, `plan_cursor` en a tire la
             // pose. La copie de l'image composee au binding 1 (texY), que refracte le cristal de
             // Prism Glow, le champ au binding 4 (texMask), le sprite au binding 6 (texDof).
-            // Parite Windows/macOS.
             if let Some(pose) = plan.model {
                 match self.cursor_sdf(&sprite.path) {
                     Ok((sdf, shape)) => {
@@ -3483,7 +3442,7 @@ impl Compositor {
             }
 
             // Le verre a plat de Glass Lens (mode 19) : la copie de l'image composee qu'il
-            // refracte au binding 1 (texY), comme le cristal du mode 15. Parite Windows/macOS.
+            // refracte au binding 1 (texY), comme le cristal du mode 15.
             if let Some(name) = sprite.glass.as_deref().filter(|_| plan.model.is_none()) {
                 for placement in placements {
                     let Some(cb) =
@@ -3504,7 +3463,7 @@ impl Compositor {
             }
 
             for placement in placements {
-                // Geometrie partagee avec Windows et macOS (`cursor_sprite_cb`) :
+                // Geometrie de `cursor_sprite_cb` :
                 // mode 7 droit, ou mode 13 pose sur le plan -- le clip vit alors
                 // dans `dst_prev`.
                 let cb = cursor_sprite_cb(
@@ -3674,7 +3633,7 @@ impl Compositor {
         }
         // Passe 2 : l'ecran, compose par-dessus le fond (eventuellement floute) avec
         // `LoadOp::Load`. Puis les flous de confidentialite, le curseur, la camera et les autres
-        // annotations, dans cet ordre : celui de Windows et macOS.
+        // annotations, dans cet ordre.
         if g.show_screen {
             let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("fg-pass"),
@@ -3714,8 +3673,8 @@ impl Compositor {
         if needs_ann_copy {
             self.generate_ann_mips(&mut encoder);
         }
-        // Passe 2 bis : les flous de confidentialite, sur le metrage, AVANT le curseur (parite
-        // Windows et macOS). Le curseur reste net par-dessus, et le cristal de Prism Glow, qui
+        // Passe 2 bis : les flous de confidentialite, sur le metrage, AVANT le curseur.
+        // Le curseur reste net par-dessus, et le cristal de Prism Glow, qui
         // refracte l'image composee, n'y voit que des pixels deja floutes.
         if g.show_screen && !privacy_draws.is_empty() {
             let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -3783,7 +3742,7 @@ impl Compositor {
         // curseur quasi invisible. Dans une cible a part la somme reste
         // correctement normalisee (alpha ~1 la ou les copies se recouvrent), et
         // la composition finale est un « over » ordinaire, correct quel que soit
-        // le fond. Meme raisonnement, mot pour mot, cote macOS et Windows.
+        // le fond.
         if let (Some(c), Some((_ubuf, abind))) = (
             cursor_draw.as_ref().filter(|c| c.binds.len() > 1),
             accum_bind.as_ref(),
@@ -3874,7 +3833,7 @@ impl Compositor {
         }
         // Effets shader de l'agent, autour des textes selon leur cible (`docs/shader-effects.md`,
         // D.1) : `image` avant les annotations, `text` sur un calque des textes a part, `both` sur
-        // l'image finale. Meme ordre que `compositor_windows.rs`.
+        // l'image finale.
         let fx_inputs = crate::shader_fx::FxFrameInputs {
             cursor: fx_pointer.cursor,
             clicks: fx_pointer.clicks,
@@ -4577,13 +4536,9 @@ impl Compositor {
 // Tous rendent de VRAIS pixels sur le device de la machine, et tous sauf un se
 // lisent SANS ONNX Runtime : le masque y est pose a la main par
 // `set_webcam_mask` et l'inference n'est pas ce qu'ils testent. C'est delibere —
-// ce que ce portage ajoute cote GPU doit etre verifiable la ou la bibliotheque
-// n'est pas installee, ce qui est le cas de la CI. Meme parti que
-// `compositor_macos::tests`, dont ceci est le pendant.
-//
-// `poc-d3d` etant `cfg(windows)`, le banc `--cfg C8 --scene` qui a prouve le
-// chemin Windows n'existe pas ici : ces tests en tiennent lieu, plus le harnais
-// visuel opt-in en fin de fichier pour ce qu'une assertion ne peut pas dire.
+// ce que le GPU fait doit etre verifiable la ou la bibliotheque n'est pas
+// installee. S'y ajoute le harnais visuel opt-in en fin de fichier pour ce
+// qu'une assertion ne peut pas dire.
 // ---------------------------------------------------------------------------
 #[cfg(test)]
 mod tests {
@@ -4951,8 +4906,8 @@ mod tests {
             .collect()
     }
 
-    /// Le flou du fond doit etre celui de Windows et macOS. La reference est le
-    /// modele CPU des noyaux de `shaders.hlsl` (`ps_kawase_down/up`), projetes
+    /// Le flou du fond doit etre le Kawase de reference. La reference est le
+    /// modele CPU des noyaux de `vk_shaders/blur.wgsl` (`fs_kawase_down/up`), projetes
     /// en 1D : demi-pas `hp` = 0.5 x 2.2 texels source, down 4 + 4 diagonales
     /// (/8), up 4 axiales a 2 hp (x1) + 4 diagonales (x2) (/12).
     ///
@@ -4962,7 +4917,7 @@ mod tests {
     /// modele de 21 niveaux sur cette marche ; la tolerance de 3 niveaux
     /// absorbe l'arrondi 8 bits entre passes.
     #[test]
-    fn background_blur_matches_the_hlsl_kawase_kernels() {
+    fn background_blur_matches_the_kawase_kernels() {
         let Some(gpu) = gpu() else { return };
         check_kawase_step(&gpu, true);
     }
@@ -4972,7 +4927,7 @@ mod tests {
     /// seuls poids verticaux passerait inapercue, la marche verticale ne lisant
     /// que la projection en x des noyaux.
     #[test]
-    fn background_blur_matches_the_hlsl_kawase_kernels_vertically() {
+    fn background_blur_matches_the_kawase_kernels_vertically() {
         let Some(gpu) = gpu() else { return };
         check_kawase_step(&gpu, false);
     }
@@ -4982,13 +4937,13 @@ mod tests {
     /// doivent utiliser les dimensions reelles des textures de la pyramide et non
     /// des multiples fractionnaires.
     #[test]
-    fn background_blur_matches_the_hlsl_kawase_kernels_non_multiple_of_8() {
+    fn background_blur_matches_the_kawase_kernels_non_multiple_of_8() {
         let Some(gpu) = gpu() else { return };
         check_kawase_step_dims(&gpu, 854, 64, true);
     }
 
     /// `vertical_edge` : marche noir -> blanc le long de x (lue sur une ligne),
-    /// sinon le long de y (lue sur une colonne). Les noyaux HLSL sont
+    /// sinon le long de y (lue sur une colonne). Les noyaux sont
     /// symetriques, donc leur projection 1D est la meme sur les deux axes.
     fn check_kawase_step(gpu: &Gpu, vertical_edge: bool) {
         // Dimensions divisibles par 8 : la pyramide tombe juste.
@@ -5069,14 +5024,14 @@ mod tests {
             .fold((0.0, 0), |a, b| if b.0 > a.0 { b } else { a });
         assert!(
             worst.0 <= 3.0,
-            "flou Kawase hors parite HLSL ({}) : {:.1} niveaux d'ecart en {} (GPU {}, modele {:.1})",
+            "flou Kawase hors du modele ({}) : {:.1} niveaux d'ecart en {} (GPU {}, modele {:.1})",
             if vertical_edge { "axe x" } else { "axe y" },
             worst.0,
             worst.1,
             px[at(worst.1)],
             model[worst.1] * 255.0
         );
-        // L'alpha echantillonne est conserve (fond opaque -> opaque), comme en HLSL.
+        // L'alpha echantillonne est conserve (fond opaque -> opaque).
         assert!((0..n).all(|k| px[at(k) + 3] == 255), "alpha du fond floute != 255");
     }
 
@@ -5931,7 +5886,7 @@ mod tests {
     }
 
     /// Un seul ecran dans `rect` (fractions de la sortie `out`), zoome x`scale` sous `iso` de 2 a
-    /// 6 s, fond uni sans ombre ni padding. Meme scene que `tests/screen_trail_render.rs` (D3D11).
+    /// 6 s, fond uni sans ombre ni padding.
     fn trail_scene_json(rect: [f32; 4], out: (u32, u32), scale: f32, blur: f32, dof: bool) -> String {
         let [x, y, w, h] = rect;
         let (ow, oh) = out;
@@ -5972,8 +5927,7 @@ mod tests {
     /// bilineaire d'`iso`) est ecarte : il valait l'origine du plan, renvoyee sur le coin
     /// haut-gauche de l'ecran courant, et le fond loin de l'ecran prenait la couleur de ce coin
     /// (un repere masque par l'arrondi y reparaissait). Petit ecran centre (15 %), zoom x1,6 :
-    /// loin de l'ecran, le rendu floute reste le fond, au bit pres. Pendant D3D11 :
-    /// `tests/screen_trail_render.rs`.
+    /// loin de l'ecran, le rendu floute reste le fond, au bit pres.
     #[test]
     fn unsolvable_trail_taps_leave_the_background_alone() {
         let Some(gpu) = gpu() else { return };
@@ -6008,7 +5962,7 @@ mod tests {
     /// Hors de la sortie, le mode 18 relit le metrage comme le mode 8 l'a dessine, profondeur de
     /// champ comprise : le meme ecran physique, zoome x2 sous `iso`, rendu sur la sortie et au
     /// centre d'une sortie deux fois plus grande (ou rien ne sort du cadre), coincide aux bords de
-    /// la sortie. Le repli lisait le metrage NET. Pendant D3D11 : `tests/screen_trail_render.rs`.
+    /// la sortie. Le repli lisait le metrage NET.
     #[test]
     fn off_canvas_trail_taps_keep_the_depth_of_field() {
         let Some(gpu) = gpu() else { return };
@@ -6212,8 +6166,7 @@ mod tests {
                 .count()
         };
         // Le metrage de `compose_framed` est un aplat : compter ses pixels dit combien il en
-        // reste sous le cadre, sans avoir a reprojeter l'ouverture — ce que fait, lui, le test
-        // Windows (`tests/device_frame_render.rs`), point par point le long de la lunette.
+        // reste sous le cadre, sans avoir a reprojeter l'ouverture.
         let footage = |rgba: &[u8], c: [u8; 3]| {
             rgba.chunks_exact(4).filter(|p| p[0] == c[0] && p[1] == c[1] && p[2] == c[2]).count()
         };
@@ -6282,7 +6235,7 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
-    // Curseur modélisé (mode 15) : pendant de `tests/cursor_model_render.rs` (Windows).
+    // Curseur modélisé (mode 15).
     // -----------------------------------------------------------------------
 
     /// Les états que le rendu passe en revue (hotspots de `DEFAULT_CURSOR_SPRITES`), et s'ils
@@ -6337,14 +6290,14 @@ mod tests {
         (y, uv)
     }
 
-    /// Pendant de `stripes` (Windows) : des rayures verticales nettes, claires et sombres, de 7 px
+    /// Des rayures verticales nettes, claires et sombres, de 7 px
     /// de source ; `inverse` les échange.
     fn model_stripe_planes(inverse: bool) -> (Vec<u8>, Vec<u8>) {
         let y = (0..640u32 * 360).map(|i| if (i % 640 / 7 % 2 == 0) != inverse { 200 } else { 60 }).collect();
         (y, vec![128; 640 * 180])
     }
 
-    /// Pendant de `stripe_edges` (Windows) : les bords des rayures sur chaque ligne (x en px), où
+    /// Les bords des rayures sur chaque ligne (x en px), où
     /// le signe de l'écart entre les rendus sur les rayures et sur leur inverse change entre deux
     /// pixels de `keep` à 3 px au plus. Un écart faible ne tranche pas.
     fn model_stripe_edges(on: &[u8], on_inverse: &[u8], keep: impl Fn(usize) -> bool) -> Vec<Vec<f32>> {
@@ -6727,7 +6680,7 @@ mod tests {
         assert!(failures.is_empty(), "{failures:#?}");
     }
 
-    /// Pendant de `the_sculpted_cursors_stand_at_the_hotspot` (Windows) : la flèche et la main
+    /// La flèche et la main
     /// sculptées des thèmes d'origine (`sculpt.rs`) passent par le WGSL, tiennent au hotspot, en
     /// bas à droite de lui, et portent leur ombre en l'air. Le cristal de Prism Glow est de verre :
     /// son corps compte ce qu'il couvre, et une bonne part de lui change avec la teinte de l'écran.
@@ -6802,7 +6755,7 @@ mod tests {
         assert!(failures.is_empty(), "{failures:#?}");
     }
 
-    /// Pendant de `the_flat_glass_lens_refracts_the_picture` (Windows) : Glass Lens, 3D éteinte,
+    /// Glass Lens, 3D éteinte,
     /// passe par le verre à plat du WGSL (mode 19), sans ombre, si bien que tout pixel changé est
     /// le sien. Il tient au hotspot, en bas à droite de lui ; l'écran se voit au travers ; le trait
     /// le cerne ; et le verre réfracte : sur des rayures, des bords vus au travers de la lentille
@@ -6898,8 +6851,8 @@ mod tests {
         assert!(failures.is_empty(), "{failures:#?}");
     }
 
-    /// Le métrage, puis ses flous de confidentialité, puis le curseur, net par-dessus (parité
-    /// Windows et macOS) : le cristal de Prism Glow réfracte l'image déjà floutée. Sous le flou,
+    /// Le métrage, puis ses flous de confidentialité, puis le curseur, net par-dessus :
+    /// le cristal de Prism Glow réfracte l'image déjà floutée. Sous le flou,
     /// des rayures fines décalées d'une colonne donnent la même image floutée ; si le verre lisait
     /// la vidéo brute, il montrerait les rayures, et les deux rendus différeraient à travers lui.
     #[test]
@@ -7009,7 +6962,7 @@ mod tests {
         assert!(failures.is_empty(), "{failures:#?}");
     }
 
-    /// Pendant de `tests/cursor_tap_render.rs` (Windows) : sous un lissage qui traine loin
+    /// Sous un lissage qui traine loin
     /// derriere la souris, la pointe du modele se pose sur la pastille rouge du clic, et l'anneau
     /// de l'impact (mode 16) l'entoure, a plat et incline.
     #[test]
@@ -7114,7 +7067,7 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
-    // Camera reelle (`orbit`, focus auto) : pendant de `tests/follow_camera_render.rs` (Windows).
+    // Camera reelle (`orbit`, focus auto).
     // -----------------------------------------------------------------------
 
     /// Le warp projectif du WGSL pose chaque ligne verticale d'une grille la ou la camera la
@@ -7194,7 +7147,7 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
-    // Effets shader (`shader_fx`) : les tests de `compositor_windows.rs`, sur lavapipe.
+    // Effets shader (`shader_fx`), sur lavapipe.
     // -----------------------------------------------------------------------
 
     /// Une scène à fond rouge plein, l'écran rétréci par le padding : les coins sont du fond.
@@ -7261,7 +7214,7 @@ mod tests {
 
     /// `footage()` lit l'enregistrement à sa résolution, pas l'image composée : la source de 512 px
     /// en colonnes d'un pixel est réduite à ~90 px sous le padding, où l'image composée ne les sépare
-    /// plus, mais chacune se lit blanche ou noire. Hors de 0..1, rien. Cf. compositor_windows.
+    /// plus, mais chacune se lit blanche ou noire. Hors de 0..1, rien.
     #[test]
     fn footage_reads_the_recording_at_its_own_resolution() {
         let Some(gpu) = gpu() else { return };

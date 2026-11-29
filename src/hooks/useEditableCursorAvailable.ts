@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { offersEditableCursor } from "@/lib/editableCursorAvailability";
-import { getPlatform } from "@/utils/platformUtils";
 
 /**
  * Whether the editable cursor is worth offering here (see `offersEditableCursor`).
@@ -13,7 +12,7 @@ export function useEditableCursorAvailable(): boolean {
 
 	useEffect(() => {
 		let cancelled = false;
-		void offersEditableCursor(getPlatform(), window.electronAPI).then((offered) => {
+		void offersEditableCursor(window.electronAPI).then((offered) => {
 			if (!cancelled) setAvailable(offered);
 		});
 		return () => {

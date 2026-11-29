@@ -13,7 +13,6 @@
 
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import type { DocumentService } from "../ai-edition/document-service";
-import { openStdin } from "../cli/stdin";
 import { routeToApp } from "./app-channel";
 import { createMediaTools, type MediaToolDeps } from "./media-tools";
 import {
@@ -36,7 +35,7 @@ export async function serveMcpOverStdio(options: {
 	updateNotice?: string;
 	/** The client went away: nothing is left to serve. */
 	onClose(): void;
-}): Promise<{ isBusy(): boolean }> {
+}): Promise<void> {
 	const deps: McpToolDeps = {
 		...options.mcpToolDeps,
 		transport: "stdio",
@@ -59,7 +58,7 @@ export async function serveMcpOverStdio(options: {
 		runTool,
 	});
 	const server = createOpenScreenMcpServer(deps, runTool, media);
-	const stdin = openStdin();
+	const stdin = process.stdin;
 	// The transport only reads stdin; a client that exits just closes it. A pipe can
 	// report that as "end", "close" or "error", depending on how the client went.
 	let closed = false;
@@ -72,5 +71,4 @@ export async function serveMcpOverStdio(options: {
 	stdin.once("close", close);
 	stdin.once("error", close);
 	await server.connect(new StdioServerTransport(stdin, process.stdout));
-	return { isBusy: media.isBusy };
 }

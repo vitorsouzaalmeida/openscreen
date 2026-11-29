@@ -253,7 +253,7 @@ export function NewEditorShell() {
 		resolve: (choice: UnsavedChoice) => void;
 	} | null>(null);
 	const unsavedPromptRef = useRef<typeof unsavedPrompt>(null);
-	const { shortcuts, isMac, openConfig: openShortcutsConfig } = useShortcuts();
+	const { shortcuts, openConfig: openShortcutsConfig } = useShortcuts();
 	// Transcription is local and every transcript-driven feature (captions,
 	// the transcript pane) needs one, so the editor produces them by
 	// itself instead of waiting for the user to find the button. This hook is
@@ -930,10 +930,8 @@ export function NewEditorShell() {
 	// File/Edit/View menu bar works again (the View items still use Electron roles).
 	// The v4 editor has no separate "Save As" location, so it maps to Save.
 	//
-	// Edit > Undo/Redo are here too, and not roles: on macOS the menu's Cmd+Z key
-	// equivalent is matched by AppKit before the key event reaches the renderer, so
-	// this subscription is the ONLY thing that makes Ctrl+Z work there. See
-	// `electron/edit-menu.ts`.
+	// Edit > Undo/Redo are here too: the menu items are not roles, they forward to
+	// the renderer. See `electron/edit-menu.ts`.
 	useEffect(() => {
 		const api = window.electronAPI;
 		if (!api) return;
@@ -1379,7 +1377,7 @@ export function NewEditorShell() {
 			// flag per dialog — the flag version knew only about the two dialogs whose open state
 			// happened to live in a context, so Z/T/C kept adding regions under Export (#434).
 			if (isModalOpen()) return;
-			const ctrl = e.ctrlKey || e.metaKey;
+			const ctrl = e.ctrlKey;
 			if (ctrl && e.key === "s") {
 				e.preventDefault();
 				void handleSave();
@@ -1433,7 +1431,7 @@ export function NewEditorShell() {
 			// F2.9 — configurable actions read the user's saved bindings instead
 			// of hardcoded keys, so rebinding in the shortcuts dialog actually
 			// changes runtime behavior.
-			if (matchesShortcut(e, shortcuts.copySelected, isMac)) {
+			if (matchesShortcut(e, shortcuts.copySelected)) {
 				// A pill and a clip can no longer both be selected (see selectRegion /
 				// selectClip), so this reads the one the user actually picked instead
 				// of preferring clips whatever was clicked last.
@@ -1462,7 +1460,7 @@ export function NewEditorShell() {
 					return;
 				}
 			}
-			if (matchesShortcut(e, shortcuts.paste, isMac)) {
+			if (matchesShortcut(e, shortcuts.paste)) {
 				e.preventDefault();
 				// Paste what was COPIED. It used to fall back to `tl.clipSelection`,
 				// so a clip merely being selected hijacked the paste — and since
@@ -1476,12 +1474,12 @@ export function NewEditorShell() {
 				void pasteRegion();
 				return;
 			}
-			if (matchesShortcut(e, shortcuts.playPause, isMac)) {
+			if (matchesShortcut(e, shortcuts.playPause)) {
 				e.preventDefault();
 				togglePlay();
 				return;
 			}
-			if (matchesShortcut(e, shortcuts.deleteSelected, isMac)) {
+			if (matchesShortcut(e, shortcuts.deleteSelected)) {
 				e.preventDefault();
 				deleteSelection();
 				return;
@@ -1496,44 +1494,44 @@ export function NewEditorShell() {
 			// way most regions get created. Left on the flat default they came out
 			// under two pixels on a 30-minute recording, hidden behind the playhead
 			// they were created at. See timeline/newRegionDuration.
-			if (matchesShortcut(e, shortcuts.addZoom, isMac)) {
+			if (matchesShortcut(e, shortcuts.addZoom)) {
 				e.preventDefault();
 				void tl.addZoom(newRegionDurationSec());
 				return;
 			}
-			if (matchesShortcut(e, shortcuts.addTrim, isMac)) {
+			if (matchesShortcut(e, shortcuts.addTrim)) {
 				e.preventDefault();
 				void tl.addTrim(newRegionDurationSec());
 				return;
 			}
-			if (matchesShortcut(e, shortcuts.addAnnotation, isMac)) {
+			if (matchesShortcut(e, shortcuts.addAnnotation)) {
 				e.preventDefault();
 				void tl.addAnnotation(newRegionDurationSec());
 				return;
 			}
 			// Unlike its neighbours this opens a file picker rather than dropping a region at
 			// the playhead — there is nothing to size, so it takes no duration (issue #350).
-			if (matchesShortcut(e, shortcuts.addAudio, isMac)) {
+			if (matchesShortcut(e, shortcuts.addAudio)) {
 				e.preventDefault();
 				void tl.addAudio();
 				return;
 			}
-			if (matchesShortcut(e, shortcuts.addVoiceover, isMac)) {
+			if (matchesShortcut(e, shortcuts.addVoiceover)) {
 				e.preventDefault();
 				openVoiceoverFlow();
 				return;
 			}
-			if (matchesShortcut(e, shortcuts.addSpeed, isMac)) {
+			if (matchesShortcut(e, shortcuts.addSpeed)) {
 				e.preventDefault();
 				void tl.addSpeed(newRegionDurationSec());
 				return;
 			}
-			if (matchesShortcut(e, shortcuts.addCameraFullscreen, isMac)) {
+			if (matchesShortcut(e, shortcuts.addCameraFullscreen)) {
 				e.preventDefault();
 				window.dispatchEvent(new Event("openscreen:change-layout"));
 				return;
 			}
-			if (matchesShortcut(e, shortcuts.addCursorPath, isMac)) {
+			if (matchesShortcut(e, shortcuts.addCursorPath)) {
 				e.preventDefault();
 				// Only where there is a pointer to draw again (see `canEditCursor`).
 				if (canEditCursor) void tl.addCursorOverride(newRegionDurationSec());
@@ -1579,7 +1577,6 @@ export function NewEditorShell() {
 		copiedClipId,
 		openShortcutsConfig,
 		shortcuts,
-		isMac,
 		togglePlay,
 		handleSeek,
 		openVoiceoverFlow,

@@ -121,8 +121,6 @@ const EDITOR_TOOLTIP_KEYS: Record<string, string[]> = {
 		"rec.systemAudioTip",
 		"rec.editableCursor",
 		"rec.editableCursorTip",
-		"rec.hideDesktopIconsHintMac",
-		"rec.hideDesktopIconsHintWindows",
 		"mediaStage.regenerate",
 		"mediaStage.regenerateTip",
 		"mediaStage.cpuBackendHint",

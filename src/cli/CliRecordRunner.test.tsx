@@ -59,7 +59,6 @@ describe("CliRecordRunner", () => {
 		recorder.startRecordingImmediately.mockClear();
 		recorder.toggleRecording.mockClear();
 		window.electronAPI = {
-			getPlatform: vi.fn(() => "win32"),
 			isNativeLinuxCaptureAvailable: vi.fn(async () => ({ success: true, available: false })),
 			cliGetRequest: vi.fn(async () => request),
 			cliLog: vi.fn(),
@@ -182,8 +181,7 @@ describe("CliRecordRunner", () => {
 		expect(window.electronAPI.cliDone).not.toHaveBeenCalled();
 	});
 
-	it("keeps source selection for Linux without the native helper", async () => {
-		vi.mocked(window.electronAPI.getPlatform).mockReturnValue("linux");
+	it("keeps source selection without the native helper", async () => {
 		render(<CliRecordRunner />);
 		await waitFor(() => expect(recorder.startRecordingImmediately).toHaveBeenCalledTimes(1));
 		expect(window.electronAPI.getSources).toHaveBeenCalledTimes(1);
@@ -191,7 +189,6 @@ describe("CliRecordRunner", () => {
 	});
 
 	it("reports missing sources in the browser fallback", async () => {
-		vi.mocked(window.electronAPI.getPlatform).mockReturnValue("linux");
 		vi.mocked(window.electronAPI.getSources).mockResolvedValueOnce([]);
 		render(<CliRecordRunner />);
 		await waitFor(() =>
@@ -205,8 +202,7 @@ describe("CliRecordRunner", () => {
 		expect(recorder.startRecordingImmediately).not.toHaveBeenCalled();
 	});
 
-	it("lets the native Linux portal choose the source without Chromium enumeration", async () => {
-		vi.mocked(window.electronAPI.getPlatform).mockReturnValue("linux");
+	it("lets the portal choose the source without Chromium enumeration", async () => {
 		vi.mocked(window.electronAPI.isNativeLinuxCaptureAvailable).mockResolvedValue({
 			success: true,
 			available: true,

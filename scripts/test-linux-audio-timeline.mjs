@@ -1,16 +1,12 @@
 /**
  * Does a sound land where it happened, and does the track cover the whole take?
  *
- * The Linux sibling of scripts/test-macos-audio-timeline.mjs, asking the same questions
- * of a helper that answers them for a different reason. Windows and macOS both had to
- * move their audio timeline onto a clock (getopenscreen/openscreen#406, and the macOS
- * anchor after it). Linux never did, and the code is not why: `AudioEncoder::next_pts`
- * is a running count of the samples handed to the encoder — the same data-driven cursor
- * Windows had — and `AudioMix::pump` returns early when no input has any. What holds the
- * timeline up is the TAP. System audio here is the default sink's monitor, and PipeWire
- * keeps delivering its buffers whether or not anything is playing, silence included,
- * where the WASAPI loopback tap simply stops. So the count advances at real time and the
- * cursor cannot stall.
+ * The helper's audio timeline is not on a clock: `AudioEncoder::next_pts` is a running
+ * count of the samples handed to the encoder, and `AudioMix::pump` returns early when no
+ * input has any. What holds the timeline up is the TAP. System audio here is the default
+ * sink's monitor, and PipeWire keeps delivering its buffers whether or not anything is
+ * playing, silence included. So the count advances at real time and the cursor cannot
+ * stall.
  *
  * That is exactly why this is worth running: the property belongs to the capture source,
  * not to the helper, and nothing in the helper would notice the day the source changed.
@@ -32,8 +28,8 @@
  *     carries the player's start-up latency and the node it creates being linked into the
  *     graph. 250 ms.
  *   - The audio track's length is compared against the VIDEO track's length in the same
- *     file — no wall clock enters that at all. 250 ms rather than the 100 ms macOS uses,
- *     because there the two tracks come out of one writer session and here they do not:
+ *     file — no wall clock enters that at all. 250 ms, because the two tracks do not
+ *     come out of one writer session:
  *     the video track ends at the last `Capture::advance()` and the audio track at
  *     everything the rings still held, plus AAC's final padded block. Those measured
  *     62 ms apart on a 29-second capture (video 29.100 s, audio 29.162 s), which is the
@@ -62,17 +58,11 @@ const WINDOW_MS = 20;
 /**
  * How long to wait for the compositor's picker to be answered.
  *
- * Deliberately generous where the Windows and macOS scripts allow 30 s: those helpers
- * start recording on their own, and this one cannot start until a human has clicked a
+ * Deliberately generous: the helper cannot start until a human has clicked a
  * dialog. The wait has no honest upper bound; this one only exists so an abandoned run
  * eventually stops instead of holding a portal session open forever.
  */
 const PICKER_TIMEOUT_MS = Number(process.env.OPENSCREEN_PW_TEST_PICKER_TIMEOUT_MS ?? 180_000);
-
-if (process.platform !== "linux") {
-	console.log("Linux only — skipping.");
-	process.exit(0);
-}
 
 const ARCH_TAG = `linux-${process.arch === "arm64" ? "arm64" : "x64"}`;
 /** The shared ffmpeg tree the helper itself links against (build.rs, fetch-ffmpeg.mjs). */
@@ -218,9 +208,7 @@ const request = {
 	audio: {
 		system: { enabled: true },
 		// No microphone on purpose: a live one streams continuously and would keep the
-		// timeline moving on its own, hiding exactly the failure this measures. On
-		// Windows that was not a choice — it is the state a broken microphone left
-		// behind, and the reason #406 surfaced as a system-audio desync.
+		// timeline moving on its own, hiding exactly the failure this measures.
 		microphone: { enabled: false, deviceName: null, gain: 1 },
 	},
 };

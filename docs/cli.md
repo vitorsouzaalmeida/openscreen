@@ -12,17 +12,14 @@ It is not a server tool. Every command starts Electron, which needs a display se
 
 | Install | Executable |
 |---|---|
-| macOS | `/Applications/Openscreen.app/Contents/MacOS/Openscreen` |
-| Windows installer | `Openscreen.exe` in the folder chosen during setup: `%LOCALAPPDATA%\Programs\Openscreen\` for an install for the current user, `C:\Program Files\Openscreen\` for all users |
-| Microsoft Store | None fixed: its folder changes with every Store update, so a script or an agent has nothing stable to point at. Use the Windows installer for the CLI |
-| Linux `.deb`, `.rpm`, `.pacman` | `openscreen` |
-| Linux AppImage | `./Openscreen-Linux-<version>.AppImage` |
+| `.deb`, `.rpm`, `.pacman` | `openscreen` |
+| AppImage | `./Openscreen-Linux-<version>.AppImage` |
 | Nix | `openscreen` |
 
-The examples on this page write `openscreen`. On macOS and Windows, use the full path or an alias:
+The examples on this page write `openscreen`. With the AppImage, use its path or an alias:
 
 ```bash
-/Applications/Openscreen.app/Contents/MacOS/Openscreen export demo.openscreen -o demo.mp4
+./Openscreen-Linux-<version>.AppImage export demo.openscreen -o demo.mp4
 ```
 
 - `openscreen help`, `--help` or `-h` prints the usage.
@@ -60,16 +57,14 @@ With `--camera`, the webcam is recorded beside the screen, and the `--project` f
 
 **Stopping.** Without `--duration`, stop a recording with Ctrl+C (SIGINT), SIGTERM, or by typing `stop`, `q` or `quit` and Enter on its stdin. Closing stdin does not stop it. A forced kill skips the normal finish, so no `done` event and no project file are written.
 
-**Per platform**
+**Per session**
 
-- **macOS.** Capture goes through the ScreenCaptureKit helper, with no fallback. The Screen Recording permission is required; for a development build started from a terminal, grant it to the terminal. With `--mic`, the CLI asks for microphone access if it has not been granted. Pointer clicks and shapes are only recorded with the Accessibility permission.
-- **Windows.** Capture goes through the Windows Graphics Capture helper, from Windows 10 build 19041. On older builds, or without the helper, OpenScreen falls back to browser capture. Windows never delivers SIGTERM: use Ctrl+C, stdin `stop`, or `--duration`.
-- **Linux (X11 without a ScreenCast portal).** Native X11 capture uses the selected screen or window directly. `--display` and `--window` choose the source, with editable cursor and click telemetry and no portal picker. Wayland keeps the portal path described below; an XWayland `DISPLAY` never enables the direct X11 backend.
-- **Linux with a ScreenCast portal (Wayland, or X11 where the portal answers).** Capture goes through the PipeWire helper and the desktop's ScreenCast portal. The portal's own picker decides what is recorded, and it opens on every run and waits for an answer, so `--display` and `--window` do not choose the source and a portal recording cannot start unattended. It needs a desktop session with `xdg-desktop-portal`: an SSH session without a display cannot record. Only a build without the helper falls back to Chromium's capture.
+- **X11 without a ScreenCast portal.** Native X11 capture uses the selected screen or window directly. `--display` and `--window` choose the source, with editable cursor and click telemetry and no portal picker. Wayland keeps the portal path described below; an XWayland `DISPLAY` never enables the direct X11 backend.
+- **With a ScreenCast portal (Wayland, or X11 where the portal answers).** Capture goes through the PipeWire helper and the desktop's ScreenCast portal. The portal's own picker decides what is recorded, and it opens on every run and waits for an answer, so `--display` and `--window` do not choose the source and a portal recording cannot start unattended. It needs a desktop session with `xdg-desktop-portal`: an SSH session without a display cannot record. Only a build without the helper falls back to Chromium's capture.
 
 ### `openscreen sources`
 
-Lists the displays, windows, microphones and cameras the app can see, so a script can choose `--display`, `--window`, `--mic-device` and `--camera-device` values. On Linux with a ScreenCast portal, the portal picker still decides what `record` captures.
+Lists the displays, windows, microphones and cameras the app can see, so a script can choose `--display`, `--window`, `--mic-device` and `--camera-device` values. With a ScreenCast portal, the portal picker still decides what `record` captures.
 
 ```bash
 openscreen sources                   # human-readable
@@ -255,11 +250,11 @@ openscreen export demo.openscreen -o demo.mp4 --auto-zoom --json
 
 In step 2, `depth` runs from 1 to 6 (1.25× to 5×; 3 is 1.8×), and `cx` and `cy` place the zoom center as fractions of the frame.
 
-To narrate with a text-to-speech engine instead, record without `--mic` and mix the voiceover in at export. Any engine that writes mp3, wav or m4a works; macOS `say` is shown:
+To narrate with a text-to-speech engine instead, record without `--mic` and mix the voiceover in at export. Any engine that writes mp3, wav or m4a works; `espeak-ng` is shown:
 
 ```bash
-say -o voice.m4a --file-format=m4af "Welcome to MyProduct. Here is a quick tour."
-openscreen export demo.openscreen -o demo.mp4 --auto-zoom --audio voice.m4a --audio-mode replace
+espeak-ng -w voice.wav "Welcome to MyProduct. Here is a quick tour."
+openscreen export demo.openscreen -o demo.mp4 --auto-zoom --audio voice.wav --audio-mode replace
 ```
 
 `captions` reads the recording's own audio track, not a voiceover mixed in at export, so a text-to-speech narration gets no captions this way.
@@ -278,13 +273,13 @@ Save it in the same folder as the clip. Without cursor telemetry, `--auto-zoom` 
 
 ## Displays, CI and servers
 
-- Every command starts Electron, which starts Chromium, so a display server must be present even though no window opens. On a Linux machine without a screen, a virtual X server started with `xvfb-run` provides it.
-- `export` captures nothing, so it works that way, given a Vulkan driver: the Linux compositor renders through Vulkan, and a machine without a GPU needs a software driver such as Mesa's lavapipe. The project's Nix build workflow renders an MP4 from a generated clip this way, under `xvfb-run` with lavapipe on a Linux runner with no screen, and fails if no MP4 comes out.
-- `record` does not. On that same runner Chromium finds no display to capture, and on Linux/Wayland the portal picker needs a person anyway.
+- Every command starts Electron, which starts Chromium, so a display server must be present even though no window opens. On a machine without a screen, a virtual X server started with `xvfb-run` provides it.
+- `export` captures nothing, so it works that way, given a Vulkan driver: the compositor renders through Vulkan, and a machine without a GPU needs a software driver such as Mesa's lavapipe. The project's Nix build workflow renders an MP4 from a generated clip this way, under `xvfb-run` with lavapipe on a runner with no screen, and fails if no MP4 comes out.
+- `record` does not. On that same runner Chromium finds no display to capture, and on Wayland the portal picker needs a person anyway.
 
 ## When the CLI is not the right tool
 
-- **You need to record on a server** with no display or desktop session. Recording needs a real desktop, and on Linux/Wayland someone has to answer the portal picker on each run.
+- **You need to record on a server** with no display or desktop session. Recording needs a real desktop, and on Wayland someone has to answer the portal picker on each run.
 - **You need a stable, versioned API.** The CLI and the project format can still change between releases.
 - **You need codec or bitrate control from the command line.** CLI MP4 exports are H.264, and the MP4 bitrate is not adjustable in the app either.
 - **You need subtitle files.** Captions are burned into the video only.

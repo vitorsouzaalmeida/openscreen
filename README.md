@@ -10,7 +10,7 @@
 Install the OpenScreen demo skill with `npx skills add getopenscreen/openscreen --skill openscreen-demo -y`, then follow it to make a demo video of this feature.
 ```
 
-<p align="center"><strong>A free, open-source desktop app for recording your screen and turning the result into polished product demos and walkthroughs.</strong></p>
+<p align="center"><strong>A free, open-source Linux desktop app for recording your screen and turning the result into polished product demos and walkthroughs.</strong></p>
 
 <p align="center">
   <img src="docs/assets/demo.gif" alt="Editing a recording in OpenScreen: one click restyles the whole video, deleting a sentence in the transcript cuts it from the video, and the editor's agent adds a zoom on every click" width="100%" />
@@ -22,7 +22,7 @@ Install the OpenScreen demo skill with `npx skills add getopenscreen/openscreen 
   <a href="https://github.com/getopenscreen/openscreen/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/getopenscreen/openscreen/ci.yml?style=for-the-badge&label=CI" alt="CI Status" /></a>
   <a href="https://getopenscreen.com/discord"><img src="https://img.shields.io/badge/Discord-Join%20us-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord" /></a>
   <a href="https://github.com/sponsors/EtienneLescot"><img src="https://img.shields.io/badge/Sponsor-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="Sponsor" /></a>
-  <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey?style=for-the-badge" alt="Platform" />
+  <img src="https://img.shields.io/badge/platform-Linux-lightgrey?style=for-the-badge" alt="Platform" />
   <a href="https://www.producthunt.com/products/openscreen-2"><img src="https://img.shields.io/badge/Product%20Hunt-%235%20Product%20of%20the%20Day-DA552F?style=for-the-badge&logo=producthunt&logoColor=white" alt="#5 Product of the Day on Product Hunt" /></a>
 </p>
 
@@ -45,14 +45,14 @@ A raw capture goes in and comes out ready to post — on X, Reddit, YouTube, a d
 - Auto or manual zooms with adjustable depth, duration, easing, and pixel-precise position; auto-zoom follows your cursor as you work.
 - Custom cursor size, smoothing, and click effects, with post-recording path smoothing.
 - Automatic captions for voiceovers, transcribed on-device with no upload (works offline), with an editable transcript you can cut from.
-- AI editing through your own agent: Claude Code, Codex, Cursor or any other MCP client starts OpenScreen's MCP server (`openscreen mcp`) and applies the edit you describe to the timeline — cuts, zooms, speed ramps, annotations, camera framing, translated captions. It can record and export too. There is no chat panel in the app and no API key to give it; an edit to the project open in the editor appears there live and undoes with Ctrl/Cmd+Z. See [below](#let-your-ai-agent-ship-the-feature-with-its-video).
+- AI editing through your own agent: Claude Code, Codex, Cursor or any other MCP client starts OpenScreen's MCP server (`openscreen mcp`) and applies the edit you describe to the timeline — cuts, zooms, speed ramps, annotations, camera framing, translated captions. It can record and export too. There is no chat panel in the app and no API key to give it; an edit to the project open in the editor appears there live and undoes with Ctrl+Z. See [below](#let-your-ai-agent-ship-the-feature-with-its-video).
 - Wallpapers, solid colors, gradients, or your own background image.
 - Motion blur.
 - Crop, trim, and per-segment speed control on the timeline.
 - Text, arrow, and image annotations, with text animation presets.
 - Timeline snapping guides and an audio waveform to make trimming easier.
 - Customizable keyboard shortcuts.
-- Export to MP4 or GIF in multiple aspect ratios and resolutions, rendered and encoded on the GPU (Metal on macOS, D3D11 on Windows, Vulkan on Linux) with an automatic CPU fallback.
+- Export to MP4 or GIF in multiple aspect ratios and resolutions, rendered and encoded on the GPU (Vulkan) with an automatic CPU fallback.
 
 ## Command-line interface (headless)
 
@@ -96,63 +96,16 @@ are in [AI editing](https://getopenscreen.com/docs/ai-editing/#letting-an-agent-
 
 ## Installation
 
-Every platform has a recommended route below. On Windows that is the Microsoft Store; everywhere else it is the installer from the [GitHub Releases](https://github.com/getopenscreen/openscreen/releases) page.
+OpenScreen runs on Linux, on X11 and on Wayland.
 
 ### System requirements
 
-- **Windows**: version 1903+ (build 18362) with Intel 8th Gen / AMD Ryzen 2000 series or newer minimum; Windows 11 with Intel 12th Gen / Ryzen 4000 series or newer recommended
-- **macOS**: 13 (Ventura) or later — required by ScreenCaptureKit for capture
-- **Linux**: native X11 capture needs no ScreenCast portal; Wayland capture needs `xdg-desktop-portal` and PipeWire, and system audio needs PipeWire; recording still works without them through the browser-capture fallback, with fewer capabilities (see [Platform differences](#platform-differences))
+- **Capture**: native X11 capture needs no ScreenCast portal; Wayland capture needs `xdg-desktop-portal` and PipeWire, and system audio needs PipeWire; recording still works without them through the browser-capture fallback, with fewer capabilities (see [Capture on Linux](#capture-on-linux))
 - **RAM**: 8 GB minimum, 16 GB recommended
 
 Full table and notes on older integrated graphics: [system requirements](https://getopenscreen.com/docs/installation#system-requirements).
 
-### macOS
-
-Install with [Homebrew](https://formulae.brew.sh/cask/openscreen):
-
-```bash
-brew install --cask openscreen
-```
-
-Or download the `.dmg` installer directly from the [Releases page](https://github.com/getopenscreen/openscreen/releases) and drag OpenScreen into your Applications folder. Builds from 1.9.0 onward are signed with a Developer ID certificate and notarized by Apple, so Gatekeeper does not block them and no terminal step is needed.
-
-On first launch, open **System Settings > Privacy & Security** and grant the two permissions OpenScreen needs: **Screen Recording** and **Accessibility**. Recording cannot start until both are granted.
-
-> [!NOTE]
-> **macOS 15 and later re-ask for screen-recording permission periodically.** That prompt comes from macOS itself and applies to every third-party screen recorder — it is not a sign that anything is wrong with your install or that an update broke something. Grant it again when asked.
-
-> [!NOTE]
-> **Upgrading from a version older than 1.9.0?** Those builds were not signed with a Developer ID certificate, and macOS ties Screen Recording and Accessibility grants to an app's signature — so it cannot tell the new build is the same app, and the permissions you granted the old one do not carry over. If the new version won't record even after you grant them, remove OpenScreen's existing entries under **System Settings > Privacy & Security** (both Screen Recording and Accessibility), then launch it again and grant them when prompted.
-
-> [!NOTE]
-> **OpenScreen quits as soon as you pick what to record, or when the countdown starts?** It is most likely a utility that quits apps once their last window closes, such as the **Quit on close** option of [Vorssaint](https://github.com/vorssaint/vorssaint-utils). It does not count OpenScreen's recording bar, which floats above other windows, so it quits OpenScreen whenever the bar hides or a source window closes. Add OpenScreen to that utility's exceptions, or turn the option off. The [FAQ](https://getopenscreen.com/docs/faq#why-does-openscreen-quit-on-macos-when-i-choose-what-to-record) shows how to check which app asked OpenScreen to quit.
-
-### Windows
-
-**Recommended — Microsoft Store**
-
-[Get OpenScreen from the Microsoft Store](https://apps.microsoft.com/detail/9MXQ1HQJL5G5), or from a terminal:
-
-```powershell
-winget install --source msstore OpenScreen
-```
-
-Microsoft signs the Store package during certification, so it installs with no security warning and updates itself.
-
-**Alternative — standalone installer**
-
-Download the `.exe` from the [Releases page](https://github.com/getopenscreen/openscreen/releases). Installers are provided for both x64 (`Openscreen.Setup.<version>-x64.exe`) and ARM64 (`Openscreen.Setup.<version>-arm64.exe`) — on an ARM64 device the x64 build runs under emulation and records poorly, so take the ARM64 one. Use this if you can't reach the Store — Windows LTSC, a locked-down work machine, an offline install, or if you want a specific older version.
-
-> [!NOTE]
-> The `.exe` is not code-signed, so Windows SmartScreen shows **"Windows protected your PC"** and reports an unknown publisher. Choose **More info** → **Run anyway** to continue.
->
-> This is not a sign that something is wrong with the download: an unsigned installer earns SmartScreen's trust per file, so a brand-new build always starts out untrusted no matter how many people installed the previous one. Verifying the signature isn't an option here — there is nothing to verify. If you want the checked path, use the Store build above. If you use the `.exe`, download it only from the Releases page linked here.
-
-> [!NOTE]
-> **Recording bar not clickable in OpenScreen 2.0.0 on Windows 10?** Run `setx OPENSCREEN_DISABLE_CONTENT_PROTECTION 1`, quit OpenScreen from its tray icon, then start it again. The bar can then appear in your recordings. The [FAQ](https://getopenscreen.com/docs/faq#why-cant-i-click-the-recording-bar-on-windows-10) explains how to undo it once the fix ships.
-
-### Linux
+### Packages
 
 Four packages are published to the [Releases page](https://github.com/getopenscreen/openscreen/releases) for each version. Pick the one that matches your distro:
 
@@ -214,17 +167,12 @@ You may need to grant screen recording permissions depending on your desktop env
 ./Openscreen-Linux-*.AppImage --no-sandbox
 ```
 
-### Platform differences
+### Capture on Linux
 
-Everything in the editor and export is the same on macOS, Windows, and Linux: zooms, backgrounds, motion blur, crop/trim/speed, blur regions, annotations, auto-captions, AI editing, projects, and export. All three now record through a native capture pipeline; the remaining differences are narrower than they used to be:
-
-- **Native recording**: macOS (ScreenCaptureKit), Windows (Windows Graphics Capture), and Linux (PipeWire via the ScreenCast portal, or direct X11 capture on an X11 desktop without one) all record through a native pipeline for higher quality and clean window-level capture. On Linux the browser pipeline stays as an automatic fallback if the helper isn't available.
-- **Custom cursors**: on macOS and Windows the real cursor is captured with shape, type, and clicks. On X11, the helper captures cursor shape through XFixes and mouse buttons through XInput2, without access to `/dev/input`. On Wayland, Linux captures position and cursor shape through the portal, so the editable cursor overlay works there too. Click effects work on Wayland as well, but not through the portal — Wayland exposes no portal for mouse buttons, so the capture helper reads the left button from evdev, which needs read access to your mouse: a udev rule for pointer devices (recommended) or the `input` group, set up as [Mouse clicks on Wayland](https://getopenscreen.com/docs/installation#mouse-clicks-on-wayland) shows. Without that, recording is unaffected and every cursor sample is simply a move.
-- **Webcam**: every platform saves the webcam as a separate file next to the screen recording. Windows captures it natively in the recording helper; macOS and Linux record it in the app. It works as a picture-in-picture overlay on all three.
-- **System audio** support varies by OS:
-  - **macOS**: works on every supported version. On macOS 14.2+ you'll be prompted to grant audio capture permission.
-  - **Windows**: works out of the box.
-  - **Linux**: needs PipeWire (default on Ubuntu 22.04+, Fedora 34+). Older PulseAudio-only setups may not capture system audio (mic should still work).
+- **Native recording**: OpenScreen records through a native pipeline, PipeWire via the ScreenCast portal or direct X11 capture on an X11 desktop without one, for higher quality and clean window-level capture. The browser pipeline stays as an automatic fallback if the helper isn't available.
+- **Custom cursors**: on X11, the helper captures cursor shape through XFixes and mouse buttons through XInput2, without access to `/dev/input`. On Wayland, position and cursor shape come through the portal, so the editable cursor overlay works there too. Click effects work on Wayland as well, but not through the portal — Wayland exposes no portal for mouse buttons, so the capture helper reads the left button from evdev, which needs read access to your mouse: a udev rule for pointer devices (recommended) or the `input` group, set up as [Mouse clicks on Wayland](https://getopenscreen.com/docs/installation#mouse-clicks-on-wayland) shows. Without that, recording is unaffected and every cursor sample is simply a move.
+- **Webcam**: the app records the webcam and saves it as a separate file next to the screen recording. It works as a picture-in-picture overlay.
+- **System audio**: needs PipeWire (default on Ubuntu 22.04+, Fedora 34+). Older PulseAudio-only setups may not capture system audio (mic should still work).
 
 ## Official links
 
@@ -234,11 +182,9 @@ Official / trusted links:
 
 * Community continuation: https://github.com/getopenscreen/openscreen
 * Official website: https://getopenscreen.com
-* Microsoft Store: https://apps.microsoft.com/detail/9MXQ1HQJL5G5
-* Homebrew: `brew install --cask openscreen`
-* Original archived repository: https://github.com/siddharthvaddem/openscreen (stops at v1.5.0, like its `siddharthvaddem/openscreen` Homebrew tap)
+* Original archived repository: https://github.com/siddharthvaddem/openscreen (stops at v1.5.0)
 
-For safety, install OpenScreen only from the official GitHub Releases linked from this repository, the Microsoft Store listing above, or the official Homebrew cask. Forks on GitHub and third-party websites using the OpenScreen name are not affiliated with this continuation unless explicitly listed here. There is no `getopenscreen/tap` Homebrew tap.
+For safety, install OpenScreen only from the official GitHub Releases linked from this repository. Forks on GitHub and third-party websites using the OpenScreen name are not affiliated with this continuation unless explicitly listed here.
 
 ## Community
 

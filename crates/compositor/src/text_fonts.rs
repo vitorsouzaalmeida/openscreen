@@ -1,16 +1,16 @@
 //! Les polices du texte (sous-titres et annotations) : celles que l'app embarque, et elles seules.
 //!
-//! Les trois backends cherchaient la famille demandée parmi les polices INSTALLÉES sur la
+//! Le rastériseur cherchait la famille demandée parmi les polices INSTALLÉES sur la
 //! machine, alors que l'app proposait des familles qu'elle n'installait nulle part. Sur une
 //! machine qui ne les avait pas, chaque choix retombait sur la même police de repli, et changer
 //! de police ne changeait rien à l'écran.
 //!
 //! Les fichiers vivent dans `public/fonts`. L'app pose `OPENSCREEN_FONTS_DIR` sur leur dossier
 //! avant de charger l'addon (`compositorViewService.ts`, même contrat que `ORT_DYLIB_PATH`), et
-//! chaque backend les charge pour ce processus seulement, sans rien installer. Et nos fichiers
+//! le rastériseur les charge pour ce processus seulement, sans rien installer. Et nos fichiers
 //! gagnent toujours contre une police installée du même nom, sinon le rendu dépendrait encore
-//! de la machine : collection privée pour DirectWrite, descripteurs tirés des fichiers pour
-//! CoreText, faces homonymes du système retirées de la base `fontdb` pour cosmic-text.
+//! de la machine : les faces homonymes du système sont retirées de la base `fontdb` de
+//! cosmic-text.
 //!
 //! Sans la variable (POC, addon chargé hors de l'app), la liste est vide et le texte se dessine
 //! avec les polices du système, comme avant.
@@ -45,7 +45,7 @@ pub fn font_files_in(dir: &Path) -> Vec<PathBuf> {
     files
 }
 
-/// `public/fonts` du dépôt, pour les tests des trois backends.
+/// `public/fonts` du dépôt, pour les tests.
 #[cfg(test)]
 pub(crate) fn repo_fonts_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../public/fonts")

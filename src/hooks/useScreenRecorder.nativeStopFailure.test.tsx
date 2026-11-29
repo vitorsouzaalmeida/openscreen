@@ -20,17 +20,18 @@ const SOURCE = { id: "screen:0:0", name: "Screen 1", display_id: "1", thumbnail:
 let api: Record<string, ReturnType<typeof vi.fn>>;
 
 /**
- * Only what the native-Windows record/stop round trip touches. Anything the
+ * Only what the native record/stop round trip touches. Anything the
  * hook reaches for that is not stubbed will throw loudly, which is the point.
  */
 function stubElectronAPI(overrides: Record<string, unknown> = {}) {
 	api = {
 		getRecordingPrefs: vi.fn(async () => null),
-		getPlatform: vi.fn(() => "win32"),
 		getSelectedSource: vi.fn(async () => SOURCE),
-		isNativeWindowsCaptureAvailable: vi.fn(async () => ({ success: true, available: true })),
-		startNativeWindowsRecording: vi.fn(async () => ({ success: true, recordingId: 7 })),
-		stopNativeWindowsRecording: vi.fn(async () => ({ success: true })),
+		isNativeLinuxCaptureAvailable: vi.fn(async () => ({ success: true, available: true })),
+		prepareNativeLinuxRecording: vi.fn(async () => ({ success: true, recordingId: 7 })),
+		cancelNativeLinuxPrepare: vi.fn(async () => ({ success: true })),
+		startNativeLinuxRecording: vi.fn(async () => ({ success: true, recordingId: 7 })),
+		stopNativeLinuxRecording: vi.fn(async () => ({ success: true })),
 		showCountdownOverlay: vi.fn(async () => true),
 		setCountdownOverlayValue: vi.fn(async () => true),
 		hideCountdownOverlay: vi.fn(async () => true),
@@ -79,18 +80,18 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-describe("useScreenRecorder native Windows stop failure", () => {
+describe("useScreenRecorder native stop failure", () => {
 	/**
 	 * Issue #252's second symptom. When the helper wedges, the main process
 	 * releases its handle in a `finally` regardless, so a renderer that kept its
 	 * own handle left the HUD showing a stop button that could only ever send a
-	 * second stop -- answered with "Native Windows capture is not running."
+	 * second stop -- answered with "Native capture is not running."
 	 */
 	it("leaves the recorder able to start again after a failed stop", async () => {
-		api.stopNativeWindowsRecording.mockResolvedValue({
+		api.stopNativeLinuxRecording.mockResolvedValue({
 			success: false,
 			reason: "stop-timeout",
-			error: "Timed out waiting for native Windows capture to stop.",
+			error: "Timed out waiting for native Linux capture to stop.",
 		});
 
 		const view = renderHook(() => useScreenRecorder());
@@ -98,23 +99,21 @@ describe("useScreenRecorder native Windows stop failure", () => {
 		await pressStop(view);
 
 		expect(view.result.current.recording).toBe(false);
-		expect(toast.error).toHaveBeenCalledWith(
-			"Timed out waiting for native Windows capture to stop.",
-		);
+		expect(toast.error).toHaveBeenCalledWith("Timed out waiting for native Linux capture to stop.");
 		expect(view.result.current.saving).toBe(false);
 		// The failure must not be mistaken for a successful recording.
 		expect(api.switchToEditor).not.toHaveBeenCalled();
 
 		// The next press starts a NEW recording instead of re-sending a stop.
-		api.stopNativeWindowsRecording.mockClear();
+		api.stopNativeLinuxRecording.mockClear();
 		await startNativeRecording(view);
 
-		expect(api.startNativeWindowsRecording).toHaveBeenCalledTimes(2);
-		expect(api.stopNativeWindowsRecording).not.toHaveBeenCalled();
+		expect(api.startNativeLinuxRecording).toHaveBeenCalledTimes(2);
+		expect(api.stopNativeLinuxRecording).not.toHaveBeenCalled();
 	});
 
 	it("leaves the recorder able to start again when the stop IPC throws", async () => {
-		api.stopNativeWindowsRecording.mockRejectedValue(new Error("IPC channel closed"));
+		api.stopNativeLinuxRecording.mockRejectedValue(new Error("IPC channel closed"));
 
 		const view = renderHook(() => useScreenRecorder());
 		await startNativeRecording(view);
@@ -125,7 +124,7 @@ describe("useScreenRecorder native Windows stop failure", () => {
 	});
 
 	it("never opens the editor on a discarded take", async () => {
-		api.stopNativeWindowsRecording.mockResolvedValue({ success: true, discarded: true });
+		api.stopNativeLinuxRecording.mockResolvedValue({ success: true, discarded: true });
 		const view = renderHook(() => useScreenRecorder());
 		await startNativeRecording(view);
 		await act(async () => view.result.current.cancelRecording());
@@ -134,9 +133,9 @@ describe("useScreenRecorder native Windows stop failure", () => {
 	});
 
 	it("still opens the editor when the stop succeeds", async () => {
-		api.stopNativeWindowsRecording.mockResolvedValue({
+		api.stopNativeLinuxRecording.mockResolvedValue({
 			success: true,
-			path: "C:\\rec\\a.mp4",
+			path: "/rec/a.mp4",
 		});
 
 		const view = renderHook(() => useScreenRecorder());

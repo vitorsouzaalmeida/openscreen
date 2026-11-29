@@ -5,57 +5,31 @@ vi.mock("electron", () => ({
 }));
 
 import { type BrowserWindow, dialog } from "electron";
-import {
-	markSheetless,
-	messageBoxOwner,
-	showOpenDialogOver,
-	showSaveDialogOver,
-} from "./messageBox";
+import { messageBoxOwner, showOpenDialogOver, showSaveDialogOver } from "./messageBox";
 
 function fakeWindow(destroyed = false) {
 	return { isDestroyed: () => destroyed } as unknown as BrowserWindow;
 }
 
 describe("messageBoxOwner", () => {
-	it("shows a transparent overlay's dialog unowned on macOS, where a sheet greys the whole window", () => {
+	it("keeps a live window as owner, so the dialog cannot open behind it", () => {
 		const hud = fakeWindow();
-		markSheetless(hud);
 
-		expect(messageBoxOwner(hud, "darwin")).toBeNull();
-	});
-
-	it("keeps the overlay as owner elsewhere, where an unowned dialog opens behind it", () => {
-		const hud = fakeWindow();
-		markSheetless(hud);
-
-		expect(messageBoxOwner(hud, "win32")).toBe(hud);
-		expect(messageBoxOwner(hud, "linux")).toBe(hud);
-	});
-
-	it("keeps an opaque window as owner on macOS", () => {
-		const editor = fakeWindow();
-
-		expect(messageBoxOwner(editor, "darwin")).toBe(editor);
+		expect(messageBoxOwner(hud)).toBe(hud);
 	});
 
 	it("never attaches to a missing or destroyed window", () => {
-		expect(messageBoxOwner(null, "win32")).toBeNull();
-		expect(messageBoxOwner(fakeWindow(true), "win32")).toBeNull();
+		expect(messageBoxOwner(null)).toBeNull();
+		expect(messageBoxOwner(fakeWindow(true))).toBeNull();
 	});
 });
 
 describe("file dialogs (#743)", () => {
-	const realPlatform = process.platform;
-	const pinPlatform = (platform: NodeJS.Platform) =>
-		Object.defineProperty(process, "platform", { value: platform, configurable: true });
-
 	afterEach(() => {
-		pinPlatform(realPlatform);
 		vi.clearAllMocks();
 	});
 
-	it("attaches the export save panel to the editor on macOS, so it cannot fall behind it", async () => {
-		pinPlatform("darwin");
+	it("attaches the export save panel to the editor, so it cannot fall behind it", async () => {
 		const editor = fakeWindow();
 		const options = { title: "Save Exported Video" };
 
@@ -64,21 +38,16 @@ describe("file dialogs (#743)", () => {
 		expect(dialog.showSaveDialog).toHaveBeenCalledWith(editor, options);
 	});
 
-	it("attaches open panels to their window on Windows and Linux too", async () => {
+	it("attaches open panels to their window", async () => {
 		const editor = fakeWindow();
-		for (const platform of ["win32", "linux"] as const) {
-			pinPlatform(platform);
-			await showOpenDialogOver(editor, {});
-			expect(dialog.showOpenDialog).toHaveBeenLastCalledWith(editor, {});
-		}
+
+		await showOpenDialogOver(editor, {});
+
+		expect(dialog.showOpenDialog).toHaveBeenLastCalledWith(editor, {});
 	});
 
-	it("shows the panel unowned for a sheetless overlay on macOS, or with no window", async () => {
-		pinPlatform("darwin");
-		const hud = fakeWindow();
-		markSheetless(hud);
-
-		await showOpenDialogOver(hud, {});
+	it("shows the panel unowned with no window", async () => {
+		await showOpenDialogOver(fakeWindow(true), {});
 		await showSaveDialogOver(null, {});
 
 		expect(dialog.showOpenDialog).toHaveBeenCalledWith({});

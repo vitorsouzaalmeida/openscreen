@@ -1,13 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useScopedT } from "@/contexts/I18nContext";
-import { offersEditableCursor } from "@/lib/editableCursorAvailability";
 import { canTurnMicrophoneOn } from "@/lib/microphoneAvailability";
 import { loadUserPreferences, saveUserPreferences } from "@/lib/userPreferences";
-import { nativeBridgeClient } from "@/native";
-import { canRecordMicrophone, getPlatform } from "@/utils/platformUtils";
 import { type CameraDevice } from "../../hooks/useCameraDevices";
 import { useCameraHudSync } from "../../hooks/useCameraHudSync";
+import { useEditableCursorAvailable } from "../../hooks/useEditableCursorAvailable";
 import { useFloatingCameraPreview } from "../../hooks/useFloatingCameraPreview";
 import { useKeySounds } from "../../hooks/useKeySounds";
 import {
@@ -16,11 +14,9 @@ import {
 	useMicrophoneDevices,
 } from "../../hooks/useMicrophoneDevices";
 import { usePortalOwnsSource } from "../../hooks/usePortalOwnsSource";
-import { useRememberedSourceName } from "../../hooks/useRememberedSourceName";
 import { useScreenRecorder } from "../../hooks/useScreenRecorder";
 import { useUpdateBadge } from "../../hooks/useUpdateBadge";
 import type { WebcamQualityId } from "../../hooks/webcamCaptureTarget";
-import { requestCameraAccess } from "../../lib/requestCameraAccess";
 import { Toaster } from "../ui/sonner";
 import {
 	HudCameraButton,
@@ -32,7 +28,6 @@ import {
 	HudLayoutProvider,
 	HudMicButton,
 	HudNotesButton,
-	HudNotice,
 	HudRecordButton,
 	HudRecordingControls,
 	HudSettingsButton,
@@ -57,7 +52,6 @@ import {
 	HUD_BAR_BOTTOM,
 	HUD_POPOVER_GAP,
 	HUD_STACK_GAP,
-	hudGrowthReserve,
 } from "./hudGeometry";
 import styles from "./LaunchWindow.module.css";
 
@@ -79,7 +73,7 @@ const FALLBACK_SCREEN_HEIGHT = 1080;
  */
 function getAvailableScreenHeight(): number {
 	const screen = typeof window === "undefined" ? undefined : window.screen;
-	const available = screen ? computeHudAvailableHeight(screen, getPlatform()) : 0;
+	const available = screen ? computeHudAvailableHeight(screen) : 0;
 	return available > 0 ? available : FALLBACK_SCREEN_HEIGHT;
 }
 
@@ -131,18 +125,11 @@ export function LaunchWindow() {
 		setWebcamDeviceName,
 		cursorCaptureMode,
 		setCursorCaptureMode,
-		presenterOverlay,
-		softwareEncoderFallbackNoticeVisible,
-		dismissSoftwareEncoderFallbackNotice,
 		recordingPrefsLoaded,
 	} = useScreenRecorder();
 
 	// Choosing a device and switching one on are deliberately separate concerns.
-	const cameraPreview = useFloatingCameraPreview(
-		webcamPreviewStream,
-		webcamEnabled && !saving,
-		recording && getPlatform() === "win32",
-	);
+	const cameraPreview = useFloatingCameraPreview(webcamPreviewStream, webcamEnabled && !saving);
 	const cameraPreviewShown =
 		webcamEnabled && !saving && cameraPreview.available && cameraPreview.visible;
 
@@ -155,10 +142,15 @@ export function LaunchWindow() {
 	const [trayLayout, setTrayLayout] = useState<"horizontal" | "vertical">(
 		() => loadUserPreferences().trayLayout,
 	);
-	// False until the platform, and on macOS and Linux the native helper, have answered: the
-	// cursor toggle is only shown once it is known to change something.
-	const [supportsCursorModeToggle, setSupportsCursorModeToggle] = useState(false);
-	const [isLinuxHud, setIsLinuxHud] = useState(false);
+	// False until the native helper has answered: the cursor toggle is only shown once it is
+	// known to change something. The helper asks the ScreenCast portal for METADATA or
+	// EMBEDDED, and so genuinely omits the system cursor from the pixels. Without it the take
+	// records through Chromium, which offers NO way to suppress the cursor
+	// (`DesktopCaptureDevice::Create` wraps every capturer in a `DesktopAndCursorComposer`,
+	// and WebRTC paints the cursor back in itself), so the toggle would switch the editor's
+	// overlay on without changing the pixels — which is exactly how you get two cursors. The
+	// editor's Record mode asks the same question, in one place.
+	const supportsCursorModeToggle = useEditableCursorAvailable();
 	// The running version, and whether this copy may offer an update check at all — a
 	// Store/Flathub/Snap/Nix install is kept current by its package manager and is offered
 	// nothing (electron/install-channel.ts). Asked once: neither answer changes while the app
@@ -168,9 +160,9 @@ export function LaunchWindow() {
 	);
 	const [isCheckingForUpdates, setIsCheckingForUpdates] = useState(false);
 	/**
-	 * Narrower than [`isLinuxHud`] on purpose: without the helper the recorder
-	 * falls back to Chromium's capture, which DOES take a source id, so the
-	 * in-app picker has to stay for that case.
+	 * Not a constant: without the helper the recorder falls back to Chromium's
+	 * capture, which DOES take a source id, so the in-app picker has to stay for
+	 * that case.
 	 */
 	const portalOwnsSource = usePortalOwnsSource();
 
@@ -181,7 +173,6 @@ export function LaunchWindow() {
 	const hudAnchorRef = useRef<HTMLDivElement | null>(null);
 	const hudBarRef = useRef<HTMLDivElement | null>(null);
 	const popoverRef = useRef<HTMLDivElement | null>(null);
-	const hudNoticesRef = useRef<HTMLDivElement | null>(null);
 	const hudToasterRef = useRef<HTMLDivElement | null>(null);
 	// Height of the toasts on screen (0 when none), and where they sit: see the toaster at the
 	// end of the render.
@@ -213,8 +204,6 @@ export function LaunchWindow() {
 		setWebcamDeviceId,
 		setWebcamDeviceName,
 	});
-	// macOS 13 and 14 cannot record the microphone (#700): no button, no picker, no meter.
-	const microphoneOffered = canRecordMicrophone();
 	// The microphone list stays lazy: enumerating it asks for mic permission,
 	// which would light the OS "in use" indicator just for opening the HUD.
 	const {
@@ -223,7 +212,7 @@ export function LaunchWindow() {
 		setSelectedDeviceId: setSelectedMicId,
 		isReady: micDevicesReady,
 	} = useMicrophoneDevices(
-		microphoneOffered && (microphoneEnabled || isDeviceSettingsOpen),
+		microphoneEnabled || isDeviceSettingsOpen,
 		microphoneDeviceId,
 		microphoneDeviceName,
 	);
@@ -240,53 +229,6 @@ export function LaunchWindow() {
 			setMicrophoneDeviceName(undefined);
 		}
 	}, [selectedMicId, micDevices, micDevicesReady, setMicrophoneDeviceId, setMicrophoneDeviceName]);
-
-	useEffect(() => {
-		let cancelled = false;
-		nativeBridgeClient.system
-			.getPlatform()
-			.then((platform) => {
-				if (!cancelled) {
-					// Every platform with a native capture helper that can honour the
-					// choice, which is now all three. Windows passes `captureCursor`
-					// to wgc-capture, macOS passes `hideSystemCursor` to the
-					// ScreenCaptureKit helper, and Linux passes `cursorMode` to the
-					// PipeWire helper, which asks the ScreenCast portal for METADATA
-					// or EMBEDDED. All three genuinely omit the system cursor from
-					// the pixels.
-					//
-					// Linux was excluded here until the helper existed, and the
-					// reason is worth keeping: capture went through Chromium, and
-					// Chromium offers NO way to suppress the cursor.
-					// `DesktopCaptureDevice::Create` wraps every capturer in a
-					// `DesktopAndCursorComposer` unconditionally; on Linux WebRTC
-					// asks the portal for METADATA mode and then paints the cursor
-					// back in itself. So the toggle would have switched the editor's
-					// overlay on without changing the pixels — which is exactly how
-					// you get two cursors. Verified against a real recording at the
-					// time. The helper is what makes the control mean something,
-					// because it owns the video and never asks WebRTC for anything.
-					setIsLinuxHud(platform === "linux");
-					// Without its native helper, macOS or Linux records through the browser, which
-					// always bakes in the system cursor: an option that changes nothing is not
-					// shown, so the toggle waits for the helper's answer, and a failed answer keeps
-					// it hidden. The editor's Record mode asks the same question, in one place.
-					void offersEditableCursor(platform, window.electronAPI).then((offered) => {
-						if (!cancelled) setSupportsCursorModeToggle(offered);
-					});
-				}
-			})
-			.catch(() => {
-				if (!cancelled) {
-					setSupportsCursorModeToggle(false);
-					setIsLinuxHud(false);
-				}
-			});
-
-		return () => {
-			cancelled = true;
-		};
-	}, []);
 
 	useEffect(() => {
 		const getAppInfo = window.electronAPI?.getAppInfo;
@@ -318,16 +260,6 @@ export function LaunchWindow() {
 			.finally(() => {
 				setIsCheckingForUpdates(false);
 			});
-	}, []);
-
-	useEffect(() => {
-		if (!import.meta.env.DEV) {
-			return;
-		}
-
-		void requestCameraAccess().catch((error) => {
-			console.warn("Failed to trigger camera access request during development:", error);
-		});
 	}, []);
 
 	const closeDeviceSettings = useCallback(() => {
@@ -382,16 +314,10 @@ export function LaunchWindow() {
 	// viewport-sized boxes re-layout, the observer fires again. That loop is what
 	// made the HUD flicker and jump the first few times each popover was opened.
 	//
-	// Two rules break it, and both live here:
-	//   1. On macOS and Windows, only the bar is measured. Everything floating
-	//      above it has a fixed width and a capped height, so its space is
-	//      *reserved* from the first frame — opening a popover costs zero native
-	//      resizes. On Linux, where the growth reserve is dropped to avoid
-	//      intercepting clicks, the anchor height drives the window size and
-	//      content height changes can resize it.
-	//   2. No measured box may be sized against the viewport. Caps come from
-	//      screen.availHeight (which a window resize can't change) and are pushed
-	//      down as CSS custom properties.
+	// The rule that breaks it lives here: no measured box may be sized against the
+	// viewport. Caps come from screen.availHeight (which a window resize can't
+	// change) and are pushed down as CSS custom properties. The anchor height then
+	// drives the window size, and content height changes can resize it.
 	// ---------------------------------------------------------------------------
 	const hudAllocatedSizeRef = useRef({ width: 0, height: 0, orientation: trayLayout });
 	// Last stack rect sent to the main process, so a measurement that changed nothing
@@ -402,7 +328,6 @@ export function LaunchWindow() {
 		width: number;
 		height: number;
 	} | null>(null);
-	const isDraggingHudRef = useRef(false);
 
 	useLayoutEffect(() => {
 		const anchor = hudAnchorRef.current;
@@ -416,30 +341,17 @@ export function LaunchWindow() {
 	const measureHudSize = useCallback(() => {
 		const barEl = hudBarRef.current;
 		if (!barEl || !window.electronAPI?.setHudOverlaySize) return;
-		// While the user is dragging, a resize would re-anchor the window from its
-		// own bounds and fight the position the drag is applying frame by frame.
-		// Content is re-measured once the drag ends instead.
-		if (isDraggingHudRef.current) return;
 
 		const availableHeight = getAvailableScreenHeight();
 		const barRect = barEl.getBoundingClientRect();
 		const barWidth = barRect.width || barEl.scrollWidth;
 		const barHeight = barRect.height || barEl.scrollHeight;
-		const noticeEl = hudNoticesRef.current;
-		const noticeHeight = noticeEl
-			? noticeEl.getBoundingClientRect().height || noticeEl.scrollHeight
-			: 0;
 
 		// The two floating surfaces get their own CSS caps (a 470px-tall device
-		// list would look absurd). On Windows and macOS the *window* always reserves
-		// room for the taller of them: sizing the reserve to whichever happens to be
-		// open would mean the window grows when the panel opens — and since the stack
-		// is bottom-anchored, growing upward moves every bit of content down in window
-		// coordinates, which the renderer repaints a frame or two after the native
-		// resize lands. That gap is visible as exactly the position judder this whole
-		// architecture exists to remove. Linux cannot afford that reserve: its HUD is
-		// not click-through, so the empty space intercepts desktop clicks whenever no
-		// panel is open. There the window follows the measured stack instead.
+		// list would look absurd). The window does not keep room for them while they
+		// are closed: the HUD is not click-through, so the empty space would intercept
+		// desktop clicks. It follows the measured stack instead (but see
+		// computeHudLinuxStack for Wayland).
 		const popoverMaxHeight = computeHudPopoverMaxHeight(barHeight, availableHeight);
 		const modalMaxHeight = computeHudModalMaxHeight(barHeight, availableHeight);
 		const anchorEl = hudAnchorRef.current;
@@ -453,9 +365,6 @@ export function LaunchWindow() {
 		const stackRect = anchorRect?.width && anchorRect.height ? anchorRect : barRect;
 		const stackHeight = stackRect.height || barHeight;
 
-		const platform = getPlatform();
-		const isLinux = platform === "linux";
-		const growthReserve = hudGrowthReserve(platform);
 		const toastsHeight = hudToastsHeightRef.current;
 		const linuxStack = computeHudLinuxStack({
 			wayland: IS_WAYLAND_HUD,
@@ -463,50 +372,34 @@ export function LaunchWindow() {
 			toastsHeight,
 			reserveHeight: HUD_POPOVER_GAP + Math.max(popoverMaxHeight, modalMaxHeight),
 		});
-		const { required, granted } = computeHudWindowSize({
+		const size = computeHudWindowSize({
 			barWidth,
 			barHeight,
-			// On Linux the measured stack already contains any notice, so counting the
-			// notice again would reserve its height twice.
-			noticeHeight: isLinux ? 0 : noticeHeight,
 			availableHeight,
-			stackMaxHeight: Math.max(popoverMaxHeight, modalMaxHeight),
-			openStackHeight: isLinux ? linuxStack.openStackHeight : undefined,
-			toastsHeight: isLinux ? linuxStack.toastsHeight : toastsHeight,
-			growthReserve,
+			openStackHeight: linuxStack.openStackHeight,
+			toastsHeight: linuxStack.toastsHeight,
 		});
 
 		const allocated = hudAllocatedSizeRef.current;
 		// A different orientation is a different shape entirely (wide-short vs
 		// narrow-tall), so the previous allocation says nothing useful.
 		const orientationChanged = allocated.orientation !== trayLayout;
-		// Grow the moment the content stops fitting. On Windows and macOS shrink only
-		// once the content has fallen a whole reserve below what was granted — that
-		// asymmetry is the hysteresis: the bar can grow into its reserve (recording
-		// controls, a longer source name) and back out again without a single native
-		// resize, while a one-off bad reading (an unstyled first paint in dev, say)
-		// can't leave the overlay permanently oversized. Linux has no reserve to fall
-		// back into, so it resizes symmetrically and never keeps dead space.
+		// The window hugs its content, so it resizes whenever the size it needs
+		// changes, in either direction: it never keeps dead space.
 		const needsResize =
-			orientationChanged ||
-			required.width > allocated.width ||
-			required.height > allocated.height ||
-			granted.width + growthReserve < allocated.width ||
-			granted.height + growthReserve < allocated.height;
+			orientationChanged || size.width !== allocated.width || size.height !== allocated.height;
 
-		// The main process keeps this rect on screen, not the window: the window is
-		// mostly transparent reserve, and clamping it would strand the bar at the
-		// bottom of the screen. It is the whole stack, the bar plus any popover or
-		// notice open above it, because those are just as visible as the bar. Rects
+		// The main process keeps this rect on screen, not the window: the window has a
+		// transparent margin, and clamping it would strand the bar at the
+		// bottom of the screen. It is the whole stack, the bar plus any panel
+		// open above it, because that is just as visible as the bar. Rects
 		// are already window-relative (the frameless viewport is the whole window),
 		// and since the stack is centred and pinned HUD_BAR_BOTTOM above the window's
 		// bottom edge (LaunchWindow.module.css), the rect the granted size will
 		// produce is computed exactly rather than measured a frame late.
 		// Toasts sit above the stack, and they are just as visible: a toast pushed off the top
 		// of the screen is an error nobody reads.
-		setHudToastBottom(
-			computeHudToastBottom(isLinux ? barHeight + linuxStack.toastLift : stackHeight),
-		);
+		setHudToastBottom(computeHudToastBottom(barHeight + linuxStack.toastLift));
 		const visible = addHudToastsToStack(
 			{ width: stackRect.width || barWidth, height: stackHeight },
 			toastsHeight,
@@ -522,7 +415,7 @@ export function LaunchWindow() {
 		// measured position would hand the main process a rect from a window it has
 		// already replaced — the next flip then anchors on it and walks the bar (#951).
 		const currentContent = contentFor(allocated);
-		const grantedContent = contentFor(granted);
+		const sizedContent = contentFor(size);
 
 		if (!needsResize) {
 			const last = lastSentHudContentRef.current;
@@ -533,31 +426,28 @@ export function LaunchWindow() {
 				Math.abs(last.x - currentContent.x) >= 1 ||
 				Math.abs(last.y - currentContent.y) >= 1;
 			if (!contentChanged) return;
-			// No resize, but the stack changed inside the reserve (the bar grew, a
-			// popover opened), and the main process must keep it on screen.
+			// No resize, but the stack changed inside the window, and the main process
+			// must keep it on screen.
 			lastSentHudContentRef.current = currentContent;
 			window.electronAPI.setHudOverlayContent?.(currentContent);
 			return;
 		}
 
 		allocated.orientation = trayLayout;
-		allocated.width = granted.width;
-		allocated.height = granted.height;
-		lastSentHudContentRef.current = grantedContent;
-		window.electronAPI.setHudOverlaySize(granted.width, granted.height, grantedContent);
+		allocated.width = size.width;
+		allocated.height = size.height;
+		lastSentHudContentRef.current = sizedContent;
+		window.electronAPI.setHudOverlaySize(size.width, size.height, sizedContent);
 	}, [trayLayout]);
 
 	// One persistent observer; elements wire themselves up via callback refs as
-	// they mount/unmount. On Windows and macOS, the bar and the notice column size
-	// the window; the anchor only feeds the content rect, so a popover opening
-	// costs zero native resizes. On Linux, the anchor height drives window size
-	// and content height changes can resize it.
+	// they mount/unmount. The anchor height drives the window size, and content
+	// height changes can resize it.
 	const hudResizeObserverRef = useRef<ResizeObserver | null>(null);
 	useEffect(() => {
 		const observer = new ResizeObserver(() => measureHudSize());
 		hudResizeObserverRef.current = observer;
 		if (hudBarRef.current) observer.observe(hudBarRef.current);
-		if (hudNoticesRef.current) observer.observe(hudNoticesRef.current);
 		if (hudAnchorRef.current) observer.observe(hudAnchorRef.current);
 		measureHudSize();
 		return () => {
@@ -623,73 +513,13 @@ export function LaunchWindow() {
 		(el: HTMLDivElement | null) => observeHudElement(el, hudBarRef),
 		[observeHudElement],
 	);
-	const setHudNoticesEl = useCallback(
-		(el: HTMLDivElement | null) => observeHudElement(el, hudNoticesRef),
-		[observeHudElement],
-	);
 	const setPopoverEl = useCallback((el: HTMLDivElement | null) => {
 		popoverRef.current = el;
 	}, []);
 
-	const hudIgnoreMouseEventsRef = useRef<boolean | undefined>(undefined);
-	const setHudMouseEventsEnabled = useCallback(
-		(enabled: boolean) => {
-			const shouldIgnoreMouseEvents = !enabled && !isLinuxHud;
-			if (hudIgnoreMouseEventsRef.current === shouldIgnoreMouseEvents) {
-				return;
-			}
-			hudIgnoreMouseEventsRef.current = shouldIgnoreMouseEvents;
-			window.electronAPI?.setHudOverlayIgnoreMouseEvents?.(shouldIgnoreMouseEvents);
-		},
-		[isLinuxHud],
-	);
-
-	useEffect(() => {
-		setHudMouseEventsEnabled(false);
-		return () => {
-			// Through the wrapper, not the bridge under it: the wrapper owns
-			// `hudIgnoreMouseEventsRef`, and a raw send here leaves that mirror
-			// describing a state the main process has already left. The next run
-			// then dedupes against a mirror that is wrong and sends nothing — under
-			// StrictMode that is every mount, so the click-through path quietly
-			// stops being exercised on the machine it is developed on.
-			setHudMouseEventsEnabled(true);
-		};
-	}, [setHudMouseEventsEnabled]);
-
-	// A popover reaches beyond the bar, and the gap between the two would otherwise
-	// flip the window back to click-through mid-travel — so hold the overlay
-	// interactive for as long as one is open, and hand control back to the
-	// pointer-move tracking once it closes.
-	useEffect(() => {
-		setHudMouseEventsEnabled(isDeviceSettingsOpen);
-	}, [isDeviceSettingsOpen, setHudMouseEventsEnabled]);
-
-	// The way back out of click-through. Every other route below — pointerenter and
-	// pointerdown on the bar, pointermove on the root — needs an event this document
-	// stops receiving the moment the window goes input-transparent, which is what left
-	// the HUD painted and permanently dead in #266 and again in #385. So the main
-	// process samples the OS cursor and pushes it here instead, and the hit test is the
-	// one `handleRootPointerMove` already runs, against the same layout: elementFromPoint
-	// honours pointer-events, so a point over the transparent reserve resolves to the
-	// root and correctly stays click-through.
-	//
-	// Only ever turns click-through OFF. Turning it back on is the DOM handlers' job,
-	// and they are reliable by then — the window is receiving real input again.
-	useEffect(() => {
-		return window.electronAPI?.onHudOverlayCursor?.((x, y) => {
-			if (document.elementFromPoint(x, y)?.closest("[data-hud-interactive='true']")) {
-				setHudMouseEventsEnabled(true);
-			}
-		});
-	}, [setHudMouseEventsEnabled]);
-
 	const defaultSourceName = t("sourceSelector.defaultSourceName");
 	const [selectedSource, setSelectedSource] = useState(defaultSourceName);
 	const [hasSelectedSource, setHasSelectedSource] = useState(false);
-	// Names the last pick in Apple's picker until a new one is made. It is only a name:
-	// `hasSelectedSource` stays false, so Record still opens the picker first.
-	const rememberedSourceName = useRememberedSourceName(hasSelectedSource);
 	const recordAfterSourceSelectionRef = useRef(false);
 
 	const applySelectedSource = useCallback(
@@ -817,8 +647,6 @@ export function LaunchWindow() {
 	}, [applySelectedSource, recording, startWhenDevicesReady]);
 
 	const openSourceSelector = useCallback(async () => {
-		// A missing macOS permission is handled on the main side: it opens the permissions
-		// window and answers `screen-access-required`, so there is nothing to retry here.
 		if (window.electronAPI) {
 			return await window.electronAPI.openSourceSelector();
 		}
@@ -835,7 +663,7 @@ export function LaunchWindow() {
 				toggleRecording();
 				return;
 			}
-			// Linux never detours through the in-app picker: there is nothing for
+			// A portal take never detours through the in-app picker: there is nothing for
 			// it to select, and waiting for a selection that can never arrive left
 			// the record button opening a modal instead of recording.
 			const sourceSelected = portalOwnsSource || (sourceSelectedOverride ?? hasSelectedSource);
@@ -1040,9 +868,8 @@ export function LaunchWindow() {
 			// but a settings panel already open stays mounted, so this stays
 			// clickable. `webcamQuality` is a dependency of the webcam acquisition
 			// effect: changing it re-runs that effect's cleanup, which stops every
-			// track of the live stream -- the very stream the browser, macOS and
-			// Linux paths are recording. The camera would end partway through the
-			// take, silently.
+			// track of the live stream -- the very stream the take is recording.
+			// The camera would end partway through the take, silently.
 			if (controlsLocked) return;
 			setWebcamQuality(quality);
 			persistRecordingPrefs({ camQuality: quality });
@@ -1055,92 +882,10 @@ export function LaunchWindow() {
 		setIsDeviceSettingsOpen((open) => !open);
 	}, [controlsLocked]);
 
-	const enableHudMouseEvents = useCallback(() => {
-		setHudMouseEventsEnabled(true);
-	}, [setHudMouseEventsEnabled]);
-
-	// ---------------------------------------------------------------------------
-	// Dragging
-	//
-	// Deltas are absolute (total travel since pointerdown), not incremental: the
-	// main process pins the window's origin at drag start and every move is
-	// `origin + delta`. Accumulating per-frame deltas instead meant every rounded
-	// setPosition compounded, and a dropped message drifted permanently. Absolute
-	// deltas are self-correcting, and there's no requestAnimationFrame in the path
-	// — pointermove is already delivered at most once per frame, so the rAF only
-	// ever added a frame of latency to a gesture the user is watching.
-	// ---------------------------------------------------------------------------
-	const dragOriginRef = useRef<{ x: number; y: number } | null>(null);
-	const lastDragDeltaRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
-
-	const handleHudDragPointerDown = useCallback(
-		(event: React.PointerEvent<HTMLDivElement>) => {
-			event.preventDefault();
-			event.stopPropagation();
-			setHudMouseEventsEnabled(true);
-			event.currentTarget.setPointerCapture(event.pointerId);
-			dragOriginRef.current = { x: event.screenX, y: event.screenY };
-			lastDragDeltaRef.current = { x: 0, y: 0 };
-			isDraggingHudRef.current = true;
-			window.electronAPI?.beginHudOverlayDrag?.();
-		},
-		[setHudMouseEventsEnabled],
-	);
-
-	const handleHudDragPointerMove = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
-		const origin = dragOriginRef.current;
-		if (!origin) return;
-		const deltaX = event.screenX - origin.x;
-		const deltaY = event.screenY - origin.y;
-		const last = lastDragDeltaRef.current;
-		if (last.x === deltaX && last.y === deltaY) return;
-		lastDragDeltaRef.current = { x: deltaX, y: deltaY };
-		window.electronAPI?.dragHudOverlayTo?.(deltaX, deltaY);
-	}, []);
-
-	const handleHudDragPointerEnd = useCallback(
-		(event: React.PointerEvent<HTMLDivElement>) => {
-			if (!dragOriginRef.current) return;
-			dragOriginRef.current = null;
-			if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-				event.currentTarget.releasePointerCapture(event.pointerId);
-			}
-			isDraggingHudRef.current = false;
-			window.electronAPI?.endHudOverlayDrag?.();
-			measureHudSize();
-		},
-		[measureHudSize],
-	);
-
-	const handleRootPointerMove = useCallback(
-		(event: React.PointerEvent<HTMLDivElement>) => {
-			// The pointer is captured by the drag handle anyway; skip the DOM walk.
-			if (isDraggingHudRef.current) return;
-			const target = event.target as HTMLElement | null;
-			setHudMouseEventsEnabled(
-				isDeviceSettingsOpen || Boolean(target?.closest("[data-hud-interactive='true']")),
-			);
-		},
-		[isDeviceSettingsOpen, setHudMouseEventsEnabled],
-	);
-
-	const handlePointerLeave = useCallback(() => {
-		if (!isDeviceSettingsOpen) {
-			setHudMouseEventsEnabled(false);
-		}
-	}, [isDeviceSettingsOpen, setHudMouseEventsEnabled]);
-
-	const dismissSoftwareFallbackForever = useCallback(() => {
-		dismissSoftwareEncoderFallbackNotice(true);
-	}, [dismissSoftwareEncoderFallbackNotice]);
-	const dismissSoftwareFallbackOnce = useCallback(() => {
-		dismissSoftwareEncoderFallbackNotice();
-	}, [dismissSoftwareEncoderFallbackNotice]);
-
 	// The Record button says what pressing it does. The source's name lives on the source
 	// button, and naming it here as well is what made this button read "Display 1".
 	//
-	// On Linux the ScreenCast portal owns the choice, so there is no in-app selection to
+	// Where the ScreenCast portal owns the choice, there is no in-app selection to
 	// demand: the idle label says what pressing record will do, and the portal reports a
 	// KIND, never a window title, so no source is named at all. Naming a source we were never
 	// told is what put a window's name on a full-screen recording.
@@ -1185,23 +930,15 @@ export function LaunchWindow() {
 
 	const versionLabel = appInfo ? t("deviceSettings.version", { version: appInfo.version }) : null;
 
-	const showPresenterOverlayWarning = Boolean(recording && presenterOverlay?.cameraInterrupted);
-	const hasNotices = softwareEncoderFallbackNoticeVisible || showPresenterOverlayWarning;
-
 	return (
 		// Avoid w-screen/h-screen: 100vw can exceed the inner layout width when scrollbars
-		// affect the viewport (Windows), causing a horizontal scrollbar (issue #305).
+		// affect the viewport, causing a horizontal scrollbar (issue #305).
 		<div
-			// No `electronDrag` here. This root is the whole 820x560 window, nearly all of
-			// it invisible, and a drag region is honoured by the compositor whether or not
-			// anything is painted there. On Windows/macOS that stayed hidden because
-			// `setIgnoreMouseEvents` makes the transparent area input-transparent at the OS
-			// level; on Linux that call is a no-op, so pressing empty space next to the bar
-			// dragged the HUD from a spot the user was aiming *past*. The drag region
-			// belongs on the grab handle, which is where it now lives.
+			// No `electronDrag` here. This root is the whole window, part of it invisible,
+			// and a drag region is honoured by the compositor whether or not anything is
+			// painted there: pressing empty space next to the bar dragged the HUD from a
+			// spot the user was aiming *past*. The drag region belongs on the grab handle.
 			className="h-full w-full min-w-0 max-w-full overflow-x-hidden overflow-y-hidden bg-transparent"
-			onPointerMove={handleRootPointerMove}
-			onPointerLeave={handlePointerLeave}
 		>
 			{/* One bottom-anchored stack: the bar, then whatever floats above it.
 			    Everything is laid out by flexbox relative to the bar, so no popover
@@ -1210,21 +947,10 @@ export function LaunchWindow() {
 				<HudLayoutProvider value={isVertical}>
 					<div
 						ref={setHudBarEl}
-						data-hud-interactive="true"
 						data-tray-layout={trayLayout}
 						className={`${styles.hudBar} ${isVertical ? styles.hudBarVertical : styles.hudBarHorizontal}`}
-						onPointerEnter={enableHudMouseEvents}
-						onPointerDown={enableHudMouseEvents}
-						onMouseEnter={enableHudMouseEvents}
-						onMouseLeave={handlePointerLeave}
 					>
-						<HudDragHandle
-							vertical={isVertical}
-							nativeDrag={isLinuxHud}
-							onPointerDown={handleHudDragPointerDown}
-							onPointerMove={handleHudDragPointerMove}
-							onPointerEnd={handleHudDragPointerEnd}
-						/>
+						<HudDragHandle vertical={isVertical} />
 
 						<HudDivider vertical={isVertical} />
 
@@ -1234,7 +960,7 @@ export function LaunchWindow() {
 							onClick={toggleTrayLayout}
 						/>
 
-						{/* No source button on Linux: `SelectSources` has no parameter
+						{/* No source button on a portal take: `SelectSources` has no parameter
 					    naming a source, so nothing this picker returned could reach
 					    the capture. It raised a second portal dialog of its own —
 					    via `desktopCapturer.getSources()` — whose grant was then
@@ -1244,15 +970,10 @@ export function LaunchWindow() {
 						{!portalOwnsSource && (
 							<HudSourceButton
 								vertical={isVertical}
-								label={
-									hasSelectedSource ? selectedSource : (rememberedSourceName ?? selectedSource)
-								}
+								label={selectedSource}
 								tooltip={
-									hasSelectedSource || rememberedSourceName !== null
-										? t("tooltips.changeSource")
-										: t("recording.selectSource")
+									hasSelectedSource ? t("tooltips.changeSource") : t("recording.selectSource")
 								}
-								remembered={!hasSelectedSource && rememberedSourceName !== null}
 								disabled={controlsLocked}
 								onClick={openSourceSelector}
 							/>
@@ -1277,15 +998,13 @@ export function LaunchWindow() {
 						<div
 							className={`${styles.hudControlGroup} ${isVertical ? styles.hudControlGroupVertical : ""}`}
 						>
-							{microphoneOffered && (
-								<HudMicButton
-									enabled={microphoneEnabled}
-									locked={controlsLocked}
-									name={t("audio.microphone")}
-									tooltip={t("tooltips.microphone")}
-									onClick={toggleMicrophone}
-								/>
-							)}
+							<HudMicButton
+								enabled={microphoneEnabled}
+								locked={controlsLocked}
+								name={t("audio.microphone")}
+								tooltip={t("tooltips.microphone")}
+								onClick={toggleMicrophone}
+							/>
 							<HudCameraButton
 								enabled={webcamEnabled}
 								locked={controlsLocked}
@@ -1293,8 +1012,8 @@ export function LaunchWindow() {
 								tooltip={t("tooltips.camera")}
 								onClick={toggleWebcam}
 							/>
-							{/* A Linux monitor take cannot exclude the preview: hide the control, not grey it out. */}
-							{cameraPreview.supported && webcamEnabled && cameraPreview.available && (
+							{/* A monitor take cannot exclude the preview: hide the control, not grey it out. */}
+							{webcamEnabled && cameraPreview.available && (
 								<HudCameraPreviewButton
 									visible={cameraPreviewShown}
 									disabled={saving}
@@ -1324,19 +1043,17 @@ export function LaunchWindow() {
 							/>
 						)}
 
-						{keySounds.supported && (
-							<HudKeySoundsButton
-								enabled={keySounds.enabled}
-								locked={controlsLocked}
-								name={tEditor("rec.keySounds")}
-								tooltip={
-									keySounds.installed
-										? tEditor("rec.keySoundsTip")
-										: tEditor("rec.keySoundsNotInstalled")
-								}
-								onClick={keySounds.toggle}
-							/>
-						)}
+						<HudKeySoundsButton
+							enabled={keySounds.enabled}
+							locked={controlsLocked}
+							name={tEditor("rec.keySounds")}
+							tooltip={
+								keySounds.installed
+									? tEditor("rec.keySoundsTip")
+									: tEditor("rec.keySoundsNotInstalled")
+							}
+							onClick={keySounds.toggle}
+						/>
 
 						<HudDivider vertical={isVertical} />
 
@@ -1406,79 +1123,38 @@ export function LaunchWindow() {
 					</div>
 				</HudLayoutProvider>
 
-				{(isDeviceSettingsOpen || hasNotices) && (
-					// column-reverse: first child sits closest to the bar.
+				{isDeviceSettingsOpen && (
 					<div className={styles.hudAbove}>
-						{isDeviceSettingsOpen && (
-							<HudDeviceSettings
-								showMicrophone={microphoneOffered}
-								micDevices={micDevices}
-								cameraDevices={cameraDevices}
-								activeMicId={microphoneDeviceId || selectedMicId}
-								activeCameraId={webcamDeviceId || selectedCameraId}
-								cameraLoading={isCameraDevicesLoading}
-								cameraError={cameraDevicesError}
-								labels={deviceSettingsLabels}
-								versionLabel={versionLabel}
-								// `canCheckForUpdates` is the install channel's answer, fixed for the
-								// process. The recording veto is applied here because the gear is
-								// disabled mid-take but a panel already open stays mounted, and the
-								// main process refuses the check then — an offered button would be dead.
-								canCheckForUpdates={(appInfo?.canCheckForUpdates ?? false) && !recording}
-								checkingForUpdates={isCheckingForUpdates}
-								cameraQuality={webcamQuality}
-								onSelectCameraQuality={handleSelectCameraQuality}
-								onSelectMic={handleSelectMicDevice}
-								onSelectCamera={handleSelectCameraDevice}
-								onCheckForUpdates={handleCheckForUpdates}
-								onClose={closeDeviceSettings}
-								panelRef={setPopoverEl}
-							/>
-						)}
-
-						{hasNotices && (
-							<div
-								ref={setHudNoticesEl}
-								data-testid="hud-notice-column"
-								className={styles.hudNoticeColumn}
-							>
-								{showPresenterOverlayWarning && (
-									<div
-										role="alert"
-										data-hud-interactive="true"
-										data-testid="presenter-overlay-notice"
-										className={`${styles.hudNotice} w-full p-3 ${styles.electronNoDrag}`}
-									>
-										<div className="text-[14px] font-semibold text-amber-300">
-											{tCommon("presenterOverlay.interruptedTitle")}
-										</div>
-										<div className="mt-1 text-[12.5px] leading-relaxed text-white/75">
-											{tCommon("presenterOverlay.interruptedDescription")}
-										</div>
-									</div>
-								)}
-								{softwareEncoderFallbackNoticeVisible && (
-									<HudNotice
-										title={t("softwareEncoderFallback.title")}
-										description={t("softwareEncoderFallback.description")}
-										dismissLabel={t("softwareEncoderFallback.dontShowAgain")}
-										confirmLabel={t("softwareEncoderFallback.dismiss")}
-										onDismiss={dismissSoftwareFallbackForever}
-										onConfirm={dismissSoftwareFallbackOnce}
-									/>
-								)}
-							</div>
-						)}
+						<HudDeviceSettings
+							micDevices={micDevices}
+							cameraDevices={cameraDevices}
+							activeMicId={microphoneDeviceId || selectedMicId}
+							activeCameraId={webcamDeviceId || selectedCameraId}
+							cameraLoading={isCameraDevicesLoading}
+							cameraError={cameraDevicesError}
+							labels={deviceSettingsLabels}
+							versionLabel={versionLabel}
+							// `canCheckForUpdates` is the install channel's answer, fixed for the
+							// process. The recording veto is applied here because the gear is
+							// disabled mid-take but a panel already open stays mounted, and the
+							// main process refuses the check then — an offered button would be dead.
+							canCheckForUpdates={(appInfo?.canCheckForUpdates ?? false) && !recording}
+							checkingForUpdates={isCheckingForUpdates}
+							cameraQuality={webcamQuality}
+							onSelectCameraQuality={handleSelectCameraQuality}
+							onSelectMic={handleSelectMicDevice}
+							onSelectCamera={handleSelectCameraDevice}
+							onCheckForUpdates={handleCheckForUpdates}
+							onClose={closeDeviceSettings}
+							panelRef={setPopoverEl}
+						/>
 					</div>
 				)}
 			</div>
 			{/* This window's toasts, and only this window mounts a toaster (App skips its own
 			    for the HUD). Centred above the whole stack rather than in sonner's corner,
-			    which is where the bar is (#1149). The wrapper marks them interactive: the
-			    window is click-through everywhere else, so without it a toast's close button
-			    passed the click to the app behind. It has no box of its own, the toasts are
-			    `fixed`, so it adds nothing to the hit area but the toasts themselves. */}
-			<div ref={hudToasterRef} data-hud-interactive="true" data-testid="hud-toaster">
+			    which is where the bar is (#1149). */}
+			<div ref={hudToasterRef} data-testid="hud-toaster">
 				<Toaster
 					position="bottom-center"
 					offset={{ bottom: hudToastBottom }}

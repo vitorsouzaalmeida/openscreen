@@ -471,7 +471,6 @@ describe("isCpuBackend", () => {
 	it("singles out the CPU path and nothing else", () => {
 		expect(isCpuBackend("whispercpp-cpu")).toBe(true);
 		expect(isCpuBackend("whispercpp-vulkan")).toBe(false);
-		expect(isCpuBackend("whispercpp-metal")).toBe(false);
 		expect(isCpuBackend("whispercpp-cuda")).toBe(false);
 		expect(isCpuBackend(undefined)).toBe(false);
 	});

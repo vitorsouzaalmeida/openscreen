@@ -47,7 +47,6 @@
 	},
 	"unsavedChanges": {
 		"title": "Unsaved Changes",
-		"message": "You have unsaved changes.",
 		"detail": "Do you want to save your project before closing?",
 		"saveAndClose": "Save & Close",
 		"discardAndClose": "Discard & Close",

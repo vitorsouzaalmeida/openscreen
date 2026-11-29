@@ -97,9 +97,8 @@ describe("webcamBitrateFor", () => {
 		expect(webcamBitrateFor(3840, 2160)).toBe(40_000_000);
 	});
 
-	it("matches the tier boundaries the native helper uses", () => {
-		// One pixel under a tier must not claim that tier's rate; the ladder in
-		// wgc-capture/src/main.cpp draws the lines at the same places.
+	it("draws the tier boundaries at the preset sizes", () => {
+		// One pixel under a tier must not claim that tier's rate.
 		expect(webcamBitrateFor(2560, 1439)).toBe(webcamBitrateFor(1920, 1080));
 		expect(webcamBitrateFor(1920, 1079)).toBe(webcamBitrateFor(1280, 720));
 	});

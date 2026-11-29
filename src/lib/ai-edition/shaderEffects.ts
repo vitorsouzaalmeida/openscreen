@@ -27,7 +27,7 @@ export interface ShaderEffectCheck {
 }
 
 /** Asks the compositor about a code; `null` where nothing can answer (no addon, a test). A
- *  promise: the compositor compiles for real, which takes 120 ms and more on Metal, off the main
+ *  promise: the compositor compiles for real, which takes 120 ms and more, off the main
  *  thread. `image`: the effect carries an image, so its code may call `image()`. */
 export type ShaderEffectChecker = (
 	code: string,

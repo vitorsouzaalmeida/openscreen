@@ -9,7 +9,7 @@
 
 /*
  * The HUD is one bottom-anchored, upward-growing stack: the bar sits at the
- * bottom, popovers and notices float above it in DOM order. Everything that
+ * bottom, popovers float above it in DOM order. Everything that
  * floats is a sibling laid out by flexbox rather than a `fixed` element placed
  * from a measured getBoundingClientRect(), which is what removes the whole
  * measure -> setState -> re-measure round trip the popovers used to need.
@@ -70,10 +70,9 @@
 }
 
 /* One surface for everything that floats above the bar (menus, the settings
-   panel, notices), so they all read as one design. */
+   panel), so they all read as one design. */
 .hudPopover,
-.hudModal,
-.hudNotice {
+.hudModal {
 	border-radius: 15px;
 	border: 1px solid rgba(255, 255, 255, 0.1);
 	background: var(--surface-2);
@@ -138,14 +137,13 @@
 	margin: 1px 0;
 }
 
-/* Device settings. Same shell as the popovers, and deliberately the same width
-   as the notice column (HUD_STACK_WIDTH) so opening it only ever changes the
-   overlay window's height, never its width. */
+/* Device settings. Same shell as the popovers, at the width the window always
+   keeps (HUD_STACK_WIDTH), so opening it only ever changes the overlay window's
+   height, never its width. */
 .hudModal {
 	pointer-events: auto;
 	width: 360px;
-	/* Its own cap, larger than a popover's — but the window reserves this room
-	   whether the panel is open or not, so opening it never resizes anything. */
+	/* Its own cap, larger than a popover's. */
 	max-height: var(--hud-modal-max-h, 470px);
 	overflow-y: auto;
 	overflow-x: hidden;
@@ -288,15 +286,6 @@
 	font-size: 12px;
 	color: rgba(255, 255, 255, 0.6);
 	transform: scaleX(-1);
-}
-
-/* Fixed width (not `100vw - 1rem`) for the same no-viewport-dependency reason. */
-.hudNoticeColumn {
-	pointer-events: auto;
-	display: flex;
-	width: 360px;
-	flex-direction: column;
-	gap: 8px;
 }
 
 .hudMenuItem {

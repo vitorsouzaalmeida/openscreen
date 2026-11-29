@@ -47,8 +47,6 @@ This edition of the plugin carries the skills only. If `startRecording` and Open
 
 The take has the pointer as data (`cursor: "editable-overlay"`, the default), so the export draws a clean cursor and plans zooms on the clicks. `cursor: "system"` burns the system pointer in, with no zooms and no `setPointerTrack`: avoid it.
 
-On macOS, a take driven with the real mouse needs the Accessibility permission for its clicks; without it, log the clicks and hand them over with `setPointerTrack` as for a script.
-
 ## Log the pointer for a scripted take
 
 A script moves no real pointer, so the take has no cursor and no zoom until you give OpenScreen the path. In the script, log every action as it runs:

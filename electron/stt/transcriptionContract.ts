@@ -32,11 +32,7 @@ export interface SttPhraseSegment {
 /** GPU/backend tag reported by the whisper.cpp helper (read from the device it
  *  actually bound at runtime). `gpuDetector` only picks the binary; the real
  *  backend is corrected from the helper response. */
-export type SttBackend =
-	| "whispercpp-metal"
-	| "whispercpp-vulkan"
-	| "whispercpp-cuda"
-	| "whispercpp-cpu";
+export type SttBackend = "whispercpp-vulkan" | "whispercpp-cuda" | "whispercpp-cpu";
 
 /**
  * Wall-clock cost of a transcription, measured by the helper around

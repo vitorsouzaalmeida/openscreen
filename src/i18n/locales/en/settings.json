@@ -146,8 +146,6 @@
 		"namePlaceholder": "Preset name",
 		"save": "Save",
 		"moreActions": "More actions for {{name}}",
-		"revealMac": "Show in Finder",
-		"revealWindows": "Show in Explorer",
 		"revealLinux": "Show in folder",
 		"rename": "Rename",
 		"update": "Update from current project",

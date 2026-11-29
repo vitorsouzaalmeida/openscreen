@@ -32,10 +32,6 @@ export interface UserPreferences {
 	projectFolder: string | null;
 	/** Recording HUD control layout */
 	trayLayout: "horizontal" | "vertical";
-	/** Force the Windows native recorder to use the software H.264 encoder */
-	preferSoftwareEncoder: boolean;
-	/** Stop showing the notice that recording fell back to software encoding */
-	hideSoftwareEncoderFallbackNotice: boolean;
 	/** Frame rate of the editor's preview; the export has its own */
 	previewFrameRate: PreviewFrameRate;
 	/** Resolution of the editor's preview, as a share of its pane; the export has its own */
@@ -50,8 +46,6 @@ export const DEFAULT_PREFS: UserPreferences = {
 	exportFolder: null,
 	projectFolder: null,
 	trayLayout: "horizontal",
-	preferSoftwareEncoder: false,
-	hideSoftwareEncoderFallbackNotice: false,
 	previewFrameRate: "auto",
 	previewResolution: 1,
 };
@@ -107,14 +101,6 @@ export function loadUserPreferences(): UserPreferences {
 			raw.trayLayout === "horizontal" || raw.trayLayout === "vertical"
 				? raw.trayLayout
 				: DEFAULT_PREFS.trayLayout,
-		preferSoftwareEncoder:
-			typeof raw.preferSoftwareEncoder === "boolean"
-				? raw.preferSoftwareEncoder
-				: DEFAULT_PREFS.preferSoftwareEncoder,
-		hideSoftwareEncoderFallbackNotice:
-			typeof raw.hideSoftwareEncoderFallbackNotice === "boolean"
-				? raw.hideSoftwareEncoderFallbackNotice
-				: DEFAULT_PREFS.hideSoftwareEncoderFallbackNotice,
 		previewFrameRate: PREVIEW_FRAME_RATES.includes(raw.previewFrameRate as PreviewFrameRate)
 			? (raw.previewFrameRate as PreviewFrameRate)
 			: DEFAULT_PREFS.previewFrameRate,
@@ -125,22 +111,16 @@ export function loadUserPreferences(): UserPreferences {
 }
 
 /**
- * Parent directory of a saved file path. Handles both POSIX and Windows
- * separators since the path comes from the OS save dialog. Root dirs keep their
- * trailing separator so the result stays a valid directory ("/video.mp4" -> "/",
- * "C:\\video.mp4" -> "C:\\"). Returns null if no separator is found.
+ * Parent directory of a saved file path. The root keeps its separator so the
+ * result stays a valid directory ("/video.mp4" -> "/"). Returns null if no
+ * separator is found.
  */
 export function parentDirectoryOf(filePath: string): string | null {
-	const lastSep = Math.max(filePath.lastIndexOf("/"), filePath.lastIndexOf("\\"));
+	const lastSep = filePath.lastIndexOf("/");
 	if (lastSep < 0) return null;
 
-	// POSIX root, e.g. "/video.mp4" -> "/"
-	if (lastSep === 0) return filePath[0];
-
-	// Windows drive root, e.g. "C:\\video.mp4" -> "C:\\"
-	if (lastSep === 2 && /^[A-Za-z]:[/\\]/.test(filePath)) {
-		return filePath.slice(0, lastSep + 1);
-	}
+	// The root, e.g. "/video.mp4" -> "/"
+	if (lastSep === 0) return "/";
 
 	return filePath.slice(0, lastSep);
 }

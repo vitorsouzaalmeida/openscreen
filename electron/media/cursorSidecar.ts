@@ -78,10 +78,7 @@ export function normalizeCursorSample(sample: unknown): CursorRecordingSample | 
 	};
 }
 
-export function normalizeCursorAsset(
-	asset: unknown,
-	platform: NodeJS.Platform = process.platform,
-): NativeCursorAsset | null {
+export function normalizeCursorAsset(asset: unknown): NativeCursorAsset | null {
 	if (!asset || typeof asset !== "object") {
 		return null;
 	}
@@ -93,7 +90,7 @@ export function normalizeCursorAsset(
 
 	return {
 		id: candidate.id,
-		platform: candidate.platform === "win32" ? "win32" : platform === "darwin" ? "darwin" : "linux",
+		platform: "linux",
 		imageDataUrl: candidate.imageDataUrl,
 		width:
 			typeof candidate.width === "number" && Number.isFinite(candidate.width)

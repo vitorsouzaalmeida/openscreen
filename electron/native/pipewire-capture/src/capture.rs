@@ -65,19 +65,14 @@ struct AudioInput {
 
 /// The single AAC track, and everything mixed into it.
 ///
-/// ONE TRACK, NOT ONE PER SOURCE. The first shape of this code followed macOS
-/// and wrote system audio and the microphone as two separate AAC tracks, on the
+/// ONE TRACK, NOT ONE PER SOURCE. The first shape of this code wrote system
+/// audio and the microphone as two separate AAC tracks, on the
 /// grounds that the export mixes every track it finds
 /// (`crates/compositor/src/audio.rs`). What that missed is that THE PREVIEW DOES
 /// NOT: it plays an HTML5 `<video>` element, which plays only the default audio
 /// track and cannot be told to switch, because Chromium does not implement the
 /// `audioTracks` API. With system audio first and nothing playing, the preview
 /// was silent while the microphone sat in a track nothing would ever select.
-///
-/// The Windows helper has always written one mixed track
-/// (`mf_encoder.cpp` has a single `audioStreamIndex_`, fed by `AudioMixer`), and
-/// macOS has since done the same (`AudioTrackMixer` feeding the helper's single
-/// `AVAssetWriterInput(mediaType: .audio)`). All three now agree.
 struct AudioMix {
     inputs: Vec<AudioInput>,
     encoder: AudioEncoder,

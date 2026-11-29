@@ -59,7 +59,7 @@ export type CliCommand = (
 	 * this command did.
 	 *
 	 * A named file is a channel no wrapper can redirect into. It also sidesteps
-	 * shell quoting and encoding, which matters more on Windows than on POSIX.
+	 * shell quoting and encoding.
 	 *
 	 * Note the shapes differ, and docs/cli.md says so: stdout carries the payload
 	 * inside the NDJSON `done` envelope because it is one event in a stream, while

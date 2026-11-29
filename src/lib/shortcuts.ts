@@ -18,7 +18,6 @@ export type ShortcutAction = (typeof SHORTCUT_ACTIONS)[number];
 
 export interface ShortcutBinding {
 	key: string;
-	/** Maps to Cmd on macOS, Ctrl on Windows/Linux */
 	ctrl?: boolean;
 	shift?: boolean;
 	alt?: boolean;
@@ -143,16 +142,11 @@ export const SHORTCUT_LABELS: Record<ShortcutAction, string> = {
 	paste: "Paste",
 };
 
-export function matchesShortcut(
-	e: KeyboardEvent,
-	binding: ShortcutBinding | undefined,
-	isMacPlatform: boolean,
-): boolean {
+export function matchesShortcut(e: KeyboardEvent, binding: ShortcutBinding | undefined): boolean {
 	if (!binding) return false;
 	if (e.key.toLowerCase() !== binding.key.toLowerCase()) return false;
 
-	const primaryMod = isMacPlatform ? e.metaKey : e.ctrlKey;
-	if (primaryMod !== !!binding.ctrl) return false;
+	if (e.ctrlKey !== !!binding.ctrl) return false;
 	if (e.shiftKey !== !!binding.shift) return false;
 	if (e.altKey !== !!binding.alt) return false;
 
@@ -179,32 +173,23 @@ const KEY_LABELS: Record<string, string> = {
 	arrowright: "→",
 };
 
-export function formatBinding(binding: ShortcutBinding, isMac: boolean): string {
+export function formatBinding(binding: ShortcutBinding): string {
 	const parts: string[] = [];
-	if (binding.ctrl) parts.push(isMac ? "⌘" : "Ctrl");
-	if (binding.shift) parts.push(isMac ? "⇧" : "Shift");
-	if (binding.alt) parts.push(isMac ? "⌥" : "Alt");
+	if (binding.ctrl) parts.push("Ctrl");
+	if (binding.shift) parts.push("Shift");
+	if (binding.alt) parts.push("Alt");
 	parts.push(KEY_LABELS[binding.key] ?? binding.key.toUpperCase());
 	return parts.join(" + ");
 }
 
 /**
- * The label a fixed row shows. Rows bound to the primary modifier are built from their bindings,
- * so macOS gets ⌘ like the configurable rows; the rest keep their hand-written `display`.
- */
-export function formatFixedShortcut(shortcut: FixedShortcut, isMac: boolean): string {
-	if (!shortcut.bindings.some((binding) => binding.ctrl)) return shortcut.display;
-	return shortcut.bindings.map((binding) => formatBinding(binding, isMac)).join(" / ");
-}
-
-/**
  * The chip a tooltip shows for a fixed shortcut: its first binding only. Redo has two
  * (Ctrl + Shift + Z, Ctrl + Y), and a tooltip names one, so the label a dialog row shows
- * (`formatFixedShortcut`) would be too long for it. `undefined` when the row has no binding.
+ * (its `display`) would be too long for it. `undefined` when the row has no binding.
  */
-export function formatFirstFixedBinding(i18nKey: string, isMac: boolean): string | undefined {
+export function formatFirstFixedBinding(i18nKey: string): string | undefined {
 	const first = FIXED_SHORTCUTS.find((shortcut) => shortcut.i18nKey === i18nKey)?.bindings[0];
-	return first ? formatBinding(first, isMac) : undefined;
+	return first ? formatBinding(first) : undefined;
 }
 
 export function mergeWithDefaults(partial: Partial<ShortcutsConfig>): ShortcutsConfig {

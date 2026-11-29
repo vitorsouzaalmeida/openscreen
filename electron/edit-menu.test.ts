@@ -1,12 +1,9 @@
-// Regression cover for the macOS half of #433.
+// The Edit menu's Undo/Redo (#433).
 //
-// The Edit menu used to carry `role: "undo"` / `role: "redo"` with
-// `registerAccelerator: false`. That field is documented `@platform linux,win32`,
-// so on darwin it does nothing at all: AppKit still matches the menu's Cmd+Z key
-// equivalent inside `-[NSApplication sendEvent:]`, before the key event reaches
-// the web contents, and the editor's own keydown handler never runs.
+// The items used to carry `role: "undo"` / `role: "redo"`, which run
+// `webContents.undo()`: the web-editing undo, never the document's.
 //
-// These tests pin the shape that actually reaches the renderer on every platform:
+// These tests pin the shape that actually reaches the renderer:
 // an explicit accelerator and a click that dispatches to the editor -- and, in the
 // second describe, where that dispatch actually lands. Dropping the roles took
 // `webContents.undo()` away from every window, so the non-editor fallback is not a
@@ -31,17 +28,16 @@ function build() {
 }
 
 describe("buildEditMenuSubmenu", () => {
-	it("owns Cmd+Z itself instead of leaning on registerAccelerator", () => {
+	it("owns Ctrl+Z itself instead of leaning on a role", () => {
 		const { items } = build();
 		const undoItem = items.find((i) => i.label === "Undo");
 
 		expect(undoItem?.accelerator).toBe("CmdOrCtrl+Z");
-		// The two things that made the previous version a no-op on macOS.
 		expect(undoItem?.role).toBeUndefined();
 		expect(undoItem?.registerAccelerator).toBeUndefined();
 	});
 
-	it("owns Shift+Cmd+Z for redo on the same terms", () => {
+	it("owns Shift+Ctrl+Z for redo on the same terms", () => {
 		const { items } = build();
 		const redoItem = items.find((i) => i.label === "Redo");
 
@@ -52,8 +48,8 @@ describe("buildEditMenuSubmenu", () => {
 
 	it("routes both to the editor renderer, which owns the document's undo stack", () => {
 		// `webContents.undo()` -- what the roles ran -- is the WEB EDITING undo. It does
-		// nothing outside a focused text field, so on macOS Cmd+Z was swallowed by a menu
-		// item that could not have serviced it anyway.
+		// nothing outside a focused text field, so the menu item could not have serviced
+		// a document undo.
 		const { items, dispatch } = build();
 
 		items
@@ -126,7 +122,7 @@ describe("routeEditorUndoRedo", () => {
 	});
 
 	it("does nothing when there is no window, or it has been destroyed", () => {
-		// Unlike `sendEditorMenuAction` this never creates one: Cmd+Z is not a request to
+		// Unlike `sendEditorMenuAction` this never creates one: Ctrl+Z is not a request to
 		// open the editor. And the destroyed check runs before anything reads the window,
 		// which is why `isEditor` is a callback -- `webContents.getURL()` on a destroyed
 		// window throws.

@@ -1,17 +1,11 @@
-//! Rasterisation de texte Linux (PR #183) -- `cosmic-text` (rustybuzz + swash +
-//! fontdb) au lieu de DirectWrite (Windows) / CoreText (macOS).
+//! Rasterisation de texte -- `cosmic-text` (rustybuzz + swash + fontdb).
 //!
-//! Equivalent Linux de `text_windows.rs` / `text_macos.rs` : meme surface
-//! publique (`TextSpec` + `cache_key`, `TextRasterizer::new()`,
-//! `rasterize(&self, gpu, spec)`) pour que `compositor` (cfg-re-exporte) et
-//! `text_anim` (partage) l'utilisent sans connaitre la plateforme.
+//! Surface publique consommee via `crate::text` (`TextSpec` + `cache_key`,
+//! `TextRasterizer::new()`, `rasterize(&self, gpu, spec)`) par `compositor` et
+//! `text_anim`.
 //!
-//! **Difference de format.** macOS/Windows bakent la couleur dans une texture
-//! BGRA premultipliee (CoreText/Direct2D). Ici on produit un **atlas de
-//! couverture R8** (alpha) que le shader WGSL (`layer.wgsl` mode 11) teinte par
-//! `layer.color` -- meme resultat visuel, et le contrat d'iso-render porte sur
-//! la GEOMETRIE (`frame_geometry::plan_frame`), pas sur la rasterisation texte
-//! (dont l'ecart d'antialiasing est deja exclu des goldens cross-backend).
+//! **Format.** On produit un **atlas de couverture R8** (alpha) que le shader
+//! WGSL (`layer.wgsl` mode 11) teinte par `layer.color`.
 
 use anyhow::{bail, Result};
 use std::cell::RefCell;
@@ -20,9 +14,8 @@ use cosmic_text::{Attrs, Buffer, FontSystem, Metrics, Shaping, SwashCache};
 
 use crate::d3d::Gpu;
 
-/// Tout ce dont le rendu d'un texte depend. Meme structure et meme `cache_key`
-/// que `text_windows::TextSpec` / `text_macos::TextSpec` : la cle est partagee
-/// entre plateformes, donc deux specs identiques produisent la meme texture.
+/// Tout ce dont le rendu d'un texte depend : deux specs identiques (meme
+/// `cache_key`) produisent la meme texture.
 #[derive(Clone, PartialEq)]
 pub struct TextSpec {
     pub content: String,
@@ -48,9 +41,7 @@ pub struct TextSpec {
 }
 
 impl TextSpec {
-    /// FNV-1a sur les memes octets, dans le meme ordre, que
-    /// `text_macos::TextSpec::cache_key` / `text_windows` -- la policy est
-    /// partagee (cache cross-plateforme coherent).
+    /// FNV-1a sur tous les champs de la spec.
     pub fn cache_key(&self) -> u64 {
         let mut h: u64 = 0xcbf2_9ce4_8422_2325;
         let mut mix = |bytes: &[u8]| {
@@ -88,9 +79,8 @@ pub struct RasterizedGlyphs {
     ///
     /// Elle voyage avec l'atlas parce qu'elle sort de la MEME mise en page :
     /// seul le rasteriseur sait ou cosmic-text a effectivement pose les lignes.
-    /// Windows et macOS bakent la plaque dans la texture ; l'atlas R8 d'ici ne
-    /// porte qu'une couverture alpha, donc le compositeur la dessine en quad
-    /// separe (mode 1) et a besoin du rect.
+    /// L'atlas R8 ne porte qu'une couverture alpha, donc le compositeur dessine la
+    /// plaque en quad separe (mode 1) et a besoin du rect.
     pub plate: [f32; 4],
 }
 
@@ -163,8 +153,8 @@ impl TextRasterizer {
     }
 
     /// Rasterise `spec` dans une texture R8Unorm (couverture alpha) et rend sa
-    /// view. `gpu` fournit le device/queue wgpu (passe au rasterize comme cote
-    /// macOS). Le cache par `cache_key()` est gere par le caller (compositor).
+    /// view. `gpu` fournit le device/queue wgpu. Le cache par `cache_key()` est gere
+    /// par le caller (compositor).
     pub fn rasterize(&self, gpu: &Gpu, spec: &TextSpec) -> Result<RasterizedGlyphs> {
         let (w, h) = (spec.box_px[0].max(1), spec.box_px[1].max(1));
         let atlas = self.build_atlas(spec)?;
@@ -231,11 +221,8 @@ impl TextRasterizer {
         buffer.shape_until_scroll(&mut font_system, false);
 
         // CENTRAGE VERTICAL. L'overlay web pose `alignItems: center` sur le
-        // conteneur de l'annotation, et Windows reproduit ca avec
-        // `DWRITE_PARAGRAPH_ALIGNMENT_CENTER` (text_windows.rs:175-176). macOS
-        // ne le fait pas, et le portage Linux avait copie macOS : le texte
-        // collait en haut de sa boite. Les deux references natives divergent
-        // reellement ici ; c'est le web qui porte l'intention produit.
+        // conteneur de l'annotation : c'est le web qui porte l'intention produit.
+        // Sans ce centrage le texte collait en haut de sa boite.
         //
         // La hauteur du bloc est prise sur la DERNIERE ligne posee plutot que
         // sur un compte de lignes x line_height : cosmic-text peut replier une
@@ -270,12 +257,11 @@ impl TextRasterizer {
         .clamp(0.0, slack_y)
         .round() as i32;
 
-        // LA PLAQUE EPOUSE LE BLOC, PAS LA BOITE. Miroir de
-        // `text_macos::block_layout` (en coordonnees descendantes ici, CoreText
-        // est ascendant). Le portage dessinait la plaque sur la boite entiere :
+        // LA PLAQUE EPOUSE LE BLOC, PAS LA BOITE. La plaque etait dessinee sur la
+        // boite entiere :
         // sur un sous-titre, cette boite est la bande de sous-titres — 22 % de la
         // hauteur de frame — donc l'aplat montait et descendait tres au-dela du
-        // texte alors que Windows et macOS le serrent a `0.1em` pres.
+        // texte, au lieu de le serrer a `0.1em` pres (`text_plate`).
         let text_w = buffer
             .layout_runs()
             .map(|run| run.line_w)
@@ -555,8 +541,8 @@ mod tests {
         // LE bug des sous-titres sous Linux. La plaque etait le quad de la boite
         // entiere ; la boite d'un sous-titre est la bande de sous-titres (22 % de
         // la hauteur de frame), donc l'aplat montait et descendait tres au-dela du
-        // texte. Windows et macOS le serrent a `0.1em` (`text_plate`) — ici on
-        // verifie la meme chose sur une boite volontairement trop haute.
+        // texte. Elle le serre a `0.1em` (`text_plate`) — verifie ici sur une boite
+        // volontairement trop haute.
         let raster = TextRasterizer::new().expect("rasterizer");
         let atlas = raster.build_atlas(&spec("Hx", "center")).expect("atlas");
         let (_, pad_y) = crate::text_plate::padding(40.0);
@@ -693,9 +679,7 @@ mod tests {
 
     #[test]
     fn one_short_line_is_centred_vertically_in_its_box() {
-        // L'overlay web pose `alignItems: center` et Windows fait pareil
-        // (DWRITE_PARAGRAPH_ALIGNMENT_CENTER) ; macOS non, et le portage avait
-        // copie macOS. Une ligne de 40px dans une boite de 200px doit laisser a
+        // L'overlay web pose `alignItems: center`. Une ligne de 40px dans une boite de 200px doit laisser a
         // peu pres autant de vide au-dessus qu'en dessous.
         let raster = TextRasterizer::new().expect("rasterizer");
         let atlas = raster.build_atlas(&spec("Hx", "center")).expect("atlas").pixels;

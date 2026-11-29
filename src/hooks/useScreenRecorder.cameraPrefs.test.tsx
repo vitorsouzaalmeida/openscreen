@@ -28,7 +28,6 @@ const initial: Prefs = {
 	camQuality: "2160p",
 	systemAudioEnabled: false,
 	cursorCaptureMode: "editable-overlay",
-	hideDesktopIcons: false,
 	autoZoomEnabled: true,
 	keySoundsEnabled: false,
 };
@@ -39,7 +38,7 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-function setup(platform = "darwin") {
+function setup() {
 	window.history.replaceState({}, "", "/?windowType=hud-overlay");
 	let publish: ((prefs: Prefs) => void) | undefined;
 	const stops: Array<ReturnType<typeof vi.fn>> = [];
@@ -51,7 +50,6 @@ function setup(platform = "darwin") {
 	});
 	Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia } });
 	window.electronAPI = {
-		getPlatform: () => platform,
 		getRecordingPrefs: async () => initial,
 		onRecordingPrefsChanged: (callback: (prefs: Prefs) => void) => {
 			publish = callback;
@@ -68,12 +66,8 @@ function setup(platform = "darwin") {
 }
 
 describe("camera preview across recording preference broadcasts", () => {
-	it.each([
-		"darwin",
-		"win32",
-		"linux",
-	])("keeps the resolved camera alive across audio preferences on %s", async (platform) => {
-		const { view, getUserMedia, stops, publish } = setup(platform);
+	it("keeps the resolved camera alive across audio preferences", async () => {
+		const { view, getUserMedia, stops, publish } = setup();
 		await waitFor(() => expect(view.result.current.webcamPreviewStream).not.toBeNull());
 		const stream = view.result.current.webcamPreviewStream;
 		const calls = getUserMedia.mock.calls.length;

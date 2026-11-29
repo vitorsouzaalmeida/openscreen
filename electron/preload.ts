@@ -1,17 +1,8 @@
-import { contextBridge, ipcRenderer, sharedTexture, webUtils } from "electron";
+import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { NativeLinuxRecordingRequest } from "../src/lib/nativeLinuxRecording";
-import type {
-	NativeMacPresenterOverlayEvent,
-	NativeMacRecordingRequest,
-} from "../src/lib/nativeMacRecording";
-import type { NativeWindowsRecordingRequest } from "../src/lib/nativeWindowsRecording";
 import type { RecordingSession, StoreRecordedSessionInput } from "../src/lib/recordingSession";
 import type { ShortcutBinding } from "../src/lib/shortcuts";
-import type {
-	AiEditionMcpHostRequest,
-	AiEditionMcpHostResponse,
-	CompositorSharedFrameMeta,
-} from "../src/native/contracts";
+import type { AiEditionMcpHostRequest, AiEditionMcpHostResponse } from "../src/native/contracts";
 import {
 	AI_EDITION_MCP_HOST_CHANNEL,
 	AI_EDITION_MCP_REQUEST_CHANNEL,
@@ -34,27 +25,6 @@ import type {
 const ASSET_BASE_URL_ARG_PREFIX = "--asset-base-url=";
 const assetBaseUrlArg = process.argv.find((arg) => arg.startsWith(ASSET_BASE_URL_ARG_PREFIX));
 const assetBaseUrl = assetBaseUrlArg ? assetBaseUrlArg.slice(ASSET_BASE_URL_ARG_PREFIX.length) : "";
-
-// Renderer side: process.platform is the same Node global as in the main process,
-// so a synchronous read here saves the renderer's every-call IPC round-trip.
-const PLATFORM = process.platform;
-
-// Preview frames the main process hands over as shared GPU textures (see
-// `compositorViewService`). Electron gives up on a send after 1 s without a receiver, so it is
-// registered here, at load, and forwards to whichever listener the page has set.
-type CompositorFrameListener = (frame: VideoFrame, meta: CompositorSharedFrameMeta) => void;
-let compositorFrameListener: CompositorFrameListener | null = null;
-sharedTexture?.setSharedTextureReceiver(async ({ importedSharedTexture }, meta) => {
-	const frame = importedSharedTexture.getVideoFrame();
-	try {
-		compositorFrameListener?.(frame, meta as CompositorSharedFrameMeta);
-	} finally {
-		// The page drew from its own copy (contextBridge clones the frame) and closed it. Closing
-		// ours and releasing the import is what lets the native ring write the slot again.
-		frame.close();
-		importedSharedTexture.release();
-	}
-});
 
 contextBridge.exposeInMainWorld("electronAPI", {
 	assetBaseUrl,
@@ -100,14 +70,6 @@ contextBridge.exposeInMainWorld("electronAPI", {
 		ipcRenderer.on("export:native-progress", handler);
 		return () => ipcRenderer.off("export:native-progress", handler);
 	},
-	onCompositorFrame: (listener: CompositorFrameListener) => {
-		compositorFrameListener = listener;
-		return () => {
-			if (compositorFrameListener === listener) {
-				compositorFrameListener = null;
-			}
-		};
-	},
 	invokeNativeBridge: <TData>(request: NativeBridgeRequest) => {
 		return ipcRenderer.invoke(NATIVE_BRIDGE_CHANNEL, request) as Promise<TData>;
 	},
@@ -116,23 +78,6 @@ contextBridge.exposeInMainWorld("electronAPI", {
 	},
 	hudOverlayClose: () => {
 		ipcRenderer.send("hud-overlay-close");
-	},
-	setHudOverlayIgnoreMouseEvents: (ignore: boolean) => {
-		ipcRenderer.send("hud-overlay-ignore-mouse-events", ignore);
-	},
-	onHudOverlayCursor: (callback: (x: number, y: number) => void) => {
-		const listener = (_e: Electron.IpcRendererEvent, x: number, y: number) => callback(x, y);
-		ipcRenderer.on("hud-overlay-cursor", listener);
-		return () => ipcRenderer.removeListener("hud-overlay-cursor", listener);
-	},
-	beginHudOverlayDrag: () => {
-		ipcRenderer.send("hud-overlay-drag-start");
-	},
-	dragHudOverlayTo: (deltaX: number, deltaY: number) => {
-		ipcRenderer.send("hud-overlay-drag-to", deltaX, deltaY);
-	},
-	endHudOverlayDrag: () => {
-		ipcRenderer.send("hud-overlay-drag-end");
 	},
 	setHudOverlaySize: (
 		width: number,
@@ -158,12 +103,6 @@ contextBridge.exposeInMainWorld("electronAPI", {
 	},
 	openSourceSelector: () => {
 		return ipcRenderer.invoke("open-source-selector");
-	},
-	usesSystemSourcePicker: (): Promise<boolean> => {
-		return ipcRenderer.invoke("uses-system-source-picker");
-	},
-	getLastPickedSource: (): Promise<string | null> => {
-		return ipcRenderer.invoke("get-last-picked-source");
 	},
 	prepareCameraPreviewCapture: () =>
 		ipcRenderer.invoke("camera-preview:prepare-capture") as Promise<number | undefined>,
@@ -237,19 +176,6 @@ contextBridge.exposeInMainWorld("electronAPI", {
 		ipcRenderer.on("hud-auto-start-recording", listener);
 		return () => ipcRenderer.removeListener("hud-auto-start-recording", listener);
 	},
-	requestCameraAccess: () => {
-		return ipcRenderer.invoke("request-camera-access");
-	},
-	permissions: {
-		get: () => ipcRenderer.invoke("permissions:get"),
-		request: (kind: string) => ipcRenderer.invoke("permissions:request", kind),
-		openSettings: (kind: string) => ipcRenderer.invoke("permissions:open-settings", kind),
-		relaunch: () => ipcRenderer.invoke("permissions:relaunch"),
-		close: () => ipcRenderer.invoke("permissions:close"),
-	},
-	requestNativeMacCursorAccess: () => {
-		return ipcRenderer.invoke("request-native-mac-cursor-access");
-	},
 	storeRecordedVideo: (videoData: ArrayBuffer, fileName: string) => {
 		return ipcRenderer.invoke("store-recorded-video", videoData, fileName);
 	},
@@ -284,12 +210,6 @@ contextBridge.exposeInMainWorld("electronAPI", {
 			reserveOnly,
 		);
 	},
-	isNativeWindowsCaptureAvailable: () => {
-		return ipcRenderer.invoke("is-native-windows-capture-available");
-	},
-	isNativeMacCaptureAvailable: () => {
-		return ipcRenderer.invoke("is-native-mac-capture-available");
-	},
 	isNativeLinuxCaptureAvailable: () => {
 		return ipcRenderer.invoke("is-native-linux-capture-available");
 	},
@@ -321,52 +241,6 @@ contextBridge.exposeInMainWorld("electronAPI", {
 	}) => {
 		return ipcRenderer.invoke("attach-native-linux-webcam-recording", payload);
 	},
-	startNativeWindowsRecording: (request: NativeWindowsRecordingRequest) => {
-		return ipcRenderer.invoke("start-native-windows-recording", request);
-	},
-	stopNativeWindowsRecording: (discard?: boolean) => {
-		return ipcRenderer.invoke("stop-native-windows-recording", discard);
-	},
-	pauseNativeWindowsRecording: () => {
-		return ipcRenderer.invoke("pause-native-windows-recording");
-	},
-	resumeNativeWindowsRecording: () => {
-		return ipcRenderer.invoke("resume-native-windows-recording");
-	},
-	startNativeMacRecording: (request: NativeMacRecordingRequest) => {
-		return ipcRenderer.invoke("start-native-mac-recording", request);
-	},
-	onNativeMacPresenterOverlayChanged: (
-		callback: (event: NativeMacPresenterOverlayEvent) => void,
-	) => {
-		const listener = (_: unknown, event: NativeMacPresenterOverlayEvent) => callback(event);
-		ipcRenderer.on("native-mac-presenter-overlay-changed", listener);
-		return () => ipcRenderer.removeListener("native-mac-presenter-overlay-changed", listener);
-	},
-	onNativeMacSystemAudioUnavailable: (callback: () => void) => {
-		const listener = () => callback();
-		ipcRenderer.on("native-mac-system-audio-unavailable", listener);
-		return () => ipcRenderer.removeListener("native-mac-system-audio-unavailable", listener);
-	},
-	pauseNativeMacRecording: () => {
-		return ipcRenderer.invoke("pause-native-mac-recording");
-	},
-	resumeNativeMacRecording: () => {
-		return ipcRenderer.invoke("resume-native-mac-recording");
-	},
-	stopNativeMacRecording: (discard?: boolean) => {
-		return ipcRenderer.invoke("stop-native-mac-recording", discard);
-	},
-	attachNativeMacWebcamRecording: (payload: {
-		screenVideoPath: string;
-		recordingId: number;
-		webcam: { fileName: string; videoData: ArrayBuffer };
-		cursorCaptureMode?: import("../src/lib/recordingSession").CursorCaptureMode;
-		durationMs?: number;
-		webcamOffsetMs?: number;
-	}) => {
-		return ipcRenderer.invoke("attach-native-mac-webcam-recording", payload);
-	},
 	getCursorTelemetry: (videoPath?: string) => {
 		return ipcRenderer.invoke("get-cursor-telemetry", videoPath);
 	},
@@ -391,10 +265,6 @@ contextBridge.exposeInMainWorld("electronAPI", {
 	},
 	dismissStarPrompt: () => {
 		return ipcRenderer.invoke("star-prompt:dismiss");
-	},
-	// No URL argument on purpose: main builds the `ms-windows-store:` link from a constant.
-	openStoreReview: () => {
-		return ipcRenderer.invoke("star-prompt:open-store-review");
 	},
 	pickExportSavePath: (fileName: string, exportFolder?: string) => {
 		return ipcRenderer.invoke("pick-export-save-path", fileName, exportFolder);
@@ -444,9 +314,6 @@ contextBridge.exposeInMainWorld("electronAPI", {
 	},
 	readFileChunk: (filePath: string, offset: number, length: number) => {
 		return ipcRenderer.invoke("read-file-chunk", filePath, offset, length);
-	},
-	preparePreviewAudioTrack: (filePath: string) => {
-		return ipcRenderer.invoke("prepare-preview-audio-track", filePath);
 	},
 	/** Loudness-normalisation gain the export applies to a voice file. See the handler. */
 	getLoudnessGain: (filePath: string) => {
@@ -499,10 +366,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
 		ipcRenderer.on("menu-save-project-as", listener);
 		return () => ipcRenderer.removeListener("menu-save-project-as", listener);
 	},
-	// The Edit menu's Undo/Redo. On macOS this is the ONLY way Cmd+Z reaches the
-	// renderer: AppKit matches the menu's key equivalent before the key event is
-	// delivered to the web contents, so the document-level keydown handler never
-	// runs. See `electron/edit-menu.ts`.
+	// The Edit menu's Undo/Redo, forwarded from the menu items. See `electron/edit-menu.ts`.
 	onMenuUndo: (callback: () => void) => {
 		const listener = () => callback();
 		ipcRenderer.on("menu-undo", listener);
@@ -516,12 +380,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
 	quitApp: () => {
 		ipcRenderer.send("app-quit");
 	},
-	getPlatform: () => PLATFORM,
-	/** The OS version, as the main process reads it: "14.6.1" on macOS, not the Darwin
-	 *  kernel's "23.6.0" that `os.release()` gives. Part of the sandboxed preload's `process`. */
-	getSystemVersion: () => process.getSystemVersion(),
 	/** App identity for the HUD's settings panel: the running version, and whether this copy
-	 *  may offer an update check at all — a Store/Flathub/Snap/Nix install may not, see
+	 *  may offer an update check at all — a Flathub/Snap/Nix install may not, see
 	 *  electron/install-channel.ts. */
 	getAppInfo: () =>
 		ipcRenderer.invoke("get-app-info") as Promise<{
@@ -531,7 +391,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
 	/** Resolves once the check has a verdict. The dialogs that verdict leads to — download,
 	 *  restart — are the main process's conversation, not the caller's. */
 	checkForUpdates: () => ipcRenderer.invoke("check-for-updates") as Promise<void>,
-	/** Opens the main process's About box (or the native panel on macOS). Resolves as soon as
+	/** Opens the main process's About box. Resolves as soon as
 	 *  the box is up, NOT when it is dismissed — there is no verdict to wait for, unlike
 	 *  `checkForUpdates` above. */
 	showAbout: () => ipcRenderer.invoke("show-about") as Promise<void>,

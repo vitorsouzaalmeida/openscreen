@@ -9,8 +9,7 @@
 // `whisper-stt-server`, in its own process, on the GPU.
 //
 // So this is the same remedy `useAudioPeaks` already got (see
-// `electron/media/audioPeaks.ts`, and the note there about WHICH ffmpeg is packaged
-// on Windows): let ffmpeg do it, in the main process, streaming. It costs
+// `electron/media/audioPeaks.ts`): let ffmpeg do it, in the main process, streaming. It costs
 // `durationSec * 16000 * 4` bytes — 15.7 MB for that same four-minute bed — and the
 // renderer never allocates any of it.
 //

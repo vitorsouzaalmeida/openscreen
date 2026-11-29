@@ -86,9 +86,8 @@ function cancelledError(): Error {
  * reciprocal ("2.1x real-time"). Printing both lets a log line be compared
  * against tools/stt-eval/whispercpp-dtw-poc/REPORT.md 5 without arithmetic.
  *
- * ASCII "x" rather than the report's "×" glyph: these lines are read in a
- * Windows console and in the diagnostics dump, neither of which is reliably
- * UTF-8.
+ * ASCII "x" rather than the report's "×" glyph: these lines are read in the
+ * diagnostics dump, which is not reliably UTF-8.
  */
 function formatTiming(timing: SttTiming): string {
 	const speed = timing.rtf > 0 ? 1 / timing.rtf : 0;
@@ -475,7 +474,7 @@ export class SttManager {
 				warnedCpu = true;
 				console.warn(
 					"[stt] running on CPU - no GPU backend was bound. Expect roughly half " +
-						"the throughput of the Vulkan/Metal path (median 2.07x on the reference " +
+						"the throughput of the Vulkan path (median 2.07x on the reference " +
 						"machine, tools/stt-eval/whispercpp-dtw-poc/REPORT.md 5.3).",
 				);
 			}

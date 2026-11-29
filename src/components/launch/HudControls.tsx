@@ -1,7 +1,6 @@
 import { CircleArrowDown, Eye, EyeOff, Keyboard, NotepadText, Settings } from "lucide-react";
 import { createContext, memo, type ReactElement, useContext, useRef, useState } from "react";
 import { formatTimePadded } from "../../utils/timeUtils";
-import { Button } from "../ui/button";
 import { TOOLTIP_GAP_PX, Tooltip } from "../ui/tooltip";
 import {
 	CameraIcon,
@@ -118,42 +117,18 @@ export const HudDivider = memo(function HudDivider({ vertical }: { vertical: boo
 	);
 });
 
-export const HudDragHandle = memo(function HudDragHandle({
-	vertical,
-	nativeDrag,
-	onPointerDown,
-	onPointerMove,
-	onPointerEnd,
-}: {
-	vertical: boolean;
-	/**
-	 * Hand the gesture to the compositor instead of the pointer handlers below.
-	 *
-	 * Wayland forbids a client from reading or setting its own global position:
-	 * `getPosition()` answers [0, 0] and `setPosition()` only updates Electron's
-	 * own cache, so the origin+delta scheme the handlers implement cannot move
-	 * the window there. `-webkit-app-region: drag` is the one path that does —
-	 * it routes to `xdg_toplevel.move` and the compositor performs the move.
-	 *
-	 * A drag region swallows pointer events, so the two are mutually exclusive:
-	 * platforms that can position themselves keep the handler path, which gives
-	 * finer control and lets the HUD suppress resizes mid-gesture.
-	 */
-	nativeDrag: boolean;
-	onPointerDown: (event: React.PointerEvent<HTMLDivElement>) => void;
-	onPointerMove: (event: React.PointerEvent<HTMLDivElement>) => void;
-	onPointerEnd: (event: React.PointerEvent<HTMLDivElement>) => void;
-}) {
+/**
+ * The grab handle. The gesture is handed to the compositor: Wayland forbids a
+ * client from reading or setting its own global position (`getPosition()` answers
+ * [0, 0] and `setPosition()` only updates Electron's own cache), so
+ * `-webkit-app-region: drag` is the one path that moves the window there — it
+ * routes to `xdg_toplevel.move` and the compositor performs the move.
+ */
+export const HudDragHandle = memo(function HudDragHandle({ vertical }: { vertical: boolean }) {
 	return (
 		<div
 			data-testid="hud-drag-handle"
-			className={`flex ${vertical ? "h-6 w-8" : "h-8 w-7"} shrink-0 cursor-grab items-center justify-center active:cursor-grabbing ${
-				nativeDrag ? styles.electronDrag : styles.electronNoDrag
-			}`}
-			onPointerDown={onPointerDown}
-			onPointerMove={onPointerMove}
-			onPointerUp={onPointerEnd}
-			onPointerCancel={onPointerEnd}
+			className={`flex ${vertical ? "h-6 w-8" : "h-8 w-7"} shrink-0 cursor-grab items-center justify-center active:cursor-grabbing ${styles.electronDrag}`}
 		>
 			{getIcon("drag", "text-[var(--meta)]")}
 		</div>
@@ -188,7 +163,6 @@ export const HudSourceButton = memo(function HudSourceButton({
 	vertical,
 	label,
 	tooltip,
-	remembered = false,
 	disabled,
 	onClick,
 }: {
@@ -197,8 +171,6 @@ export const HudSourceButton = memo(function HudSourceButton({
 	label: string;
 	/** What a click does, which the name alone does not say. */
 	tooltip: string;
-	/** The label names the last pick, which is not live: same button, rest colour. */
-	remembered?: boolean;
 	disabled: boolean;
 	onClick: () => void;
 }) {
@@ -207,10 +179,7 @@ export const HudSourceButton = memo(function HudSourceButton({
 			<button
 				type="button"
 				data-testid="launch-source-selector-button"
-				data-remembered={remembered || undefined}
-				className={`flex h-[34px] shrink-0 items-center gap-[7px] rounded-[10px] border-0 bg-transparent ${
-					remembered ? "text-[var(--muted)] hover:text-[var(--fg)]" : "text-[var(--fg)]"
-				} transition-all duration-150 hover:bg-white/[0.08] active:scale-[0.97] ${hudDisabledClasses} ${hudFocusClasses} ${
+				className={`flex h-[34px] shrink-0 items-center gap-[7px] rounded-[10px] border-0 bg-transparent text-[var(--fg)] transition-all duration-150 hover:bg-white/[0.08] active:scale-[0.97] ${hudDisabledClasses} ${hudFocusClasses} ${
 					vertical ? "w-[34px] justify-center px-0" : "pr-3 pl-2.5"
 				} ${styles.electronNoDrag}`}
 				onClick={onClick}
@@ -697,51 +666,6 @@ export const HudWindowControls = memo(function HudWindowControls({
 					{getIcon("close")}
 				</button>
 			</HudTooltip>
-		</div>
-	);
-});
-
-export const HudNotice = memo(function HudNotice({
-	title,
-	description,
-	dismissLabel,
-	confirmLabel,
-	onDismiss,
-	onConfirm,
-}: {
-	title: string;
-	description: string;
-	dismissLabel: string;
-	confirmLabel: string;
-	onDismiss: () => void;
-	onConfirm: () => void;
-}) {
-	return (
-		<div
-			data-hud-interactive="true"
-			className={`${styles.hudNotice} w-full p-3 text-white animate-in fade-in-0 zoom-in-95 duration-200 ${styles.electronNoDrag}`}
-		>
-			<div className="text-[14px] font-semibold text-white">{title}</div>
-			<div className="mt-1 text-[12.5px] leading-relaxed text-white/75">{description}</div>
-			<div className="mt-3 flex items-center justify-end gap-2">
-				<Button
-					type="button"
-					variant="ghost"
-					size="sm"
-					onClick={onDismiss}
-					className={`h-8 rounded-[9px] text-[13px] text-white/80 hover:bg-white/10 hover:text-white ${hudFocusClasses}`}
-				>
-					{dismissLabel}
-				</Button>
-				<Button
-					type="button"
-					size="sm"
-					onClick={onConfirm}
-					className={`h-8 rounded-[9px] bg-[var(--accent)] text-[13px] font-semibold text-[var(--accent-on)] hover:bg-[var(--brand-lo)] ${hudFocusClasses}`}
-				>
-					{confirmLabel}
-				</Button>
-			</div>
 		</div>
 	);
 });

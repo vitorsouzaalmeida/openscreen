@@ -1,10 +1,9 @@
 /**
  * The resolution the webcam is captured at, and the rate it is encoded at.
  *
- * Nothing here used to name a size. `getUserMedia({ video: { deviceId } })` and
- * a Media Foundation source reader left without MF_MT_FRAME_SIZE both fall back
- * to the device's *default* media type, and for a UVC camera that is the first
- * format it enumerates -- 640x480. A Logitech BRIO that offers MJPEG up to
+ * Nothing here used to name a size. `getUserMedia({ video: { deviceId } })`
+ * falls back to the device's *default* media type, and for a UVC camera that is
+ * the first format it enumerates -- 640x480. A Logitech BRIO that offers MJPEG up to
  * 3840x2160 was therefore recorded at 640x480 and then scaled up into the
  * picture-in-picture, which is what "the camera looks pixelated" actually was.
  */
@@ -22,22 +21,10 @@ export interface WebcamQualityPreset {
 
 /**
  * Sizes are a *request*, never a floor. A camera that tops out below the chosen
- * preset is driven at the best format it has; the native helper picks that with
- * `chooseWebcamFormat`, and the browser does it through `ideal` constraints.
+ * preset is driven at the best format it has: the browser does it through
+ * `ideal` constraints.
  *
- * Measured on a BRIO (Snapdragon X, alongside a screen capture), 8s takes,
- * frames the camera actually delivered out of 240, over four runs each:
- *   1080p  244   14.2 Mbit/s   4/4
- *   1440p  242-244  21.9 Mbit/s   4/4
- *   2160p  243-244  38.4 Mbit/s   4/4
- *
- * All three run at the camera's full rate. That is recent: driving the capture
- * as RGB32 made Media Foundation decode and convert every frame, costing 92ms
- * per 2160p frame -- a ceiling near 11 fps, inside a file whose container still
- * claimed 30 because the encoder padded the gap with duplicates. The capture
- * now asks for NV12, which the camera produces directly and the encoder
- * consumes directly; see webcam_capture.cpp. Higher presets cost file size, not
- * frames, which is why this is a user choice.
+ * Higher presets cost file size, which is why this is a user choice.
  */
 export const WEBCAM_QUALITY_PRESETS: Record<WebcamQualityId, WebcamQualityPreset> = {
 	"1080p": { id: "1080p", width: 1920, height: 1080 },
@@ -82,8 +69,7 @@ export function webcamVideoConstraints(
  * Encoder bitrate for a frame the camera actually delivered.
  *
  * Keyed off the delivered size rather than the requested preset: a 720p camera
- * asked for 2160p must not be encoded as if it were 4K. The tiers mirror the
- * native ladder in electron/native/wgc-capture/src/main.cpp -- keep them in step.
+ * asked for 2160p must not be encoded as if it were 4K.
  */
 export function webcamBitrateFor(width: number | undefined, height: number | undefined): number {
 	const preset = WEBCAM_QUALITY_PRESETS[DEFAULT_WEBCAM_QUALITY];

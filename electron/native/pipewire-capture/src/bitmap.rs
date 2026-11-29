@@ -1,7 +1,7 @@
 //! SPA cursor bitmap → PNG data URL.
 //!
 //! The renderer consumes `NativeCursorAsset.imageDataUrl` (see
-//! src/native/contracts.ts) exactly as the macOS helper produces it: a base64
+//! src/native/contracts.ts) as a base64
 //! `data:image/png` string, keyed by the SHA-256 of the PNG bytes so the same
 //! shape is only ever serialised once.
 //!
@@ -322,7 +322,7 @@ mod tests {
         let other = encode(&c, &bitmap(c.video_format_bgra, 1, 1, 4, vec![9, 9, 9, 9])).unwrap();
         assert_eq!(first.id, second.id);
         assert_ne!(first.id, other.id);
-        assert_eq!(first.id.len(), 64, "sha-256 hex, like the macOS helper");
+        assert_eq!(first.id.len(), 64, "sha-256 hex");
     }
 
     #[test]

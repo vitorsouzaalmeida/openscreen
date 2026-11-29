@@ -66,8 +66,8 @@ impl Drop for StagedOutput {
 }
 
 /// Keep the destination intact until rendering and flushing have succeeded.
-/// `render` owns the file so it is closed before rename/cleanup on Windows; a
-/// renderer that reopens the path (ffmpeg) must close it before returning too.
+/// `render` owns the file so it is closed before rename/cleanup; a renderer
+/// that reopens the path (ffmpeg) must close it before returning too.
 /// The staged name ends with the target's extension, which is what ffmpeg picks
 /// the container from.
 pub(crate) fn with_staged_output<T>(
@@ -85,7 +85,6 @@ pub(crate) fn with_staged_output<T>(
         let mut options = OpenOptions::new();
         options.write(true).create_new(true);
         // Private while it renders when it will replace a file, which may be private too.
-        #[cfg(unix)]
         if target.is_file() {
             std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
         }
@@ -97,10 +96,7 @@ pub(crate) fn with_staged_output<T>(
     };
     // Mode and owner go through a handle on the inode we created: in a shared folder the
     // staged name could be swapped for a symlink while it renders.
-    #[cfg(unix)]
     let handle = file.try_clone().ok();
-    #[cfg(not(unix))]
-    let handle: Option<File> = None;
     let result = render(file, &staged.path).and_then(|stats| {
         control.begin_commit()?;
         if let Some(handle) = handle {
@@ -125,8 +121,7 @@ pub(crate) fn with_staged_output<T>(
 /// The published file keeps the mode of the file it replaces, and its owner and group as
 /// far as we may set them, as an in-place write would; the staged file otherwise has the
 /// umask's default. Best effort: a filesystem without POSIX modes (exFAT, SMB) must not
-/// fail the export. Windows ACLs are not copied: the new file inherits the folder's.
-#[cfg(unix)]
+/// fail the export.
 fn keep_permissions_of(target: &Path, staged: &File) {
     use std::os::unix::fs::{fchown, MetadataExt, PermissionsExt};
     let Ok(old) = fs::metadata(target) else { return };
@@ -137,9 +132,6 @@ fn keep_permissions_of(target: &Path, staged: &File) {
     let _ = fchown(staged, Some(old.uid()), Some(old.gid())).or_else(|_| fchown(staged, None, Some(old.gid())));
     let _ = staged.set_permissions(fs::Permissions::from_mode(old.mode() & 0o777));
 }
-
-#[cfg(not(unix))]
-fn keep_permissions_of(_target: &Path, _staged: &File) {}
 
 /// Render and close an MP4, then verify a displayable decoded frame before
 /// publishing it. A positive encoder submission count alone is insufficient:
@@ -185,21 +177,6 @@ impl Drop for VideoValidation {
 /// This excludes zero-duration MP4 edit-list samples. Drain delayed frames
 /// at EOF, and remain cancellable while scanning interleaved audio packets.
 fn validate_video_frame(path: &Path, control: &ExportControl) -> Result<()> {
-    decode_video_frames(path, control, true).map(|_| ())
-}
-
-/// Count actual displayable video frames, including delayed decoder output.
-/// Unlike container metadata or duration-based estimates, this also works for
-/// streams with no declared frame count. Export publication uses first-only
-/// mode separately, so it does not pay for this complete scan.
-#[cfg(target_os = "macos")]
-pub(crate) fn count_decoded_video_frames(path: &Path) -> Result<u64> {
-    decode_video_frames(path, &ExportControl::default(), false)
-}
-
-/// Share decoder ownership and discard/preroll handling between a first-frame
-/// publication check and the macOS probe's complete frame count.
-fn decode_video_frames(path: &Path, control: &ExportControl, first_only: bool) -> Result<u64> {
     use crate::ffi::*;
     use std::{ffi::CString, ptr};
 
@@ -250,7 +227,6 @@ fn decode_video_frames(path: &Path, control: &ExportControl, first_only: bool) -
             "open exported video decoder",
         )?;
         let mut draining = false;
-        let mut frames = 0;
         loop {
             control.check()?;
             let received = avcodec_receive_frame(video.decoder, video.frame);
@@ -260,17 +236,11 @@ fn decode_video_frames(path: &Path, control: &ExportControl, first_only: bool) -
                     && (*video.frame).height > 0;
                 av_frame_unref(video.frame);
                 if displayable {
-                    frames += 1;
-                    if first_only {
-                        return Ok(frames);
-                    }
+                    return Ok(());
                 }
                 continue;
             }
             if received == AVERROR_EOF || (draining && received == AVERROR_EAGAIN) {
-                if frames > 0 {
-                    return Ok(frames);
-                }
                 bail!("The exported video has no decodable displayable frames. The destination has not been replaced.");
             }
             averr(
@@ -444,7 +414,6 @@ mod tests {
 
     /// v2.3.0-rc.4 D5: an MP4 or GIF replacing a 600 or 640 file came back 644/664.
     /// 664 and 666 also check the umask is not applied to the kept mode.
-    #[cfg(unix)]
     #[test]
     fn publication_keeps_the_mode_of_the_replaced_file() {
         use std::os::unix::fs::PermissionsExt;

@@ -14,10 +14,10 @@
 //!
 //! La CI ne le joue pas : il faut un device (lavapipe convient) et la vidéo, d'au moins 20 s.
 //!
-//! ```powershell
+//! ```sh
 //! ffmpeg -f lavfi -i testsrc2=size=640x360:rate=30 -t 25 -c:v libopenh264 -g 60 counter30.mp4
-//! $env:OPENSCREEN_RENDER_SOURCE = "...\counter30.mp4"
-//! cargo test -p openscreen-compositor --test render_frames_match_export -- --nocapture
+//! OPENSCREEN_RENDER_SOURCE=.../counter30.mp4 \
+//!   cargo test -p openscreen-compositor --test render_frames_match_export -- --nocapture
 //! ```
 
 use openscreen_compositor::compositor::{live_params_from_scene, Compositor};

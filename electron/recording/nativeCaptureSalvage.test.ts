@@ -3,16 +3,12 @@ import os from "node:os";
 import path from "node:path";
 import { gunzipSync } from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import {
-	describeSalvagedTake,
-	inspectNativeMacCapture,
-	nativeMacSalvageTarget,
-	salvageNativeMacCapture,
-} from "./nativeMacCaptureSalvage";
+import { formatDuration, inspectNativeCapture, salvageNativeCapture } from "./nativeCaptureSalvage";
 
 /**
- * The fixtures are real takes from the macOS helper (Mac mini M1, macOS 26.5) with
- * every `mdat` payload zeroed and then gzipped, so they keep AVAssetWriter's exact
+ * The fixtures are real takes from the macOS helper the app used to ship (Mac mini M1,
+ * macOS 26.5), kept as the fragmented-MP4 samples the walker is tested on, with
+ * every `mdat` payload zeroed and then gzipped, so they keep the writer's exact
  * box structure — sample tables, fragments, the size-0 tail — in a few KB. The
  * expected frame counts are ffmpeg's packet counts on the ORIGINAL files; zeroing
  * payloads does not move a single box.
@@ -23,7 +19,7 @@ import {
  * - helper-killed-9s-main: main helper after #661, SIGKILLed 10 s in.
  * - clean-flat-8s: a clean stop, which finishWriting rewrites flat.
  */
-const FIXTURES = path.join(__dirname, "__fixtures__", "macos-fmp4");
+const FIXTURES = path.join(__dirname, "__fixtures__", "fmp4");
 
 /** Box offsets in helper-killed-29s, read off the original file. */
 const KILLED_29S = {
@@ -37,7 +33,7 @@ const KILLED_29S = {
 let dir: string;
 
 beforeAll(async () => {
-	dir = await fs.mkdtemp(path.join(os.tmpdir(), "native-mac-salvage-"));
+	dir = await fs.mkdtemp(path.join(os.tmpdir(), "native-capture-salvage-"));
 });
 
 afterAll(async () => {
@@ -59,7 +55,7 @@ async function sizeOf(filePath: string) {
 	return (await fs.stat(filePath)).size;
 }
 
-describe("inspectNativeMacCapture on real helper output", () => {
+describe("inspectNativeCapture on real helper output", () => {
 	it.each([
 		["writer-died-4s", 231, 4],
 		["writer-died-1s-no-moof", 58, 1],
@@ -67,7 +63,7 @@ describe("inspectNativeMacCapture on real helper output", () => {
 		["helper-killed-9s-main", 513, 9],
 		["clean-flat-8s", 461, 8],
 	])("finds every frame ffmpeg reads in %s", async (fixture, frames, seconds) => {
-		const inspection = await inspectNativeMacCapture(await take(fixture));
+		const inspection = await inspectNativeCapture(await take(fixture));
 
 		expect(inspection).toMatchObject({ ok: true, videoSamples: frames });
 		if (!inspection.ok) throw new Error("unreachable");
@@ -81,7 +77,7 @@ describe("inspectNativeMacCapture on real helper output", () => {
 	 */
 	it("reads a take whose last mdat declares size 0, with no read-size dependence", async () => {
 		const file = await take("helper-killed-29s", KILLED_29S.tailMdat + 8);
-		await expect(inspectNativeMacCapture(file)).resolves.toMatchObject({
+		await expect(inspectNativeCapture(file)).resolves.toMatchObject({
 			ok: true,
 			videoSamples: 1652,
 		});
@@ -90,7 +86,7 @@ describe("inspectNativeMacCapture on real helper output", () => {
 	/** The fragment still being written when the take died: a final mdat cut short. */
 	it("accepts a final mdat cut short, keeping the fragments indexed before it", async () => {
 		const file = await take("helper-killed-29s", KILLED_29S.lastMoof - 1000);
-		const inspection = await inspectNativeMacCapture(file);
+		const inspection = await inspectNativeCapture(file);
 		expect(inspection).toMatchObject({ ok: true, videoSamples: 1596 });
 		if (!inspection.ok) throw new Error("unreachable");
 		expect(inspection.validBytes).toBe(inspection.fileBytes);
@@ -98,7 +94,7 @@ describe("inspectNativeMacCapture on real helper output", () => {
 
 	it("marks where a torn moof starts without changing the file", async () => {
 		const file = await take("helper-killed-29s", KILLED_29S.lastMoof + 300);
-		const inspection = await inspectNativeMacCapture(file);
+		const inspection = await inspectNativeCapture(file);
 
 		expect(inspection).toMatchObject({
 			ok: true,
@@ -110,7 +106,7 @@ describe("inspectNativeMacCapture on real helper output", () => {
 
 	it("rejects a file whose movie header is torn", async () => {
 		const file = await take("helper-killed-29s", KILLED_29S.moov + 500);
-		await expect(inspectNativeMacCapture(file)).resolves.toMatchObject({
+		await expect(inspectNativeCapture(file)).resolves.toMatchObject({
 			ok: false,
 			reason: "no movie header in the readable part of the file",
 		});
@@ -118,31 +114,31 @@ describe("inspectNativeMacCapture on real helper output", () => {
 
 	it("rejects a file cut before its movie header", async () => {
 		const file = await take("helper-killed-29s", 600_000);
-		await expect(inspectNativeMacCapture(file)).resolves.toMatchObject({ ok: false });
+		await expect(inspectNativeCapture(file)).resolves.toMatchObject({ ok: false });
 	});
 
 	it("rejects something that is not an MP4 at all", async () => {
 		const file = path.join(dir, "notes.txt");
 		await fs.writeFile(file, "this is not a recording\n".repeat(10));
-		await expect(inspectNativeMacCapture(file)).resolves.toMatchObject({
+		await expect(inspectNativeCapture(file)).resolves.toMatchObject({
 			ok: false,
 			reason: "not an MP4 file",
 		});
 	});
 
 	it("rejects a file that is not there", async () => {
-		await expect(inspectNativeMacCapture(path.join(dir, "missing.mp4"))).resolves.toMatchObject({
+		await expect(inspectNativeCapture(path.join(dir, "missing.mp4"))).resolves.toMatchObject({
 			ok: false,
 		});
 	});
 });
 
-describe("salvageNativeMacCapture", () => {
+describe("salvageNativeCapture", () => {
 	it("leaves a readable take exactly as it is", async () => {
 		const file = await take("writer-died-4s");
 		const before = await sizeOf(file);
 
-		await expect(salvageNativeMacCapture(file)).resolves.toMatchObject({
+		await expect(salvageNativeCapture(file)).resolves.toMatchObject({
 			ok: true,
 			screenVideoPath: file,
 			videoSamples: 231,
@@ -159,7 +155,7 @@ describe("salvageNativeMacCapture", () => {
 	it("cuts a torn last moof off and keeps every fragment before it", async () => {
 		const file = await take("helper-killed-29s", KILLED_29S.lastMoof + 300);
 
-		await expect(salvageNativeMacCapture(file)).resolves.toMatchObject({
+		await expect(salvageNativeCapture(file)).resolves.toMatchObject({
 			ok: true,
 			videoSamples: 1596,
 			truncatedBytes: 300,
@@ -170,7 +166,7 @@ describe("salvageNativeMacCapture", () => {
 	it("keeps the first second when the first moof is the torn one", async () => {
 		const file = await take("helper-killed-29s", KILLED_29S.firstMoof + 300);
 
-		await expect(salvageNativeMacCapture(file)).resolves.toMatchObject({
+		await expect(salvageNativeCapture(file)).resolves.toMatchObject({
 			ok: true,
 			videoSamples: 58,
 		});
@@ -181,7 +177,7 @@ describe("salvageNativeMacCapture", () => {
 	it("cuts off a box header left half-written at the end", async () => {
 		const file = await take("helper-killed-29s", KILLED_29S.wide + 4);
 
-		await expect(salvageNativeMacCapture(file)).resolves.toMatchObject({
+		await expect(salvageNativeCapture(file)).resolves.toMatchObject({
 			ok: true,
 			videoSamples: 1652,
 			truncatedBytes: 4,
@@ -192,99 +188,18 @@ describe("salvageNativeMacCapture", () => {
 	it("does not touch a file it cannot recover", async () => {
 		const file = await take("helper-killed-29s", KILLED_29S.moov + 500);
 
-		await expect(salvageNativeMacCapture(file)).resolves.toMatchObject({ ok: false });
+		await expect(salvageNativeCapture(file)).resolves.toMatchObject({ ok: false });
 		expect(await sizeOf(file)).toBe(KILLED_29S.moov + 500);
 	});
 });
 
-describe("nativeMacSalvageTarget", () => {
-	const TARGET = "/rec/recording-1.mp4";
-
-	it("salvages the requested file once the helper has exited", () => {
-		expect(
-			nativeMacSalvageTarget(
-				{ ok: false, reason: "helper-failed", message: "x", exited: true },
-				TARGET,
-			),
-		).toBe(TARGET);
-	});
-
-	/** Salvage truncates; a helper that did not exit may still be inside finishWriting. */
-	it("never salvages a file a helper that did not exit may still be writing", () => {
-		expect(
-			nativeMacSalvageTarget(
-				{ ok: false, reason: "stop-timeout", message: "x", exited: false },
-				TARGET,
-			),
-		).toBeNull();
-	});
-
-	it("has nothing to salvage after a stop that worked", () => {
-		expect(nativeMacSalvageTarget({ ok: true, screenVideoPath: TARGET }, TARGET)).toBeNull();
-	});
-
-	it("has nothing to salvage when no file was requested", () => {
-		expect(
-			nativeMacSalvageTarget(
-				{ ok: false, reason: "helper-failed", message: "x", exited: true },
-				null,
-			),
-		).toBeNull();
-	});
-});
-
-describe("describeSalvagedTake", () => {
-	/** Verbatim from the helper, in the disk-full end-to-end run. */
-	it("keeps the helper's sentence and adds a description that says something", () => {
-		expect(
-			describeSalvagedTake(
-				'Recording stopped: the video file could not be written (writer status: Error Domain=AVFoundationErrorDomain Code=-11807 "Disk Full" UserInfo={NSLocalizedDescription=Disk Full, NSUnderlyingError=0x9e326c930 {Error Domain=NSPOSIXErrorDomain Code=28 "No space left on device"}, NSLocalizedRecoverySuggestion=Make room by deleting existing files and try again., NSLocalizedFailureReason=There is not enough available space to continue the file writing.}).',
-				35.01,
-			),
-		).toBe(
-			"Recording stopped after 0:35: the video file could not be written (Disk Full). The part recorded until then was saved.",
-		);
-	});
-
-	/** The -16364 writer death this whole path started from; its description is generic. */
-	it("does not replace the helper's sentence with a generic NSError description", () => {
-		expect(
-			describeSalvagedTake(
-				'Recording stopped: the video file could not be written (video append: Error Domain=AVFoundationErrorDomain Code=-11800 "The operation could not be completed" UserInfo={NSLocalizedFailureReason=An unknown error occurred (-16364), NSLocalizedDescription=The operation could not be completed, NSUnderlyingError=0x1 {Error Domain=NSOSStatusErrorDomain Code=-16364 "(null)"}}).',
-				73.01,
-			),
-		).toBe(
-			"Recording stopped after 1:13: the video file could not be written. The part recorded until then was saved.",
-		);
-	});
-
-	it("reads a bare NSError by its description", () => {
-		expect(
-			describeSalvagedTake(
-				'Error Domain=com.apple.ScreenCaptureKit.SCStreamErrorDomain Code=-3815 "The stream was stopped by the system." UserInfo={NSLocalizedDescription=The stream was stopped by the system.}',
-				12,
-			),
-		).toBe(
-			"Recording stopped after 0:12: The stream was stopped by the system. The part recorded until then was saved.",
-		);
-	});
-
-	it("uses the whole message when there is no NSError in it", () => {
-		expect(describeSalvagedTake("The recorder stopped unexpectedly (signal SIGKILL).", 9)).toBe(
-			"Recording stopped after 0:09: The recorder stopped unexpectedly (signal SIGKILL). The part recorded until then was saved.",
-		);
-	});
-
-	/** Measured: a 35 s disk-full take whose frame durations sum to 34.98 s. */
+describe("formatDuration", () => {
+	/** Measured: a 35 s take whose frame durations sum to 34.98 s. */
 	it("rounds the length rather than cutting a second off it", () => {
-		expect(describeSalvagedTake("Disk Full", 34.983333)).toBe(
-			"Recording stopped after 0:35: Disk Full. The part recorded until then was saved.",
-		);
+		expect(formatDuration(34.983333)).toBe("0:35");
 	});
 
 	it("counts hours on a long take", () => {
-		expect(describeSalvagedTake("Disk Full", 3725)).toBe(
-			"Recording stopped after 1:02:05: Disk Full. The part recorded until then was saved.",
-		);
+		expect(formatDuration(3725)).toBe("1:02:05");
 	});
 });

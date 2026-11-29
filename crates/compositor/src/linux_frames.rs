@@ -1,23 +1,20 @@
-//! L'axe DECODAGE du backend « CPU-like » Linux : une frame libavcodec en
+//! L'axe DECODAGE : une frame libavcodec en
 //! memoire systeme devient deux textures wgpu NV12-split (Y `R8Unorm`, UV
 //! entrelacee `Rg8Unorm`), presentees exactement comme si un decodeur materiel
 //! les avait produites.
 //!
-//! Equivalent Linux de `cpu_frames_windows.rs` / `mac_frames.rs`. Meme contrat
-//! de « frame seam » (cf. `mac_frames.rs:12-19`) : `compositor::nv12_srvs()`
-//! lit quatre champs de l'AVFrame presentee —
+//! Contrat de « frame seam » : `compositor::nv12_srvs()` lit quatre champs de
+//! l'AVFrame presentee —
 //!   - `data[0]` : un carrier `Box<VkFrameTex>` (les deux textures wgpu),
 //!     opaque cote Rust, relu par `compositor_linux::nv12_srvs`,
 //!   - `data[1]` : 0 (pas d'array),
 //!   - `width`/`height` : dimensions visibles.
-//! `format` est pose a `AV_PIX_FMT_D3D11` comme sur Windows/macOS : un sentinel
-//! « buffer GPU natif dans data[0] », jamais inspecte par ffmpeg dans ce pipeline.
+//! `format` est pose a `AV_PIX_FMT_D3D11` : un sentinel « buffer GPU natif dans
+//! data[0] », jamais inspecte par ffmpeg dans ce pipeline.
 //!
-//! # Difference avec D3D11/Metal
+//! # Deux textures
 //!
-//! D3D11 a un format NV12 natif (une texture, deux sous-ressources) ; macOS a
-//! le CVPixelBuffer IOSurface (zero-copy via CVMetalTextureCache). Vulkan/wgpu
-//! n'a pas de format NV12 portable, donc on le decompose en DEUX textures
+//! Vulkan/wgpu n'a pas de format NV12 portable, donc on le decompose en DEUX textures
 //! (Y + UV) uploadees par `write_texture`. Le shader WGSL echantillonne les deux
 //! et fait le YUV->RGB (cf. `vk_shaders/layer.wgsl`).
 
@@ -36,9 +33,7 @@ use crate::ffi::{
 const SWS_POINT: i32 = 0x10;
 
 /// Une frame decodee presentee au compositor sous forme de TROIS textures wgpu
-/// `R8Unorm` : Y en `w x h`, U et V en `(w/2) x (h/2)`. Pendant Linux de la
-/// `ID3D11Texture2D` NV12 (D3D11) / du CVPixelBuffer (macOS), qui eux portent un
-/// plan de chroma entrelace parce que leur decodeur materiel le rend ainsi.
+/// `R8Unorm` : Y en `w x h`, U et V en `(w/2) x (h/2)`.
 ///
 /// POURQUOI TROIS PLANS ET PAS UN UV ENTRELACE. Le decodeur software rend du
 /// YUV420P, ou U et V sont DEJA deux plans distincts. Les entrelacer en NV12
@@ -66,9 +61,7 @@ unsafe fn unpack_carrier<'a>(p: *const u8) -> &'a VkFrameTex {
     &*(p as *const VkFrameTex)
 }
 
-/// Source de frames du backend « CPU-like » Linux. Meme surface que
-/// `mac_frames::CpuFrames` (`new` / `present` / `current`) : `pipeline` garde la
-/// meme mecanique. Allocation unique de textures reecrites a chaque frame.
+/// Source de frames du decodage logiciel (`new` / `present` / `current`). Allocation unique de textures reecrites a chaque frame.
 pub(crate) struct CpuFrames {
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -106,7 +99,7 @@ impl CpuFrames {
     /// Convertit `src` (sortie decodeur, memoire systeme) en NV12, l'uploade dans
     /// les textures wgpu, et rend la frame de presentation dont `data[0]` est un
     /// carrier `Box<VkFrameTex>`. Le pointeur reste valide jusqu'au prochain
-    /// `present()` — meme contrat que `mac_frames::present`.
+    /// `present()`.
     pub(crate) unsafe fn present(&mut self, src: *mut AVFrame) -> Result<*mut AVFrame> {
         if src.is_null() {
             bail!("linux_frames::present: frame source nulle");
@@ -199,8 +192,7 @@ impl CpuFrames {
 
     fn ensure_textures(&mut self, w: u32, h: u32) -> Result<()> {
         // NV12 impose des dimensions paires pour le chroma : arrondi au-dessus pour
-        // les textures, `present.width/height` reste aux dimensions visibles (meme
-        // ecart texture/visible que l'alignement macrobloc D3D11VA, 1080 -> 1088).
+        // les textures, `present.width/height` reste aux dimensions visibles.
         let dims = ((w + 1) & !1, (h + 1) & !1);
         if let Some(tex) = &self.tex {
             if tex.width == dims.0 && tex.height == dims.1 {

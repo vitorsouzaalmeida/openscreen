@@ -12,7 +12,7 @@
 	body {
 		background: var(--bg);
 		color: var(--fg);
-		/* Every window — HUD, picker, permissions, notes, anything portaled to
+		/* Every window — HUD, picker, notes, anything portaled to
 		   body — speaks the brand face, not just the editor shell. */
 		font-family: var(--font-body);
 		-webkit-user-select: none;

@@ -483,7 +483,7 @@ impl SceneAnnotation {
     /// La boîte que `x`/`y`/`w`/`h` — **et** `text.font_size_rel` — mesurent, en fractions de
     /// sortie. Le cadre de sortie est la cible de rendu, donc `[0, 0, 1, 1]` par construction.
     ///
-    /// Un seul point de décision, partagé par les trois backends : le rect ET le dénominateur de
+    /// Un seul point de décision : le rect ET le dénominateur de
     /// la police doivent basculer ensemble. Mesurer le rect sur le cadre en dimensionnant le texte
     /// sur le rect écran immobiliserait le sous-titre tout en continuant de rétrécir ses lettres
     /// avec le curseur de padding.

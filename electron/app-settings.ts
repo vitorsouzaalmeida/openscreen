@@ -1,4 +1,4 @@
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
 	DEFAULT_WEBCAM_QUALITY,
@@ -7,7 +7,6 @@ import {
 	webcamQualityFrom,
 } from "../src/hooks/webcamCaptureTarget";
 import type { CursorCaptureMode } from "../src/lib/recordingSession";
-import { renameSyncWithFallback } from "./atomic-rename";
 
 export interface RecordingPreferences {
 	micEnabled: boolean;
@@ -20,8 +19,6 @@ export interface RecordingPreferences {
 	camQuality: WebcamQualityId;
 	systemAudioEnabled: boolean;
 	cursorCaptureMode: CursorCaptureMode;
-	/** Display captures on macOS and Windows. Opt-in: on Windows the icons also leave the real desktop while recording. */
-	hideDesktopIcons: boolean;
 	/**
 	 * Whether the editor decorates a fresh take with automatic zooms when it imports it.
 	 *
@@ -31,8 +28,8 @@ export interface RecordingPreferences {
 	 */
 	autoZoomEnabled: boolean;
 	/**
-	 * Record key press timing with the take, for key sounds in the editor. Linux only, and
-	 * only with the key timing service installed; elsewhere it is stored and does nothing.
+	 * Record key press timing with the take, for key sounds in the editor. Only with the
+	 * key timing service installed; without it the preference is stored and does nothing.
 	 */
 	keySoundsEnabled: boolean;
 }
@@ -47,13 +44,11 @@ export const DEFAULT_RECORDING_PREFERENCES: RecordingPreferences = {
 	camQuality: DEFAULT_WEBCAM_QUALITY,
 	systemAudioEnabled: false,
 	cursorCaptureMode: "editable-overlay",
-	hideDesktopIcons: false,
 	autoZoomEnabled: true,
 	keySoundsEnabled: false,
 };
 
 export interface RecordingSourceDescriptor {
-	platform: NodeJS.Platform;
 	kind: "screen" | "window";
 	id: string;
 	name: string;
@@ -98,7 +93,7 @@ function atomicWrite(userData: string, value: RawSettings): void {
 	const temporary = `${destination}.${process.pid}.${Date.now()}.tmp`;
 	try {
 		writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, "utf8");
-		renameSyncWithFallback(temporary, destination);
+		renameSync(temporary, destination);
 	} finally {
 		rmSync(temporary, { force: true });
 	}
@@ -127,7 +122,6 @@ function parseRecording(raw: RawSettings): RecordingPreferences {
 			raw.cursorCaptureMode === "system" || raw.cursorCaptureMode === "editable-overlay"
 				? raw.cursorCaptureMode
 				: DEFAULT_RECORDING_PREFERENCES.cursorCaptureMode,
-		hideDesktopIcons: bool(raw.hideDesktopIcons, DEFAULT_RECORDING_PREFERENCES.hideDesktopIcons),
 		autoZoomEnabled: bool(raw.autoZoomEnabled, DEFAULT_RECORDING_PREFERENCES.autoZoomEnabled),
 		keySoundsEnabled: bool(raw.keySoundsEnabled, DEFAULT_RECORDING_PREFERENCES.keySoundsEnabled),
 	};
@@ -137,9 +131,6 @@ function parseSource(value: unknown): RecordingSourceDescriptor | null {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return null;
 	const candidate = value as Record<string, unknown>;
 	if (
-		(candidate.platform !== "win32" &&
-			candidate.platform !== "darwin" &&
-			candidate.platform !== "linux") ||
 		(candidate.kind !== "screen" && candidate.kind !== "window") ||
 		typeof candidate.id !== "string" ||
 		candidate.id.length === 0 ||
@@ -174,7 +165,7 @@ function validateRecordingPatch(patch: Partial<RecordingPreferences>): void {
 	for (const [key, value] of Object.entries(patch)) {
 		if (!allowed.has(key)) throw new TypeError(`unknown recording preference: ${key}`);
 		if (value === undefined) continue;
-		if ((key.endsWith("Enabled") || key === "hideDesktopIcons") && typeof value !== "boolean") {
+		if (key.endsWith("Enabled") && typeof value !== "boolean") {
 			throw new TypeError(`${key} must be a boolean`);
 		}
 		if (
