@@ -474,8 +474,6 @@ impl Capture {
             // reallocating a plane vector on every frame.
             let nv12 = match importer.import(
                 &crate::dmabuf_import::DmabufFrame {
-                    width: desc.width,
-                    height: desc.height,
                     drm_fourcc: desc.drm_fourcc,
                     modifier: desc.modifier,
                     planes: &desc.planes,
@@ -635,6 +633,7 @@ impl Capture {
         self.audio.as_ref().map(AudioMix::dropped).unwrap_or_default()
     }
 
+    #[cfg(test)]
     pub fn is_paused(&self) -> bool {
         self.paused_at.is_some()
     }
@@ -780,7 +779,6 @@ mod tests {
             width,
             height,
             video_format: format,
-            pts_ns: -1,
             crop: shim::CropRect { x: 0, y: 0, width, height },
             has_crop: false,
             dmabuf: None,

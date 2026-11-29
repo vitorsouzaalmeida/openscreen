@@ -1,5 +1,9 @@
 //! Bindings libav* bruts, générés par bindgen sur les headers ffmpeg 8.x (voir build.rs).
 #![allow(non_upper_case_globals, non_camel_case_types, non_snake_case, dead_code)]
+// bindgen écrit les accesseurs de bitfields avec un `transmute` entre `u32` et `i32`, que
+// rustc signale depuis la 1.88, une fois par accesseur. Code généré : on l'autorise ici.
+// `unknown_lints` garde silencieux un rustc plus ancien, qui ne connaît pas ce lint.
+#![allow(unknown_lints, unnecessary_transmutes)]
 include!(concat!(env!("OUT_DIR"), "/ffi.rs"));
 
 // ---------------------------------------------------------------------------

@@ -2241,6 +2241,8 @@ unsafe fn render_thread(
 }
 
 /// Ce que la publication dans l'anneau partagé a fait de la frame composée.
+// Hors Windows il n'y a pas d'anneau : `publish_shared` ne rend que `Off`.
+#[cfg_attr(not(windows), allow(dead_code))]
 enum SharedPublish {
     /// Posée dans une case de l'anneau.
     Published,

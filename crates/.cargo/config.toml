@@ -45,4 +45,8 @@ rustflags = ["-C", "target-feature=+crt-static"]
 # par la CI macOS ou par le dev local) ou un répertoire attendu sous `thirdparty/`.
 # LIBCLANG_PATH est inutile sur macOS (clang est dans CommandLineTools), on ne le
 # pose donc pas.
-[target.'cfg(target_os = "macos")'.env]
+#
+# Il n'y a donc PAS de table macOS ici. Il y en avait une, vide :
+# `[target.'cfg(target_os = "macos")'.env]`. Cargo ne connaît pas cette clé (voir le
+# commentaire de `[env]` plus haut) et le disait à chaque build, sur les trois OS :
+# « unused key `env` in [target] config table ».

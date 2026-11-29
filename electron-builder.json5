@@ -207,6 +207,13 @@
       "rpm"
     ],
     "icon": "icons/icons/png",
+    // The .desktop file is named after package.json's `desktopName`, which is also what
+    // Electron takes its Wayland app_id and X11 WM_CLASS from, and what electron-builder
+    // writes as StartupWMClass: one name, so the desktop ties a running window to the
+    // launcher entry. `desktopName` only states Electron's default, `<name>.desktop`;
+    // without it electron-builder wrote StartupWMClass from productName ("Openscreen")
+    // instead, and warned on every Linux pack that the two may not match.
+    "syncDesktopName": true,
     "artifactName": "${productName}-Linux-${version}.${ext}",
     "maintainer": "Etienne Lescot <etiennelescot@gmail.com>",
     "category": "AudioVideo",

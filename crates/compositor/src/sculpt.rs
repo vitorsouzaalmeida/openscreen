@@ -28,6 +28,8 @@ const ZREF_HAND: f32 = 0.185;
 /// Le dessous de tous les modèles, dans le prototype.
 const Z_LOW: f32 = 0.05;
 /// Le côté d'un cube de Pixel Candy : seize lignes font un curseur haut de 1.
+/// Seuls les shaders s'en servent ; le test plus bas vérifie qu'ils en ont la même valeur.
+#[cfg(test)]
 const VOX: f32 = 0.0625;
 /// Le plus haut : les yeux de l'étoile de Star Sprout, sur la flèche comme sur la manchette.
 const Z_HIGH_ARROW: f32 = 0.31;

@@ -341,7 +341,6 @@ fn prefix_ffmpeg_symbols(ffi_path: &Path, prefix: &str) {
          lierait silencieusement au ffmpeg de Chromium."
     );
     std::fs::write(ffi_path, out).expect("réécriture ffi.rs");
-    println!("cargo:warning=ffmpeg: {renamed} symboles préfixés en `{prefix}`");
 }
 
 /// Les préfixes que ffmpeg expose : `av*` (avutil/avcodec/avformat + `avpriv_`),

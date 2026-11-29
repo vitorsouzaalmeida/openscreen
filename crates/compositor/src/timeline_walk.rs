@@ -17,7 +17,6 @@ use crate::compositor::Compositor;
 use crate::config::Cfg;
 use crate::cursor::CursorTrack;
 use crate::d3d::Gpu;
-use crate::ffi::AVFrame;
 use crate::frame_geometry::webcam_is_real;
 use crate::live::cursor_key;
 use crate::pipeline::{ClipSource, Decoder};

@@ -43,7 +43,7 @@ pub use crate::frame_geometry::{
     live_params_from_scene, webcam_shape_code, FIXTURE_FRAMES, LayerCB, LiveParams, OUT_H, OUT_W,
 };
 use crate::frame_geometry::{
-    cursor_glass_cb, cursor_model_cb, cursor_sprite_cb, cursor_sprite_dst, parse_hex, plan_cursor,
+    cursor_glass_cb, cursor_model_cb, cursor_sprite_cb, parse_hex, plan_cursor,
     plan_frame, tilted_screen_cb, CursorPlacement, CursorPlanInput, FrameGeometryInput,
     ShadowCaster, SpriteShape,
 };

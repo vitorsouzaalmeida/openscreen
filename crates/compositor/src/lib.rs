@@ -90,10 +90,9 @@ mod mac_frames;
 #[cfg(target_os = "macos")]
 use mac_frames as cpu_frames;
 
+// Linux : `pipeline_linux` nomme `linux_frames` directement, sans passer par l'alias.
 #[cfg(target_os = "linux")]
 mod linux_frames;
-#[cfg(target_os = "linux")]
-use linux_frames as cpu_frames;
 #[cfg(target_os = "linux")]
 mod linux_decode;
 
