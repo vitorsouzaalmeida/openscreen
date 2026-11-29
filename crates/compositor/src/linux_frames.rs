@@ -221,7 +221,7 @@ impl CpuFrames {
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
-        let mut chroma = |label| {
+        let chroma = |label| {
             self.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
                 size: wgpu::Extent3d {
@@ -324,12 +324,6 @@ impl CpuFrames {
         (*self.present).width = w;
         (*self.present).height = h;
         Ok(())
-    }
-
-    /// La frame de presentation courante (jamais nulle) — symetrie d'API avec
-    /// `mac_frames::CpuFrames::current`.
-    pub(crate) fn current(&self) -> *mut AVFrame {
-        self.present
     }
 }
 

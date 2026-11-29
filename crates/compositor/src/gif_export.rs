@@ -385,6 +385,8 @@ fn export_gif_inner(
 
 		let mut screen_decs: HashMap<String, Decoder> = HashMap::new();
 		let mut webcam_decs: HashMap<String, Decoder> = HashMap::new();
+		// `open_for_export` is an `unsafe fn` on Windows only.
+		#[allow(unused_unsafe)]
 		screen_decs.insert(clips[0].screen.clone(), unsafe {
 			Decoder::open_for_export(&clips[0].screen, gpu)?
 		});
@@ -1346,7 +1348,7 @@ fn map_to_indices_dithered(
 			let eg = cg - palette_rgb[best_idx * 3 + 1] as f32;
 			let eb = cb - palette_rgb[best_idx * 3 + 2] as f32;
 
-			let mut spread = |slot: &mut [f32], idx: usize, f: f32| {
+			let spread = |slot: &mut [f32], idx: usize, f: f32| {
 				slot[idx] += er * f;
 				slot[idx + 1] += eg * f;
 				slot[idx + 2] += eb * f;

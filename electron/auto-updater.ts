@@ -16,6 +16,7 @@ import { app } from "electron";
 import type { InstallChannel } from "./install-channel";
 import { ownsItsUpdates } from "./install-channel";
 import { requestMacMcpShutdown } from "./mcp/mac-update-shutdown";
+import { assertWindowsUpdateIdle, installWindowsUpdate } from "./windows-update";
 
 export type UpdateOutcome =
 	| { kind: "unsupported" }
@@ -142,7 +143,6 @@ export function isPerUserCopy(exePath: string, perUserLocation: string | null): 
 export async function installSelfUpdate(canInstall: () => boolean = () => true): Promise<void> {
 	const autoUpdater = await getUpdater();
 	if (process.platform === "win32") {
-		const { installWindowsUpdate, assertWindowsUpdateIdle } = await import("./windows-update");
 		// A concurrent check must not fall back to quitting while another UAC is pending.
 		assertWindowsUpdateIdle();
 		const installed = { HKLM: nsisInstallStatus("HKLM"), HKCU: nsisInstallStatus("HKCU") };

@@ -12,8 +12,10 @@
 //! l'autre au seek) et l'export (qui les rend dans l'ordre) d'accord.
 
 use crate::frame_geometry::FootageQuad;
+#[cfg(test)]
+use crate::scene::ShaderEffectTarget;
 use crate::scene::{
-    SceneShaderEffect, ShaderEffectTarget, ShaderKeyframe, ShaderParamDecl, ShaderParamType, ShaderParamValue,
+    SceneShaderEffect, ShaderKeyframe, ShaderParamDecl, ShaderParamType, ShaderParamValue,
 };
 use std::hash::{Hash, Hasher};
 

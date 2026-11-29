@@ -2061,7 +2061,7 @@ mod tests {
             // emprunterait `enc` en lecture pour toute la durée du drain, et
             // `send_rgba` en veut un emprunt mutable juste après.
             let ectx = enc.ctx;
-            let mut drain = |pkt: *mut AVPacket, out: &mut Encoded| loop {
+            let drain = |pkt: *mut AVPacket, out: &mut Encoded| loop {
                 let r = avcodec_receive_packet(ectx, pkt);
                 if r == AVERROR_EOF || r == AVERROR_EAGAIN {
                     return;

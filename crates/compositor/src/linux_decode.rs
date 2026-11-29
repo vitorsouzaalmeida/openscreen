@@ -28,10 +28,10 @@ use crate::ffi::{
     AVERROR_INVALIDDATA, AVSEEK_FLAG_BACKWARD,
 };
 
-/// `sn_fmt_stream` est défini dans `crates/compositor/shim.c` — bindgen ne le voit pas
-/// (shim.c est compilé séparément par `cc::Build`). On le déclare ici en `extern "C"`
-/// comme `pipeline.rs` le fait. La même convention apparaît à plusieurs endroits du
-/// crate pour tous les accesseurs du shim.
+// `sn_fmt_stream` est défini dans `crates/compositor/shim.c` — bindgen ne le voit pas
+// (shim.c est compilé séparément par `cc::Build`). On le déclare ici en `extern "C"`
+// comme `pipeline.rs` le fait. La même convention apparaît à plusieurs endroits du
+// crate pour tous les accesseurs du shim.
 extern "C" {
     fn sn_fmt_stream(s: *mut AVFormatContext, i: i32) -> *mut AVStream;
     fn sn_fmt_duration(s: *mut AVFormatContext) -> i64;
@@ -475,8 +475,8 @@ impl SwDecoder {
     /// au-delà. Renvoie un pointeur NUL si aucune frame n'a pu être décodée — le
     /// caller décide alors de rembobiner et de re-pomper.
     unsafe fn pump_to_target(&mut self, target_ts_seconds: f64) -> Result<*mut AVFrame> {
-        let mut pkt: *mut crate::ffi::AVPacket = ptr::null_mut();
-        let mut frame: *mut AVFrame = ptr::null_mut();
+        let mut pkt: *mut crate::ffi::AVPacket;
+        let mut frame: *mut AVFrame;
         let mut found: *mut AVFrame = ptr::null_mut();
         let mut invalid_skips = 0u32;
         'outer: loop {

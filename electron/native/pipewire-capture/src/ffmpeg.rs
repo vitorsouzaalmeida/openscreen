@@ -11,6 +11,10 @@
 //! by a test at the bottom of the file rather than trusted.
 
 #![allow(non_upper_case_globals, non_camel_case_types, non_snake_case, dead_code)]
+// bindgen writes its bitfield accessors with `transmute` between `u32` and `i32`, which
+// rustc 1.88 and later reports once per accessor. The code is generated, so it is allowed
+// here; `unknown_lints` keeps an older rustc, which has no such lint, quiet as well.
+#![allow(unknown_lints, unnecessary_transmutes)]
 
 include!(concat!(env!("OUT_DIR"), "/ffmpeg_sys.rs"));
 

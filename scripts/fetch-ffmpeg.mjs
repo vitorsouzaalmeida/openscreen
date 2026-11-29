@@ -327,7 +327,7 @@ function ffmpegSdkDest() {
  * from the same SHA-256- and LGPL-verified archive avoids a second download and
  * keeps the linked ffmpeg identical to the DLLs we ship.
  */
-function vendorFfmpegSdk(tmp, dest) {
+function vendorFfmpegSdk(tmp, dest, spec) {
 	// BtbN nests bin/ include/ lib/ under one versioned dir; find it by its headers.
 	const root = findDirContaining(tmp, "include");
 	if (!root) {
@@ -347,7 +347,35 @@ function vendorFfmpegSdk(tmp, dest) {
 	// which is exactly how this presented. Windows has no symlinks here, so the flag
 	// is a no-op there.
 	fs.cpSync(root, dest, { recursive: true, verbatimSymlinks: true });
+	// Last, so that a copy interrupted half-way is not taken for a vendored tree.
+	fs.writeFileSync(path.join(dest, SDK_PIN_FILE), sdkPinOf(spec));
 	console.log(`Vendored ffmpeg SDK (include/ + lib/) -> ${dest}`);
+}
+
+/**
+ * The file, at the root of a vendored SDK tree, that names the pinned archive the tree
+ * came out of.
+ *
+ * It is what lets a second run skip the download on Linux. Windows can tell from the
+ * DLLs in `binDir`, but on Linux this script puts nothing there (see fetchSharedDlls),
+ * and the tree's name, `ffmpeg-linux64-lgpl-shared`, says nothing about the build it
+ * holds. Without the file every `build:linux` fetched the same 54 MB again and wrote the
+ * headers anew, and since cargo compares their dates, the capture helper was compiled
+ * again on each run although nothing had changed.
+ *
+ * A tree with no such file, or with another pin's, is vendored again: that is how a
+ * re-pin reaches a machine that already has the previous build.
+ */
+const SDK_PIN_FILE = ".openscreen-ffmpeg-pin";
+
+const sdkPinOf = (spec) => `${RELEASE_TAG} ${spec.asset} ${spec.sha256}\n`;
+
+function sdkIsFromPin(dest, spec) {
+	try {
+		return fs.readFileSync(path.join(dest, SDK_PIN_FILE), "utf8") === sdkPinOf(spec);
+	} catch {
+		return false;
+	}
 }
 
 /** First directory at or under `dir` that has a child named `name`. */
@@ -443,8 +471,10 @@ async function fetchSharedDlls(tag, binDir) {
 			.filter((e) => e.isFile())
 			.map((e) => e.name),
 	);
+	// Off Windows nothing is vendored into binDir (see the runtime copies below), so
+	// there is nothing that could be missing from it: only the SDK decides.
 	const alreadyVendored =
-		process.platform === "win32" &&
+		process.platform !== "win32" ||
 		REQUIRED_SHARED_DLLS.every((lib) =>
 			[...vendoredFiles].some((f) => new RegExp(`^${lib}-\\d+\\.dll$`).test(f)),
 		);
@@ -452,10 +482,14 @@ async function fetchSharedDlls(tag, binDir) {
 	// DLLs but not the SDK must still re-download — otherwise we skip here and
 	// the compositor build fails afterwards on the missing FFMPEG_DIR.
 	const sdkDest = ffmpegSdkDest();
-	const sdkPresent = sdkDest == null || fs.existsSync(sdkDest);
+	const sdkPresent =
+		sdkDest == null ||
+		(process.platform === "win32" ? fs.existsSync(sdkDest) : sdkIsFromPin(sdkDest, spec));
 	if (alreadyVendored && sdkPresent && !process.argv.includes("--force")) {
 		console.log(
-			`\nShared ffmpeg libraries already present in ${binDir}. Use --force to re-vendor.`,
+			process.platform === "win32"
+				? `\nShared ffmpeg libraries already present in ${binDir}. Use --force to re-vendor.`
+				: `\nffmpeg SDK already vendored from ${spec.asset}\n  in ${sdkDest}. Use --force to re-vendor.`,
 		);
 		return;
 	}
@@ -521,7 +555,7 @@ async function fetchSharedDlls(tag, binDir) {
 			fs.copyFileSync(exe, path.join(binDir, "ffmpeg-shared.exe"));
 			console.log(`Vendored ${libs.length} shared librar(ies) + ffmpeg-shared.exe -> ${binDir}`);
 		}
-		if (sdkDest) vendorFfmpegSdk(tmp, sdkDest);
+		if (sdkDest) vendorFfmpegSdk(tmp, sdkDest, spec);
 		console.log("LGPL verified: safe to ship with an MIT app.");
 	} finally {
 		fs.rmSync(tmp, { recursive: true, force: true });
