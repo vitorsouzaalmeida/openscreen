@@ -307,11 +307,9 @@ describe("undo/redo", () => {
 });
 
 describe("the Edit menu's undo/redo route", () => {
-	// On macOS the native menu is the ONLY path Cmd+Z has to the renderer: AppKit
-	// matches the menu item's key equivalent before the key event reaches the web
-	// contents, so the keydown listener never runs. `electron/main.ts` therefore
-	// forwards `menu-undo` / `menu-redo` over IPC, and `NewEditorShell` wires them to
-	// these handlers. The Electron half is pinned in `electron/edit-menu.test.ts`.
+	// The menu's Undo and Redo items are not roles: `electron/main.ts` forwards
+	// `menu-undo` / `menu-redo` over IPC, and `NewEditorShell` wires them to these
+	// handlers. The Electron half is pinned in `electron/edit-menu.test.ts`.
 	beforeEach(() => {
 		useProjectStore.getState().clear();
 		clearHistory();
@@ -341,9 +339,8 @@ describe("the Edit menu's undo/redo route", () => {
 
 	it("keeps its hands off the document while a modal is open", () => {
 		// #434's bug, on the route this branch added. A modal's controls are buttons, so
-		// the text-field check waves them straight through -- and on macOS this menu route
-		// is the ONLY path Cmd+Z has, with no keydown handler upstream to stop it, so
-		// undo rewrote the document under an open Export / Edit clip / unsaved-changes
+		// the text-field check waves them straight through -- and this menu route has
+		// no keydown handler upstream to stop it, so undo rewrote the document under an open Export / Edit clip / unsaved-changes
 		// dialog. The `beforeEach` above empties `document.body`, which is exactly why the
 		// two tests either side of this one passed without a guard.
 		const persist = vi.fn();

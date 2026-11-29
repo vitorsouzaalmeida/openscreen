@@ -16,20 +16,15 @@ import { KEYTICK_PROVIDER, type KeytickAnswer, KeytickClient } from "./keytickCl
 const BEGIN_TIMEOUT_MS = 60_000;
 
 export interface KeySoundsStatus {
-	/** Key capture exists on this platform at all. */
-	supported: boolean;
 	/** The timing service is installed (its socket exists). */
 	installed: boolean;
 }
 
 export class KeySoundsRecording {
-	constructor(
-		private readonly client: KeytickClient = new KeytickClient(),
-		private readonly platform: NodeJS.Platform = process.platform,
-	) {}
+	constructor(private readonly client: KeytickClient = new KeytickClient()) {}
 
 	status(): KeySoundsStatus {
-		return { supported: this.platform === "linux", installed: this.client.isInstalled() };
+		return { installed: this.client.isInstalled() };
 	}
 
 	/**

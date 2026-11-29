@@ -4,7 +4,7 @@
 
 With the 3D option on, mode 15 ray-marches the arrow and hand of Studio Ink, Pop
 Coral, Pixel Candy, Star Sprout and Glass Lens as sculpted models: signed distance
-functions written in the compositor's three shaders (HLSL, Metal, WGSL), not a PNG
+functions written in the compositor's WGSL shader, not a PNG
 face or a height map. Prism Glow's arrow and hand are glass crystals: a triangle mesh
 traced on its drawing, ray-traced in a navy rim. `crates/compositor/src/sculpt.rs`
 names the ten models and holds their bounding boxes and hotspots. The scene names

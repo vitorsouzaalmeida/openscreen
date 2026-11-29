@@ -23,8 +23,8 @@ let
   ffmpegLgpl = ffmpeg-lgpl;
 
   # crates/compositor/build.rs wants a single tree holding both include/ and
-  # lib/, the shape of the vendored ffmpeg the Windows and Linux scripts
-  # download. nixpkgs splits ffmpeg across outputs, so join them back. Only the
+  # lib/, the shape of the vendored ffmpeg scripts/fetch-ffmpeg.mjs
+  # downloads. nixpkgs splits ffmpeg across outputs, so join them back. Only the
   # headers are taken from here; lib/ is replaced at build time by renamed
   # copies, for the reason spelled out on preBuild below.
   ffmpegTree = symlinkJoin {
@@ -41,7 +41,7 @@ rustPlatform.buildRustPackage {
 
   # cleanSource is not enough here: it filters .git and editor backups and
   # honours neither crates/.gitignore nor git tracking. On any machine that has
-  # run `npm run build:native:compositor` or `npm run fetch:ffmpeg`, that means
+  # run `npm run build:native:compositor:linux` or `npm run fetch:ffmpeg`, that means
   # the local `target/` and the ~160 MB vendored `thirdparty/` land in the store,
   # the src hash changes after every cargo invocation so nothing ever caches, and
   # installPhase's `find target` can match a stale libcompositor_view.so from
@@ -68,9 +68,6 @@ rustPlatform.buildRustPackage {
 
   nativeBuildInputs = [
     # Supplies libclang for bindgen, which build.rs uses to read ffmpeg headers.
-    # crates/.cargo/config.toml points LIBCLANG_PATH at a Windows install; that
-    # entry has no `force = true`, so the environment wins and this hook's value
-    # is what applies here.
     rustPlatform.bindgenHook
     # bindgen shells out to rustfmt and merely warns when it cannot find it.
     # That warning is load-bearing here: prefix_ffmpeg_symbols in
@@ -168,7 +165,7 @@ rustPlatform.buildRustPackage {
     "compositor-view-napi"
   ];
 
-  # The suite targets Windows; running it on this platform proves nothing.
+  # The crate's tests are not run in the sandbox.
   doCheck = false;
 
   installPhase = ''

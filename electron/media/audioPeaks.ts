@@ -49,20 +49,9 @@ const PEAK_BLOCKS_PER_SEC = 200;
  *  it is a wedged ffmpeg. ~30x the worst measured case. */
 const DECODE_TIMEOUT_MS = 60_000;
 
-/**
- * Where to find an ffmpeg that actually exists at runtime, in priority order.
- *
- * Note the Windows shape: `electron-builder.json5` deliberately excludes the
- * STATIC `ffmpeg.exe` (109 MB) from the installer, so resolving to it would
- * work in dev and fail in production — the exact class of bug that is invisible
- * until someone runs the packaged app. The SHARED build is 1 MB and links the
- * same `av*.dll` set the compositor already ships, so that is the one that gets
- * packaged (see the `filter` in electron-builder.json5) and the one preferred
- * here.
- */
+/** Where to find an ffmpeg that actually exists at runtime, in priority order. */
 export function ffmpegCandidates(here: string = process.cwd()): string[] {
-	const tag = `${process.platform}-${process.arch}`;
-	const exe = process.platform === "win32" ? "ffmpeg.exe" : "ffmpeg";
+	const tag = `linux-${process.arch}`;
 	const env = process.env.OPENSCREEN_FFMPEG_PATH?.trim();
 	const roots: string[] = [];
 	// `app` is absent when this module is imported by a test.
@@ -77,22 +66,9 @@ export function ffmpegCandidates(here: string = process.cwd()): string[] {
 	if (process.resourcesPath) roots.push(process.resourcesPath);
 	roots.push(here);
 
-	const names =
-		process.platform === "win32"
-			? [
-					// Staged flat by fetch-ffmpeg.mjs, beside the av*.dll set it links
-					// against — the only ffmpeg the Windows installer carries.
-					"ffmpeg-shared.exe",
-					// The unpacked vendor tree, present in a dev checkout that has not
-					// re-run the fetch script.
-					path.join("ffmpeg-n8.1.2-win64-lgpl-shared", "bin", exe),
-				]
-			: [exe];
 	return [
 		...(env ? [env] : []),
-		...roots.flatMap((root) =>
-			names.map((n) => path.join(root, "electron", "native", "bin", tag, n)),
-		),
+		...roots.map((root) => path.join(root, "electron", "native", "bin", tag, "ffmpeg")),
 	];
 }
 
@@ -102,7 +78,7 @@ let cachedFfmpeg: string | null | undefined;
  * Whether a candidate is something that can actually be run.
  *
  * EXISTENCE IS NOT ENOUGH, and the difference is not academic. `existsSync` was
- * the test here, and it answers true for a DIRECTORY: on a Linux dev machine
+ * the test here, and it answers true for a DIRECTORY: on a dev machine
  * `electron/native/bin/<tag>/ffmpeg` used to be a folder holding the capture
  * helper's shared libraries (`libavcodec.so.62` and friends) rather than the
  * binary, so resolution picked the folder, every later candidate was skipped,
@@ -120,9 +96,7 @@ let cachedFfmpeg: string | null | undefined;
  *
  * `X_OK` and not `X_OK | R_OK`: executing a binary needs the execute bit, not
  * the read bit, so an install shipped `--x` is legitimate and must not be
- * refused. On Windows `X_OK` is not enforced at all — there the `isFile` check
- * is the whole guard, which is enough for the failure this exists to stop,
- * since `ffmpegCandidates` only ever proposes `.exe` names of its own.
+ * refused.
  */
 function isExecutableFile(candidate: string): boolean {
 	try {

@@ -58,11 +58,10 @@ export function linuxCaptureBackend(
 }
 
 export async function linuxPortalOwnsSources(
-	platform: string,
 	helperPath: string | null,
 	environment: SessionEnvironment,
 ): Promise<boolean> {
-	if (platform !== "linux" || !helperPath) return false;
+	if (!helperPath) return false;
 	return (await linuxCaptureBackend(helperPath, environment)) === "pipewire";
 }
 

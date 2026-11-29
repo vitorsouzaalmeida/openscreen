@@ -12,8 +12,6 @@ import {
 	computeHudWindowSize,
 	HUD_BAR_BOTTOM,
 	HUD_EDGE_SLACK,
-	HUD_GROWTH_RESERVE,
-	HUD_MODAL_MAX_HEIGHT,
 	HUD_POPOVER_GAP,
 	HUD_POPOVER_MAX_HEIGHT,
 	HUD_POPOVER_MIN_HEIGHT,
@@ -24,175 +22,98 @@ import {
 	HUD_TOAST_WIDTH,
 	HUD_TOOLTIP_STACK_HEIGHT,
 	HUD_UNREPORTED_PANELS_ALLOWANCE,
-	hudGrowthReserve,
 } from "./hudGeometry";
 
 const SCREEN = 1080;
 
-function size(barWidth: number, barHeight: number, noticeHeight = 0, availableHeight = SCREEN) {
+/** The window LaunchWindow's measureHudSize asks for, with `open` the measured stack above
+ *  the bar (gap included). */
+function hudWindow(input: {
+	wayland: boolean;
+	barWidth: number;
+	barHeight: number;
+	availableHeight?: number;
+	open?: number;
+	toastsHeight?: number;
+}) {
+	const availableHeight = input.availableHeight ?? SCREEN;
+	const stack = computeHudLinuxStack({
+		wayland: input.wayland,
+		openStackHeight: input.open ?? 0,
+		toastsHeight: input.toastsHeight ?? 0,
+		reserveHeight:
+			HUD_POPOVER_GAP +
+			Math.max(
+				computeHudPopoverMaxHeight(input.barHeight, availableHeight),
+				computeHudModalMaxHeight(input.barHeight, availableHeight),
+			),
+	});
 	return computeHudWindowSize({
-		barWidth,
-		barHeight,
-		noticeHeight,
+		barWidth: input.barWidth,
+		barHeight: input.barHeight,
 		availableHeight,
-		// What LaunchWindow reserves: the tallest surface that can float above the
-		// bar, regardless of which one is currently open.
-		stackMaxHeight: Math.max(
-			computeHudPopoverMaxHeight(barHeight, availableHeight),
-			computeHudModalMaxHeight(barHeight, availableHeight),
-		),
+		...stack,
 	});
 }
 
-describe("hudGrowthReserve", () => {
-	it("keeps the hysteresis on the platforms whose HUD is click-through", () => {
-		expect(hudGrowthReserve("darwin")).toBe(HUD_GROWTH_RESERVE);
-		expect(hudGrowthReserve("win32")).toBe(HUD_GROWTH_RESERVE);
-	});
-
-	it("is zero on Linux, where reserve outside the content is a dead zone", () => {
-		// The Linux HUD is not click-through, so a transparent margin larger than the
-		// bar and its popover eats desktop clicks around the bar.
-		expect(hudGrowthReserve("linux")).toBe(0);
-	});
-});
-
 describe("computeHudWindowSize", () => {
-	it("grants the growth reserve on each axis by default", () => {
-		const { required, granted } = size(520, 48);
-		expect(granted.width).toBe(required.width + HUD_GROWTH_RESERVE * 2);
-		expect(granted.height).toBe(required.height + HUD_GROWTH_RESERVE);
-	});
-
-	it("hugs the required size when the reserve is zero", () => {
-		const { required, granted } = computeHudWindowSize({
-			barWidth: 520,
-			barHeight: 48,
-			noticeHeight: 0,
-			availableHeight: SCREEN,
-			stackMaxHeight: HUD_MODAL_MAX_HEIGHT,
-			growthReserve: 0,
-		});
-		expect(granted).toEqual(required);
-	});
-
 	it("counts a visible toast in the window height", () => {
-		const base = size(520, 48);
-		const withToast = computeHudWindowSize({
-			barWidth: 520,
-			barHeight: 48,
-			noticeHeight: 0,
-			availableHeight: SCREEN,
-			stackMaxHeight: HUD_MODAL_MAX_HEIGHT,
-			toastsHeight: 64,
-		});
-		// A toast floats above the whole stack, so it needs its own room above the
-		// reserve — on Linux, with no growth reserve, nothing else would cover it.
-		expect(withToast.required.height - base.required.height).toBe(HUD_STACK_GAP + 64);
-		expect(withToast.granted.height - base.granted.height).toBe(HUD_STACK_GAP + 64);
+		const input = { barWidth: 520, barHeight: 48, availableHeight: SCREEN, openStackHeight: 86 };
+		const base = computeHudWindowSize({ ...input, toastsHeight: 0 });
+		const withToast = computeHudWindowSize({ ...input, toastsHeight: 64 });
+		// A toast floats above the whole stack, so it needs its own room: nothing else
+		// would cover it.
+		expect(withToast.height - base.height).toBe(HUD_STACK_GAP + 64);
 	});
 
-	it("hugs the measured open stack instead of the reserved maximum", () => {
-		const { required } = computeHudWindowSize({
+	it("hugs the measured open stack", () => {
+		const { height } = computeHudWindowSize({
 			barWidth: 400,
 			barHeight: 56,
-			noticeHeight: 0,
 			availableHeight: SCREEN,
-			stackMaxHeight: HUD_MODAL_MAX_HEIGHT,
 			openStackHeight: 308,
-			growthReserve: 0,
+			toastsHeight: 0,
 		});
-		// No popover gap or panel reserve of its own: the measured height already
-		// includes the gap to the bar.
-		expect(required.height).toBe(HUD_BAR_BOTTOM + 56 + 308 + HUD_EDGE_SLACK);
+		// No popover gap of its own: the measured height already includes the gap to
+		// the bar.
+		expect(height).toBe(HUD_BAR_BOTTOM + 56 + 308 + HUD_EDGE_SLACK);
 	});
 
-	it("does not count a notice twice when the open stack is measured", () => {
-		const input = {
-			barWidth: 400,
-			barHeight: 56,
-			availableHeight: SCREEN,
-			stackMaxHeight: HUD_MODAL_MAX_HEIGHT,
-			openStackHeight: 56,
-		};
-		const withoutNotice = computeHudWindowSize({ ...input, noticeHeight: 0 });
-		const withNotice = computeHudWindowSize({ ...input, noticeHeight: 200 });
-		// The measured stack already contains the notice; adding noticeHeight as well
-		// would reserve it a second time.
-		expect(withNotice.required.height).toBe(withoutNotice.required.height);
-	});
-
-	it("reserves the popover's full height whether or not one is open", () => {
-		// The whole point of reserving: the window is already big enough for a
-		// popover before the first one is ever opened, so opening one can't resize
-		// (and therefore can't move or flicker) the overlay.
-		const { required } = size(520, 48);
-		expect(required.height).toBeGreaterThanOrEqual(
-			HUD_BAR_BOTTOM + 48 + HUD_POPOVER_GAP + HUD_POPOVER_MAX_HEIGHT,
-		);
-	});
-
-	it("reserves enough for the tallest surface, the device-settings panel", () => {
-		// The panel is taller than a popover. If the reserve only covered popovers,
-		// opening it would grow the window — and because the stack is bottom
-		// anchored, that shifts the content and shows up as position judder.
-		const { required } = size(520, 48);
-		expect(required.height).toBeGreaterThanOrEqual(
-			HUD_BAR_BOTTOM + 48 + HUD_POPOVER_GAP + HUD_MODAL_MAX_HEIGHT,
-		);
-	});
-
-	it("reserves room for the widest floating panel even when the bar is narrow", () => {
-		const { required } = size(48, 520);
-		expect(required.width).toBeGreaterThanOrEqual(HUD_STACK_WIDTH + HUD_EDGE_SLACK * 2);
-	});
-
-	it("absorbs bar growth without needing a bigger window", () => {
-		// Recording adds a timer and three aux buttons to the bar. That must fit in
-		// the already-granted window, otherwise every record start is a resize.
-		const idle = size(520, 48);
-		const recording = size(640, 48);
-		expect(recording.required.width).toBeLessThanOrEqual(idle.granted.width);
-		expect(recording.required.height).toBeLessThanOrEqual(idle.granted.height);
-	});
-
-	it("grows for a notice and shrinks back once it is gone", () => {
-		const withNotice = size(520, 48, 140);
-		const without = size(520, 48, 0);
-		expect(withNotice.required.height).toBeGreaterThan(without.required.height);
+	it("keeps room for the widest floating panel even when the bar is narrow", () => {
+		const { width } = hudWindow({ wayland: false, barWidth: 48, barHeight: 520 });
+		expect(width).toBe(HUD_STACK_WIDTH + HUD_EDGE_SLACK * 2);
 	});
 
 	it("never asks for more height than the display's work area", () => {
 		const shortScreen = 700;
-		const { required, granted } = size(48, 560, 0, shortScreen);
-		expect(required.height).toBeLessThanOrEqual(shortScreen);
-		expect(granted.height).toBeLessThanOrEqual(shortScreen);
+		for (const wayland of [false, true]) {
+			const { height } = hudWindow({
+				wayland,
+				barWidth: 48,
+				barHeight: 560,
+				availableHeight: shortScreen,
+				open: 400,
+			});
+			expect(height).toBeLessThanOrEqual(shortScreen);
+		}
 	});
 });
 
 describe("computeHudLinuxStack", () => {
-	// The Linux path of LaunchWindow's measureHudSize: a 567x56 bar on a 1080p GNOME display,
-	// with `open` the measured stack above the bar (gap included).
+	// A 567x56 bar on a 1080p GNOME display.
 	const BAR = { width: 567, height: 56 };
-	const available = computeHudAvailableHeight({ availHeight: SCREEN, height: SCREEN }, "linux");
+	const available = computeHudAvailableHeight({ availHeight: SCREEN, height: SCREEN });
 	const popoverMax = computeHudPopoverMaxHeight(BAR.height, available);
 	const modalMax = computeHudModalMaxHeight(BAR.height, available);
 	function linuxWindow(wayland: boolean, open: number, toastsHeight = 0) {
-		const stack = computeHudLinuxStack({
+		return hudWindow({
 			wayland,
-			openStackHeight: open,
-			toastsHeight,
-			reserveHeight: HUD_POPOVER_GAP + Math.max(popoverMax, modalMax),
-		});
-		return computeHudWindowSize({
 			barWidth: BAR.width,
 			barHeight: BAR.height,
-			noticeHeight: 0,
 			availableHeight: available,
-			stackMaxHeight: Math.max(popoverMax, modalMax),
-			growthReserve: 0,
-			...stack,
-		}).granted;
+			open,
+			toastsHeight,
+		});
 	}
 	const collapsed = 0;
 	const languageMenu = HUD_POPOVER_GAP + popoverMax;
@@ -251,48 +172,48 @@ describe("computeHudLinuxStack", () => {
 });
 
 describe("computeHudAvailableHeight", () => {
-	// GNOME 46 Wayland, 1920x1080 at 100 %: the vertical tray's window came out 1080 tall, the
-	// budget's ceiling, so Chromium's availHeight was the whole display, top bar and dock included.
+	// GNOME 46 Wayland, 1920x1080 at 100 %: Chromium's availHeight was the whole display, top
+	// bar and dock included.
 	const WAYLAND_1080P = { height: 1080, availHeight: 1080 };
 	const GNOME_TOP_BAR = 32;
 	// Ubuntu's dock at its largest icon size (64px), along the bottom edge.
 	const LARGEST_UBUNTU_DOCK = 80;
 
 	it("leaves room for the panels a Wayland session never reports", () => {
-		expect(computeHudAvailableHeight(WAYLAND_1080P, "linux")).toBe(
-			1080 - HUD_UNREPORTED_PANELS_ALLOWANCE,
-		);
+		expect(computeHudAvailableHeight(WAYLAND_1080P)).toBe(1080 - HUD_UNREPORTED_PANELS_ALLOWANCE);
 	});
 
 	it("trusts a work area the platform did report", () => {
 		// X11 publishes the panels (_NET_WORKAREA), so availHeight already leaves them out.
-		expect(computeHudAvailableHeight({ height: 1080, availHeight: 1048 }, "linux")).toBe(1048);
-		// A full-height work area on Windows is an auto-hidden taskbar, and macOS reports the
-		// menu bar and the Dock: neither is touched.
-		expect(computeHudAvailableHeight({ height: 1080, availHeight: 1080 }, "win32")).toBe(1080);
-		expect(computeHudAvailableHeight({ height: 1080, availHeight: 1055 }, "darwin")).toBe(1055);
+		expect(computeHudAvailableHeight({ height: 1080, availHeight: 1048 })).toBe(1048);
 	});
 
 	it("budgets a vertical tray on Wayland that fits between GNOME's top bar and its dock", () => {
-		// The vertical bar from the GNOME pass, 54x499. Budgeted on the reported 1080 it was
-		// granted the full 1080: taller than the room under the top bar, so its bottom
-		// controls stayed off screen wherever it was dragged.
-		expect(size(54, 499, 0, WAYLAND_1080P.availHeight).granted.height).toBe(1080);
+		// The vertical bar from the GNOME pass, 54x499. Budgeted on the reported 1080 its
+		// window was taller than the room under the top bar, so its bottom controls stayed
+		// off screen wherever it was dragged.
+		const room = 1080 - GNOME_TOP_BAR - LARGEST_UBUNTU_DOCK;
+		const tray = { wayland: true, barWidth: 54, barHeight: 499 };
+		expect(
+			hudWindow({ ...tray, availableHeight: WAYLAND_1080P.availHeight }).height,
+		).toBeGreaterThan(room);
 
-		const budget = computeHudAvailableHeight(WAYLAND_1080P, "linux");
-		const { required, granted } = size(54, 499, 0, budget);
-		expect(granted.height).toBeLessThanOrEqual(1080 - GNOME_TOP_BAR - LARGEST_UBUNTU_DOCK);
-		expect(required.height).toBeLessThanOrEqual(granted.height);
+		const budget = computeHudAvailableHeight(WAYLAND_1080P);
+		const { height } = hudWindow({ ...tray, availableHeight: budget });
+		expect(height).toBeLessThanOrEqual(room);
 		// Still room for the bar itself and a usable popover above it, and no internal scroll.
-		expect(granted.height).toBeGreaterThanOrEqual(
+		expect(height).toBeGreaterThanOrEqual(
 			HUD_BAR_BOTTOM + 499 + HUD_POPOVER_GAP + HUD_POPOVER_MAX_HEIGHT + HUD_EDGE_SLACK,
 		);
 		expect(computeHudBarMaxHeight(budget)).toBeGreaterThanOrEqual(499);
 	});
 
 	it("leaves the horizontal tray's window as it was", () => {
-		const budget = computeHudAvailableHeight(WAYLAND_1080P, "linux");
-		expect(size(528, 54, 0, budget)).toEqual(size(528, 54, 0, WAYLAND_1080P.availHeight));
+		const budget = computeHudAvailableHeight(WAYLAND_1080P);
+		const tray = { wayland: true, barWidth: 528, barHeight: 54 };
+		expect(hudWindow({ ...tray, availableHeight: budget })).toEqual(
+			hudWindow({ ...tray, availableHeight: WAYLAND_1080P.availHeight }),
+		);
 	});
 });
 

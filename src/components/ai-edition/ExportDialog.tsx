@@ -91,7 +91,7 @@ function formatHms(totalSeconds: number): string {
  *  a line. */
 /** The URL itself lives in electron/star-prompt.ts and is never sent from here: main opens the
  *  repo root for every surface that offers a star, so the app menu and this prompt cannot drift
- *  to different links — and a Store copy cannot be walked towards Releases or an .exe. */
+ *  to different links. */
 function openRepoPage(): void {
 	void window.electronAPI
 		?.openRepoPage?.()
@@ -176,9 +176,10 @@ export function ExportDialog({ open, onClose, document }: ExportDialogProps) {
 	const [progress, setProgress] = useState<ExportProgress | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const [savedPath, setSavedPath] = useState<string | null>(null);
-	// Null until the main process says this export is the one that earns the ask, and null again
-	// the moment the user answers. The renderer never sees the counters behind that decision.
-	const [starPrompt, setStarPrompt] = useState<{ store: boolean } | null>(null);
+	// False until the main process says this export is the one that earns the ask, and false
+	// again the moment the user answers. The renderer never sees the counters behind that
+	// decision.
+	const [starPrompt, setStarPrompt] = useState(false);
 	const activeExport = useRef<ActiveExport | null>(null);
 	const [cancelPending, setCancelPending] = useState(false);
 	const pickerGeneration = useRef(0);
@@ -287,7 +288,7 @@ export function ExportDialog({ open, onClose, document }: ExportDialogProps) {
 			// This component stays mounted across `open`, so an unanswered prompt would otherwise
 			// survive the close and reappear on a later export's done panel — a second ask, which
 			// is the one thing the whole feature is built to avoid.
-			setStarPrompt(null);
+			setStarPrompt(false);
 		}
 	}, [open]);
 
@@ -346,7 +347,7 @@ export function ExportDialog({ open, onClose, document }: ExportDialogProps) {
 		setProgress(null);
 		setSavedPath(null);
 		setCancelPending(false);
-		setStarPrompt(null);
+		setStarPrompt(false);
 
 		let pickedPath: string | undefined;
 		try {
@@ -472,7 +473,7 @@ export function ExportDialog({ open, onClose, document }: ExportDialogProps) {
 						// invalidates this answer, and an IPC round trip is long enough for either to
 						// have happened. Without it a late "yes" lands on a dialog that has moved on.
 						if (generation !== pickerGeneration.current) return;
-						if (result?.offer) setStarPrompt({ store: result.store });
+						if (result?.offer) setStarPrompt(true);
 					})
 					.catch((err) => console.warn("[export] star prompt check failed:", err));
 				toast.success(t("exportDialog.exportedVideo"), {
@@ -747,7 +748,7 @@ export function ExportDialog({ open, onClose, document }: ExportDialogProps) {
 					onAnswerStarPrompt={() => {
 						// Starring and declining are the same answer here: the ask is over. Cleared
 						// locally first so the block goes away on the click, not on the round trip.
-						setStarPrompt(null);
+						setStarPrompt(false);
 						void window.electronAPI
 							?.dismissStarPrompt?.()
 							.catch((err) => console.warn("[export] could not record the star answer:", err));
@@ -878,7 +879,7 @@ function ProgressBlock({
 	error: string | null;
 	pct: number;
 	savedPath: string | null;
-	starPrompt: { store: boolean } | null;
+	starPrompt: boolean;
 	onAnswerStarPrompt: () => void;
 }) {
 	const t = useScopedT("editor");
@@ -938,23 +939,6 @@ function ProgressBlock({
 								<Star size={14} />
 								{tCommon("actions.starOnGithub")}
 							</button>
-							{starPrompt.store ? (
-								// Deliberately NOT an answer: rating on the Store and starring the repo
-								// are different favours, and dismissing on the first would quietly cost
-								// the user the second.
-								<button
-									type="button"
-									data-testid="export-star-prompt-store"
-									className={`${styles.btn} ${styles.btnSecondary}`}
-									onClick={() => {
-										void window.electronAPI
-											?.openStoreReview?.()
-											.catch((err) => console.warn("[export] could not open the Store:", err));
-									}}
-								>
-									{t("exportDialog.rateOnStore")}
-								</button>
-							) : null}
 							<button
 								type="button"
 								data-testid="export-star-prompt-no"

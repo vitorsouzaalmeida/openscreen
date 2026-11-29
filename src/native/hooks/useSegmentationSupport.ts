@@ -51,9 +51,8 @@ export function useSegmentationSupport(): SegmentationSupport | null {
  * Fails closed on purpose. `null` (still probing) is not capability, and neither is
  * `"no-runtime"` / `"no-model"` / `"none"` — the whole point is that a control which cannot
  * do anything must not be offered. Showing it and having it do nothing is the failure this
- * replaces: the previous gate read `process.platform`, which hid the control on Linux builds
- * that could segment and showed it on Intel Macs, for which upstream publishes no ONNX
- * binary at all.
+ * replaces: the previous gate read the platform, which says nothing about whether the ONNX
+ * Runtime is there.
  */
 export function useCanSegmentCamera(): boolean {
 	return useSegmentationSupport() === "ready";

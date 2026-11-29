@@ -1,7 +1,7 @@
 # Preview
 
 The preview is the editor's frame-at-the-playhead surface. It is composited by the same
-Rust + Direct3D 11 native crate that drives MP4 export — `crates/compositor/` reached via the
+Rust native crate (wgpu over Vulkan) that drives MP4 export — `crates/compositor/` reached via the
 `compositor_view.node` napi-rs addon — and pulled into the renderer as an RGBA8
 bitmap that paints onto an HTML `<canvas>`. The DOM around the canvas hosts the
 interactive-only layers (zoom gimbal, annotation selection, PiP webcam drag) that
@@ -11,7 +11,7 @@ discipline across two.
 
 This document describes the live composition path. The export pipe
 ([architecture/export-pipeline.md](export-pipeline.md)) shares the same compositor
-and scene contract; the GPU-resident path it builds on is documented in
+and scene contract; the pipeline it builds on is documented in
 [architecture/native-compositor.md](native-compositor.md). Performance numbers
 (preview fluidity, bench methodology, the trade-offs that drove this design) live
 in [engineering/rendering-performance.md](../engineering/rendering-performance.md).
@@ -22,7 +22,7 @@ One compositor exists in the source tree, and it is the live one. A Pixi/WebGL
 single-canvas screen compositor was tried alongside it and removed once it was
 established that nothing mounted it.
 
-### Native D3D compositor overlay (live)
+### Native compositor overlay (live)
 
 Mounted as the first child of `.previewFrame` by
 [`NativeCompositorOverlay.tsx`](../../src/components/ai-edition/NativeCompositorOverlay.tsx).
@@ -63,20 +63,17 @@ no capability probe, no per-document switch. The compositing service loads
 and returns synthetic negative view ids whose `readFrame` always returns `null`, so
 the whole overlay stays inert. In that mode the renderer's own `<video>` element
 keeps playing (decode is the responsibility of the DOM, not the compositor), but
-nothing composites a frame — the canvas stays empty. The editor ships like this
-on platforms where the addon isn't built; the dev build brings the addon in.
+nothing composites a frame — the canvas stays empty. The editor runs like this
+in a checkout where the addon has not been built.
 
 The renderer→addon IPC goes through `native-bridge:invoke` with a single
 `compositor` domain
 ([`compositorViewClient.ts:24`](../../src/native/compositorViewClient.ts:24)). The
 service in the main process loads the addon from
-`electron/native/bin/<platform>-<arch>/compositor_view.node` (packaged) or
-`electron/native/compositor-view/build/compositor_view.node` (dev), with an
+`electron/native/bin/linux-<arch>/compositor_view.node`, with an
 `OPENSCREEN_COMPOSITOR_VIEW_NODE` env override for the standalone builds. The
-ffmpeg shared-DLL directory is prepended to `PATH` before the require so the
-addon's `LoadLibrary("avcodec-NN.dll")` resolves against the same pinned build the
-crate links against
-([`compositorViewService.ts:206`](../../electron/native-bridge/services/compositorViewService.ts:206)).
+ffmpeg libraries it links sit beside it and are found through its RUNPATH
+(see [native-compositor.md](native-compositor.md#build)).
 
 There is no fallback to a CPU/Canvas2D legacy compositor: before the native view
 ships a frame, only the wallpaper painted by CSS is visible, and the cursor / zoom
@@ -136,7 +133,7 @@ current editor settings to a `SceneDescription` JSON string. It resolves:
 The descriptor mirrors the Rust struct in
 [`crates/compositor/src/scene.rs`](../../crates/compositor/src/scene.rs); field rename is `camelCase`
 on both sides. The Rust consumer (`compositor.rs::compose_frame`,
-[`crates/compositor/src/compositor.rs:1421`](../../crates/compositor/src/compositor_windows.rs:1421)) reads
+[`crates/compositor/src/compositor_linux.rs`](../../crates/compositor/src/compositor_linux.rs)) reads
 the JSON per frame, derives the per-clip and per-frame values it needs (zoom
 state from `regions.rs::zoom_state_at`, camera-fullscreen progress from
 `regions.rs::camera_fullscreen_progress_at`, screen crop from
@@ -147,7 +144,7 @@ a region straddling a clip boundary emits one entry per covered clip via
 
 ## Frame delivery
 
-The native compositor runs *off-screen* (no OS window, no HWND ever crosses
+The native compositor runs *off-screen* (no OS window ever crosses
 IPC), and the renderer pulls composed frames out of it. The protocol is the load-bearing
 contract between the two:
 
@@ -190,8 +187,7 @@ The contract, with the invariant on the consumer side:
    the packet's declared `width`/`height`.
 5. **Pull loop cadence.** The loop runs on rAF but paces itself by the clock
    (`pullIntervalMs`), since the display sets the rAF rate and the recording the frame
-   rate. Shared-texture frames (below) are pulled every 8 ms while they keep coming;
-   read-back frames, and a view with nothing new, every 33 ms. Each read-back frame is a
+   rate. Frames, and a view with nothing new, are pulled every 33 ms. Each frame is a
    GPU readback, a structured clone across IPC and a canvas upload, and no pull starts
    while one is in flight: an 8 MB frame whose round trip takes 18-24 ms cannot reach
    60 fps however often it is asked for.
@@ -203,8 +199,8 @@ saved with the app's preferences (`previewFrameRate`, `previewResolution` in
 `userPreferences.ts`) and handed to the hook live by `previewPerformanceStore.ts`. Neither
 reaches the document, the scene or the export.
 
-- **Frame rate**: *Auto* is the cadence above. *60* pulls read-back frames every 8 ms
-  too, while they keep coming. *30* holds every transport to 33 ms. An idle view is
+- **Frame rate**: *Auto* is the cadence above. *60* pulls frames every 8 ms
+  while they keep coming. *30* holds the pull to 33 ms. An idle view is
   pulled every 33 ms whatever the choice, and no choice shows more frames than the
   recording has.
 - **Resolution**: *Full*, *75 %* or *50 %*. The hook multiplies the device-pixel rect it
@@ -217,36 +213,6 @@ The renderer-side wrapper mirrors this verbatim in the Electron main process
 ([`compositorViewService.ts`](../../electron/native-bridge/services/compositorViewService.ts)),
 so when the addon is absent the IPC layer returns `null` too — the renderer
 never has to special-case "addon missing".
-
-### Shared textures (Windows)
-
-On Windows' hardware backend the pixels never leave the GPU. Copying them through RAM
-was the preview's bottleneck, not the compositor: at the same ~57 composed frames per
-second, read-back reached the canvas at 20-26 fps and kept 54-57 % of the renderer's main
-thread busy (measurements in
-[engineering/rendering-performance.md](../engineering/rendering-performance.md#preview-transport--2026-10-02)).
-
-- **Native side.** The render thread copies each composed frame into one of four shared
-  D3D11 textures (`shared_frames.rs`, NT handles, no keyed mutex), waits for the GPU to
-  finish the copy, and publishes `{ gen, slot, handle }`. `SlotBook` tracks which slot
-  holds the ready frame and which ones Chromium still holds; a frame nobody took gives
-  its slot back. A held slot is never rewritten, since Chromium may still read it: when
-  every slot is held and one has waited 1 s for its release, the view falls back to
-  read-back.
-- **Main process.** `readFrame` takes the frame (`readSharedFrame`), imports it with
-  `sharedTexture.importSharedTexture`, sends it with `sharedTexture.sendSharedTexture` to
-  the frame that asked, drops its own reference and answers with a receipt
-  (`{ …meta, shared: true }`, no pixels). `allReferencesReleased` returns the slot
-  (`releaseSharedFrame(id, slot, gen)`) once Chromium is done with it in every process.
-- **Renderer.** The preload's `setSharedTextureReceiver` hands the frame to
-  `electronAPI.onCompositorFrame`, ahead of the receipt; the hook draws the `VideoFrame`
-  with `drawImage` and closes it. The pixels are byte-identical to read-back.
-- **Fallbacks, all to read-back.** Not Windows, the software backend, Chromium without GPU
-  compositing, or `OPENSCREEN_PREVIEW_READBACK=1` never enable it. A failed import or send
-  turns it off for the view, and so does a first frame that lands transparent (a texture
-  Chromium could not open, e.g. on another adapter): the composed frame is cleared opaque,
-  so a transparent pixel can only be that. The render thread republishes the current
-  frame on every switch, so the canvas never waits for something to move.
 
 ## Playback sync
 
@@ -287,11 +253,7 @@ a new clip). The mapping sits in
   decoded frames a second, at 4× 120. A clip without a camera used to decode its screen
   file a second time for a stand-in webcam decoder, halving that budget; the stand-in is
   now never stepped or sought, and compose takes the screen frame in its place
-  (`Player::webcam_frame` in `crates/compositor/src/live.rs`). On an M1, 4K at 2× went from
-  1.2 s of source behind on average in the editor to no lag the counter could measure, and
-  from 8 to 57 frames published a second in the bench.
-  `cargo run --release --example live_free_run_bench_macos -- <file> <speed>` replays the
-  loop and prints the lag.
+  (`Player::webcam_frame` in `crates/compositor/src/live.rs`).
 
 The overlay's rect is kept aligned with the DOM via the same primitives used
 elsewhere in the renderer:
@@ -391,17 +353,16 @@ was thrown away.
   path and not for the live view. Editing playback is therefore silent against
   the exported file; users hear audio only when the export runs. There is no
   flag in this branch that re-routes live audio.
-- **Speeds the decoder cannot follow fall behind.** VideoToolbox decodes 4K at about 97
-  frames a second on an M1, short of the 120 a 30 fps source needs at 4×. The render thread
+- **Speeds the decoder cannot follow fall behind.** A 30 fps source needs 120 decoded
+  frames a second at 4×, and software decode does not always deliver them. The render thread
   caps a tick at `max_steps` frames and counts at most 0.1 s of clock per tick, so the view
   loses time and the drift watch re-anchors it every 500 ms; skipping ahead to a keyframe
   instead is not implemented.
 - **Drift under 150 ms is left alone.** The view and the app's clock run independently
   inside the drift watch's tolerance, and a correction is a seek, not a change of pace: a
   view drifting slowly is re-anchored with a visible step rather than eased back.
-- **Shared textures are Windows-only.** macOS (an `IOSurface`-backed Metal texture) and
-  Linux (a dmabuf exported from Vulkan) still read back: `sharedTexture` imports both, the
-  native halves are not written.
+- **Frames reach the canvas by read-back.** A zero-copy transport, a dmabuf exported from
+  Vulkan and imported with Electron's `sharedTexture`, is not written.
 - **Add-on absent = blank frame.** When `compositor_view.node` is missing
   (development with the addon not yet built, or a packaged build for an
   unsupported architecture) the overlay renders no pixels: only the DOM/CSS
@@ -435,7 +396,7 @@ sequenceDiagram
     Svc->>Addon: setRect(id, rect)
     Addon-->>Svc: ok
 
-    Note over Addon,Canvas: compositing thread runs off-screen<br/>(D3D11VA decode → compositor → RGBA8 staging)
+    Note over Addon,Canvas: compositing thread runs off-screen<br/>(decode → compositor → RGBA8 read-back)
 
     loop every 33 ms, or 8 ms (see Pull loop cadence)
         Hook->>IPC: readFrame(viewId, lastGen)

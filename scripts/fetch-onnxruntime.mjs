@@ -1,5 +1,5 @@
 // Provisions the ONNX Runtime shared library into
-// electron/native/bin/<platform>-<arch>/, next to the compositor addon and the
+// electron/native/bin/linux-<arch>/, next to the compositor addon and the
 // ffmpeg libraries. That directory is gitignored and shipped by electron-builder's
 // extraResources, so this runs at build time rather than committing a 15-38 MB binary.
 //
@@ -18,11 +18,9 @@
 // must satisfy that, and scripts/fetch-onnxruntime.test.mjs cross-checks the two so
 // a bump on either side cannot land alone.
 //
-// SUPPLY CHAIN. This binary is signed and shipped to every user, so nothing floats:
-//   - Pinned to an immutable release tag, never `latest`.
-//   - SHA-256 verified before the archive is opened. The digests below are the ones
-//     GitHub publishes per asset (`digest` in the releases API), independently
-//     re-verified by downloading and hashing.
+// SUPPLY CHAIN. This binary is shipped to every user, so nothing floats:
+//   - Pinned to an immutable NuGet version, never `latest`.
+//   - SHA-256 verified before the archive is opened.
 //   - Only the plain CPU assets. The `gpu_cuda*` variants are 200-320 MB and pull
 //     NVIDIA runtime dependencies we neither need nor may redistribute; the measured
 //     decision to use the CPU EP is in
@@ -43,172 +41,55 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(__dirname, "..");
 
 /**
- * The pinned release. Asset names are DERIVED from it rather than written out per
- * entry, which is deliberate: fetch-ffmpeg.mjs keeps full asset strings and grew a
- * test because a re-pin moved some and not others. Templating removes that failure
- * mode by construction. The digests still have to move by hand — but a stale one
+ * The pinned release. Bump it together with every sha256 below — a stale digest
  * fails loudly on the SHA-256 check before anything is extracted, which is the safe
  * direction to fail in.
  */
 const VERSION = "1.27.1";
 
 /**
- * The upstream commit `v${VERSION}` pointed at when it was reviewed.
- *
- * `v1.27.1` is a LIGHTWEIGHT tag — it points straight at a commit and can be moved by
- * anyone with push rights upstream. Nothing here fetches source at install time, so this
- * does not affect `npm run fetch:onnxruntime`; it records which commit the macOS library
- * pinned below was built from, so that a rebuild starts from the same source rather than
- * from "whatever that tag meant that morning".
- */
-const SOURCE_COMMIT = "df2ba1cf8108aa63627cf4cdf8f807880b938616";
-const BASE = `https://github.com/microsoft/onnxruntime/releases/download/v${VERSION}`;
-
-/**
- * Microsoft's own NuGet package of the same release, for every target it covers.
+ * Microsoft's own NuGet package of the release, for every target it covers.
  *
  * github.com/microsoft/onnxruntime and its release assets have returned 404 since
- * 2026-11-17, which failed every CI run at "Stage ONNX Runtime". The NuGet package is
- * the same release, Microsoft-signed, and a NuGet version is immutable: once
- * published, its bytes cannot be replaced, so the SHA-256 pin holds as it did for the
- * GitHub assets. One package carries every runtime, so each entry names its member by
- * path: `onnxruntime.dll` exists once per Windows arch inside it.
+ * 2026-11-17. The NuGet package is the same release, Microsoft-signed, and a NuGet
+ * version is immutable: once published, its bytes cannot be replaced, so the SHA-256
+ * pin holds. One package carries every runtime, so each entry names its member by
+ * path, and both entries pin the same archive digest.
  */
 const NUGET = `https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/${VERSION}/microsoft.ml.onnxruntime.${VERSION}.nupkg`;
 
-/**
- * Where a target's archive is fetched from. Upstream unless the entry overrides it.
- *
- * The override exists for one reason, and it is not preference: **no published ONNX
- * Runtime has ever satisfied this app's macOS floor.** Every release from 1.24 on is
- * built for macOS 14, and every release before it for at least 13.3, while
- * `electron-builder.json5` declares 13.0 and `before-pack.cjs` refuses anything above
- * the floor — correctly, since the deployment target decides which symbols the linker
- * resolves against the OS instead of emitting locally (#515). So `npm run build:mac`
- * cannot package a macOS bundle at all with the upstream artifact.
- *
- * The `PINNED` entry here is a build of that commit with the floor pinned, made by
- * the upstream project. Everything else about this file is
- * unchanged: an immutable URL, and a SHA-256 verified before the archive is opened.
- * What moves is who built the bytes, not how much they are trusted.
- */
-const baseUrlFor = (spec) => spec.baseUrl ?? BASE;
+/** The exact name `ortLibName()` looks for in compositorViewService.ts. */
+const LIB_NAME = "libonnxruntime.so";
 
-/**
- * Per-target: the upstream artifact slug, its digest, and the library to lift out.
- *
- * `out` is not cosmetic — it is the exact name `ortLibName()` looks for in
- * compositorViewService.ts. `member` is the file inside the archive. In a tgz it is
- * the VERSIONED real file rather than the unversioned symlink beside it: tar restores
- * that symlink as a symlink, and a dangling one in the packaged app would resolve to
- * nothing. The NuGet package is a zip, which holds no symlinks.
- *
- * darwin-x64 is absent and cannot be added: Microsoft publishes no `osx-x86_64`
- * (or universal) asset for any release from 1.27 on — arm64 is the only macOS
- * target. Building it from source is the only way to change that, and it is not
- * worth an ffmpeg-macos-sized build script for a shrinking platform when the
- * fallback is "the effect is off". See the darwin-x64 branch in main().
- */
+/** Per-target: the upstream runtime slug, the archive's digest, and the library to lift out. */
 const PINNED = {
-	"win32-x64": {
-		slug: "win-x64",
-		ext: "zip",
-		sha256: "9359e46eba4482ded00e678c98f22b68f51bb411d7934f5516d64050edfa3383",
-		member: "runtimes/win-x64/native/onnxruntime.dll",
-		url: NUGET,
-		out: "onnxruntime.dll",
-	},
-	"win32-arm64": {
-		slug: "win-arm64",
-		ext: "zip",
-		sha256: "9359e46eba4482ded00e678c98f22b68f51bb411d7934f5516d64050edfa3383",
-		member: "runtimes/win-arm64/native/onnxruntime.dll",
-		url: NUGET,
-		out: "onnxruntime.dll",
-	},
-	// The one target that does NOT come from upstream, and it is not a preference.
-	// Microsoft's `onnxruntime-osx-arm64-1.27.1.tgz` is built for macOS 14, this app
-	// declares a 13.0 floor, and `before-pack.cjs` refuses a payload demanding more —
-	// correctly, since the deployment target decides which symbols the linker resolves
-	// against the OS rather than emitting locally (#515). So `npm run build:mac` could
-	// not package at all. No published release fixes that: every one from 1.24 on is
-	// `minos 14.0`, and every one before it is at least 13.3.
-	//
-	// This one was built by the upstream project's GitHub Actions from the
-	// commit above, with the deployment target pinned, and published under a
-	// `v0.0.0-*` tag — the marker this repo already uses for a binary that needs a
-	// permanent URL but is not a product version. Its provenance is attested:
-	//
-	//     gh attestation verify onnxruntime-osx-arm64-1.27.1.tgz --repo getopenscreen/openscreen
-	//
-	// Everything else about it is unchanged: immutable URL, SHA-256 verified before
-	// the archive is opened. What moved is who built the bytes, not how far they are
-	// trusted.
-	"darwin-arm64": {
-		slug: "osx-arm64",
-		ext: "tgz",
-		sha256: "b8b7e62786eea42fc867bdbc2d3f573655a4b0e602c6938c4cea151a9ef71623",
-		member: `libonnxruntime.${VERSION}.dylib`,
-		out: "libonnxruntime.dylib",
-		baseUrl:
-			"https://github.com/getopenscreen/openscreen/releases/download/v0.0.0-onnxruntime-1.27.1",
-	},
-	// Linux is wired into `build:linux` since its back-end gained the capture half
-	// (`capture_webcam_rgb` + `set_webcam_mask` in `compositor_linux.rs`). Until
-	// then this entry existed but was deliberately unused: the back-end carried the
-	// segmentation SHADER only, so `fx.z` never left 0 and the library would have
-	// been 23 MB of installer for a code path that could not run.
-	// See technical-documentation/engineering/webcam-segmentation-backend-port.md.
 	"linux-x64": {
 		slug: "linux-x64",
-		ext: "zip",
 		sha256: "9359e46eba4482ded00e678c98f22b68f51bb411d7934f5516d64050edfa3383",
 		member: "runtimes/linux-x64/native/libonnxruntime.so",
-		url: NUGET,
-		out: "libonnxruntime.so",
 	},
 	"linux-arm64": {
 		slug: "linux-aarch64",
-		ext: "zip",
 		sha256: "9359e46eba4482ded00e678c98f22b68f51bb411d7934f5516d64050edfa3383",
 		member: "runtimes/linux-arm64/native/libonnxruntime.so",
-		url: NUGET,
-		out: "libonnxruntime.so",
 	},
 };
 
-const assetName = (spec) => `onnxruntime-${spec.slug}-${VERSION}.${spec.ext}`;
+const assetName = (spec) => `onnxruntime-${spec.slug}-${VERSION}.zip`;
 
-/** Magic bytes the vendored library must start with, per target platform. */
-const MAGIC = {
-	win32: { bytes: [0x4d, 0x5a], name: "PE (MZ)" }, //             .dll
-	darwin: { bytes: [0xcf, 0xfa, 0xed, 0xfe], name: "Mach-O 64" }, // .dylib
-	linux: { bytes: [0x7f, 0x45, 0x4c, 0x46], name: "ELF" }, //        .so
-};
+/** Magic bytes the vendored library must start with. */
+const ELF_MAGIC = [0x7f, 0x45, 0x4c, 0x46];
 
 function run(cmd, args, opts = {}) {
 	return spawnSync(cmd, args, { stdio: "inherit", ...opts });
 }
 
-function tarBin() {
-	if (process.platform !== "win32") return "tar";
-	const sys32 = path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe");
-	return fs.existsSync(sys32) ? sys32 : "tar";
-}
-
+/** The NuGet package is a zip, which GNU tar does not read. */
 function extract(archive, destDir) {
 	fs.mkdirSync(destDir, { recursive: true });
-	// Run from destDir with a bare filename: given an absolute Windows path, tar
-	// reads "C:\..." as host:path and tries to resolve a host called C.
-	// Windows' tar is bsdtar and reads zip; GNU tar on Linux does not.
-	const isZip = archive.endsWith(".zip");
-	const [cmd, args] =
-		isZip && process.platform !== "win32"
-			? ["unzip", ["-q"]]
-			: [tarBin(), [isZip ? "-xf" : "-xzf"]];
-	const r = run(cmd, [...args, path.basename(archive)], { cwd: destDir });
-	if (r.error) throw new Error(`${cmd} could not start: ${r.error.message}`);
-	if (r.status !== 0) throw new Error(`${cmd} failed to extract ${path.basename(archive)}`);
+	const r = run("unzip", ["-q", path.basename(archive)], { cwd: destDir });
+	if (r.error) throw new Error(`unzip could not start: ${r.error.message}`);
+	if (r.status !== 0) throw new Error(`unzip failed to extract ${path.basename(archive)}`);
 }
 
 /** Depth-first search for a file by exact basename. */
@@ -234,11 +115,11 @@ function find(dir, name) {
  * provider stub, and the failure surfaces as "the effect does nothing" months later).
  *
  *   1. the archive's LICENSE really is MIT — asset names are not evidence;
- *   2. the library is a binary of the expected format for the target platform;
+ *   2. the library is an ELF binary;
  *   3. it carries the pinned version string, which is what `GetVersionString()`
  *      returns and what `ort` compares against its `api-NN` floor.
  */
-function verify(libPath, licensePath, targetPlatform) {
+function verify(libPath, licensePath) {
 	const license = fs.readFileSync(licensePath, "utf8");
 	if (!/^MIT License/m.test(license)) {
 		throw new Error(
@@ -249,11 +130,10 @@ function verify(libPath, licensePath, targetPlatform) {
 	}
 
 	const buf = fs.readFileSync(libPath);
-	const magic = MAGIC[targetPlatform];
-	if (!magic.bytes.every((b, i) => buf[i] === b)) {
+	if (!ELF_MAGIC.every((b, i) => buf[i] === b)) {
 		const got = [...buf.subarray(0, 4)].map((b) => b.toString(16).padStart(2, "0")).join(" ");
 		throw new Error(
-			`${path.basename(libPath)} is not a ${magic.name} binary (starts with ${got}).\n` +
+			`${path.basename(libPath)} is not an ELF binary (starts with ${got}).\n` +
 				"The archive layout probably changed under the pin — check `member`.",
 		);
 	}
@@ -266,14 +146,14 @@ function verify(libPath, licensePath, targetPlatform) {
 		);
 	}
 
-	return `MIT ONNX Runtime ${VERSION}, ${magic.name}, ${(buf.length / 1048576).toFixed(1)} MB`;
+	return `MIT ONNX Runtime ${VERSION}, ELF, ${(buf.length / 1048576).toFixed(1)} MB`;
 }
 
 async function download(spec) {
 	const asset = assetName(spec);
 	const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "openscreen-ort-"));
 	console.log(`Downloading ${asset}\n  from v${VERSION}`);
-	const res = await fetch(spec.url ?? `${baseUrlFor(spec)}/${asset}`);
+	const res = await fetch(NUGET);
 	if (!res.ok) throw new Error(`Download failed: ${res.status} ${res.statusText}`);
 	const bytes = Buffer.from(await res.arrayBuffer());
 
@@ -303,15 +183,14 @@ async function download(spec) {
 /**
  * Where the fast path learns WHICH archive a staged library came from.
  *
- * The version string cannot tell two builds of one release apart, and on darwin-arm64
- * that is the whole difference: Microsoft's osx-arm64 1.27.1 and the floor-pinned one
- * built here both carry `\01.27.1\0`, but only the second passes before-pack.cjs's
- * macOS floor. A checkout that staged the upstream library kept hearing "Already
- * present" and then failed to package. `spec.sha256` is the ARCHIVE's digest, so the
- * staged file cannot be compared to it directly — this record ties the two together.
+ * The version string cannot tell two builds of one release apart: a library from
+ * another archive of the same version carries the same `\01.27.1\0`, and a checkout
+ * that staged it would keep hearing "Already present". `spec.sha256` is the ARCHIVE's
+ * digest, so the staged file cannot be compared to it directly — this record ties the
+ * two together.
  *
- * Beside the per-target directories rather than inside them: every `extraResources`
- * filter in electron-builder.json5 ships the contents of `<platform>-<arch>/` only.
+ * Beside the per-target directories rather than inside them: the `extraResources`
+ * filter in electron-builder.json5 ships the contents of `linux-<arch>/` only.
  */
 export const stampPathFor = (tag) =>
 	path.join(ROOT, "electron", "native", "bin", `.onnxruntime-${tag}.json`);
@@ -338,26 +217,10 @@ export function stagedMismatch(dest, stamp, spec) {
 }
 
 async function main() {
-	// `--target` exists for CI, which provisions for the runner it is on; without it
-	// the host is the target, which is what every local build wants.
+	// `--target` provisions for another arch; without it the host is the target, which
+	// is what every local build wants.
 	const targetArg = process.argv.find((a) => a.startsWith("--target="));
-	const tag = targetArg
-		? targetArg.slice("--target=".length)
-		: `${process.platform}-${process.arch}`;
-	const [targetPlatform] = tag.split("-");
-
-	// Not an error, and deliberately exit 0: `build:mac` runs on an Intel runner for
-	// the x64 DMG, and there is no upstream library to give it. Failing here would
-	// break a release build over a feature that is designed to be absent gracefully.
-	if (tag === "darwin-x64") {
-		console.log(
-			"ONNX Runtime is not provisioned for darwin-x64: Microsoft publishes no\n" +
-				"osx-x86_64 (or universal) asset for 1.27 or later — arm64 is the only macOS\n" +
-				"target. The webcam background effects are therefore OFF on Intel Macs; the\n" +
-				"compositor logs one line and draws the camera unsegmented. Nothing else changes.",
-		);
-		return;
-	}
+	const tag = targetArg ? targetArg.slice("--target=".length) : `linux-${process.arch}`;
 
 	const spec = PINNED[tag];
 	if (!spec) {
@@ -366,12 +229,9 @@ async function main() {
 		);
 		return;
 	}
-	if (!MAGIC[targetPlatform]) {
-		throw new Error(`Unknown target platform in --target=${tag}`);
-	}
 
 	const binDir = path.join(ROOT, "electron", "native", "bin", tag);
-	const dest = path.join(binDir, spec.out);
+	const dest = path.join(binDir, LIB_NAME);
 
 	const stamp = stampPathFor(tag);
 
@@ -395,31 +255,22 @@ async function main() {
 
 	const tmp = await download(spec);
 	try {
-		// A path names the one member of a multi-runtime archive; a bare name is searched.
-		const lib = spec.member.includes("/") ? path.join(tmp, spec.member) : find(tmp, spec.member);
-		if (!lib || !fs.existsSync(lib))
-			throw new Error(`${spec.member} not found inside ${assetName(spec)}`);
+		const lib = path.join(tmp, spec.member);
+		if (!fs.existsSync(lib)) throw new Error(`${spec.member} not found inside ${assetName(spec)}`);
 		const license = find(tmp, "LICENSE");
 		if (!license) throw new Error(`LICENSE not found inside ${assetName(spec)}`);
 
 		// Verify BEFORE vendoring: nothing unchecked reaches electron/native/bin,
 		// where the packager would happily ship it.
 		console.log("Verifying...");
-		const banner = verify(lib, license, targetPlatform);
+		const banner = verify(lib, license);
 
 		fs.mkdirSync(binDir, { recursive: true });
 		fs.copyFileSync(lib, dest);
-		if (targetPlatform !== "win32") fs.chmodSync(dest, 0o755);
+		fs.chmodSync(dest, 0o755);
 		writeStamp(dest, stamp, spec);
 
 		console.log(`  ${banner}`);
-		// Où que viennent les octets, dire de quelle source ils sortent. Pour un artefact
-		// amont c'est le tag ; pour un que nous avons construit (`baseUrl`), c'est le commit
-		// que le workflow a compilé, et c'est la seule chose qui rend le binaire traçable
-		// une fois qu'il ne porte plus le nom de Microsoft.
-		if (spec.baseUrl) {
-			console.log(`  built here from microsoft/onnxruntime@${SOURCE_COMMIT}`);
-		}
 		console.log(`\nVendored -> ${dest}`);
 	} finally {
 		fs.rmSync(tmp, { recursive: true, force: true });

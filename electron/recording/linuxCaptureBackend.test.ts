@@ -41,14 +41,13 @@ describe("Linux capture backend", () => {
 		]) {
 			expect(isX11Session(environment)).toBe(false);
 			await expect(linuxCaptureBackend("/helper", environment, probe)).resolves.toBe("pipewire");
-			await expect(linuxPortalOwnsSources("linux", "/helper", environment)).resolves.toBe(true);
+			await expect(linuxPortalOwnsSources("/helper", environment)).resolves.toBe(true);
 		}
 		expect(probe).not.toHaveBeenCalled();
 	});
-	it("does not report a native portal without a helper or off Linux", async () => {
+	it("does not report a native portal without a helper", async () => {
 		const environment = { XDG_SESSION_TYPE: "wayland" };
-		await expect(linuxPortalOwnsSources("linux", null, environment)).resolves.toBe(false);
-		await expect(linuxPortalOwnsSources("darwin", "/helper", environment)).resolves.toBe(false);
+		await expect(linuxPortalOwnsSources(null, environment)).resolves.toBe(false);
 	});
 	it("reads the backend from the helper's ready event", () => {
 		expect(backendFromProbe('{"event":"ready","backend":"x11"}\n')).toBe("x11");

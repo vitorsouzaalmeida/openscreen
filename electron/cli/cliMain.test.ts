@@ -13,15 +13,9 @@ import { runCli } from "./cliMain";
 const mocks = vi.hoisted(() => ({
 	userData: "",
 	isPackaged: false,
-	channel: "nsis",
-	serve: vi.fn(async (_options: { updateNotice?: string; onClose: () => void }) => ({
-		isBusy: (): boolean => mocks.mediaBusy,
-	})),
-	mediaBusy: false,
+	channel: "appimage",
+	serve: vi.fn(async (_options: { updateNotice?: string; onClose: () => void }) => undefined),
 	netFetch: vi.fn(),
-	watchUpdate: vi.fn((_identity: { executablePath: string; version: string }, _close: () => void) =>
-		vi.fn(),
-	),
 	shutdownStt: vi.fn(async () => undefined),
 }));
 
@@ -39,7 +33,6 @@ vi.mock("electron", () => ({
 	},
 	BrowserWindow: class {},
 	ipcMain: { handle: vi.fn() },
-	Menu: { setApplicationMenu: vi.fn(), buildFromTemplate: vi.fn() },
 	net: { fetch: mocks.netFetch },
 	session: {
 		defaultSession: {
@@ -48,7 +41,6 @@ vi.mock("electron", () => ({
 			setDisplayMediaRequestHandler: vi.fn(),
 		},
 	},
-	systemPreferences: {},
 }));
 // The real `ownsItsUpdates`, so the notice tests follow the channel rule rather than a copy of it.
 vi.mock("../install-channel", async (importOriginal) => ({
@@ -61,7 +53,6 @@ vi.mock("../ipc/handlers", () => ({
 }));
 vi.mock("../mcp/hidden-video", () => ({ openVideoInHiddenWindow: vi.fn() }));
 vi.mock("../mcp/stdio-server", () => ({ serveMcpOverStdio: mocks.serve }));
-vi.mock("../mcp/mac-update-shutdown", () => ({ watchForMacMcpShutdown: mocks.watchUpdate }));
 vi.mock("../stt", () => ({ registerSttIpc: vi.fn(), shutdownStt: mocks.shutdownStt }));
 vi.mock("../windows", () => ({ createRunnerWindow: vi.fn() }));
 vi.mock("./runnerHost", () => ({ createRunnerHost: () => ({}) }));
@@ -78,10 +69,8 @@ beforeEach(() => {
 	);
 	mocks.userData = mkdtempSync(path.join(os.tmpdir(), "cli-usage-ping-"));
 	mocks.isPackaged = false;
-	mocks.channel = "nsis";
+	mocks.channel = "appimage";
 	mocks.serve.mockClear();
-	mocks.mediaBusy = false;
-	mocks.watchUpdate.mockClear();
 	mocks.shutdownStt.mockClear();
 	vi.mocked(app.exit).mockClear();
 	mocks.netFetch.mockReset();
@@ -89,8 +78,6 @@ beforeEach(() => {
 	vi.stubGlobal("fetch", fetchMock);
 	vi.stubEnv("DO_NOT_TRACK", "");
 	vi.stubEnv("CI", "");
-	// The darwin branch touches the dock and menu, which this test is not about.
-	vi.spyOn(process, "platform", "get").mockReturnValue("linux");
 	// runCli's fatal-error handlers would outlive the test and exit the worker.
 	vi.spyOn(process, "on").mockReturnValue(process);
 	stdoutWrite = vi.spyOn(process.stdout, "write");
@@ -125,7 +112,7 @@ describe("openscreen mcp usage ping", () => {
 		const body = JSON.parse(String(fetchMock.mock.calls[0][1].body));
 		expect(body.properties).toMatchObject({
 			version: "2.1.0",
-			channel: "nsis",
+			channel: "appimage",
 			surface: "mcp",
 		});
 		expect(stdoutWrite).not.toHaveBeenCalled();
@@ -141,58 +128,11 @@ describe("openscreen mcp usage ping", () => {
 	});
 
 	it("counts a day the app already counted only once", async () => {
-		const facts = { version: "2.1.0", os: "linux", arch: "x64", channel: "nsis" } as const;
+		const facts = { version: "2.1.0", os: "linux", arch: "x64", channel: "appimage" } as const;
 		await sendUsagePing(mocks.userData, { ...facts, surface: "app" });
 		fetchMock.mockClear();
 		await runMcp();
 		expect(fetchMock).not.toHaveBeenCalled();
-	});
-});
-
-describe("macOS MCP update shutdown", () => {
-	it("refuses update-triggered exit until an active media job is finalized", async () => {
-		mocks.isPackaged = true;
-		mocks.channel = "dmg";
-		mocks.mediaBusy = true;
-		vi.spyOn(process, "platform", "get").mockReturnValue("darwin");
-		await runMcp();
-		expect(mocks.watchUpdate.mock.calls[0][1]()).toBe(false);
-		expect(mocks.shutdownStt).not.toHaveBeenCalled();
-		expect(app.exit).not.toHaveBeenCalled();
-		mocks.mediaBusy = false;
-		expect(mocks.watchUpdate.mock.calls[0][1]()).toBe(true);
-		await Promise.resolve();
-		expect(mocks.shutdownStt).toHaveBeenCalledOnce();
-		expect(app.exit).toHaveBeenCalledWith(0);
-	});
-	it("watches packaged macOS sessions and shuts the server down once", async () => {
-		mocks.isPackaged = true;
-		mocks.channel = "dmg";
-		vi.spyOn(process, "platform", "get").mockReturnValue("darwin");
-		await runMcp();
-		expect(mocks.watchUpdate).toHaveBeenCalledWith(
-			{ executablePath: process.execPath, version: "2.1.0" },
-			expect.any(Function),
-		);
-		mocks.watchUpdate.mock.calls[0][1]();
-		mocks.serve.mock.calls[0][0].onClose();
-		await Promise.resolve();
-		expect(mocks.shutdownStt).toHaveBeenCalledOnce();
-		expect(app.exit).toHaveBeenCalledWith(0);
-		expect(mocks.watchUpdate.mock.results[0].value).toHaveBeenCalledOnce();
-	});
-
-	it.each(["linux", "win32"] as const)("does not watch %s sessions", async (platform) => {
-		mocks.isPackaged = true;
-		vi.spyOn(process, "platform", "get").mockReturnValue(platform);
-		await runMcp();
-		expect(mocks.watchUpdate).not.toHaveBeenCalled();
-	});
-
-	it("does not watch macOS development sessions", async () => {
-		vi.spyOn(process, "platform", "get").mockReturnValue("darwin");
-		await runMcp();
-		expect(mocks.watchUpdate).not.toHaveBeenCalled();
 	});
 });
 
@@ -223,11 +163,11 @@ describe("openscreen mcp update notice", () => {
 		expect(mocks.serve.mock.calls[0][0].updateNotice).toBeUndefined();
 	});
 
-	// The Store updates its copy: telling the user to open the app would offer a button that is not
+	// Flathub updates its copy: telling the user to open the app would offer a button that is not
 	// there, and looking the release up would be wasted.
-	it("says nothing, and looks nothing up, on a Store install", async () => {
+	it("says nothing, and looks nothing up, on a Flatpak install", async () => {
 		mocks.isPackaged = true;
-		mocks.channel = "store";
+		mocks.channel = "flatpak";
 		// Stale, so a lookup started by mistake would reach the network and fail the assertion.
 		cacheLookup("9.9.9", 0);
 		await runMcp();

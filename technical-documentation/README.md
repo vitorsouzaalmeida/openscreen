@@ -19,9 +19,9 @@ who reads and writes the project document.
 | [timeline-model.md](architecture/timeline-model.md) | Time reference frames, clip-anchored modifiers, and the invariants that keep preview and render agreeing |
 | [editor-shell.md](architecture/editor-shell.md) | The editor UI: surfaces, modes, facets, and how to add a region kind |
 | [preview.md](architecture/preview.md) | Showing the frame at the playhead: scene description, frame delivery, playback sync |
-| [native-compositor.md](architecture/native-compositor.md) | The Rust engine (D3D11, Metal, wgpu) that composites and encodes, for both preview and export |
+| [native-compositor.md](architecture/native-compositor.md) | The Rust engine (wgpu) that composites and encodes, for both preview and export |
 | [export-pipeline.md](architecture/export-pipeline.md) | Document to file: render plan, segment loop, audio junctions, output formats |
-| [recording.md](architecture/recording.md) | Capture on Windows, macOS and Linux: the HUD, the native helpers, what lands on disk |
+| [recording.md](architecture/recording.md) | Capture: the HUD, the native helper, what lands on disk |
 | [cursor.md](architecture/cursor.md) | Cursor capture, telemetry, rendering and auto-follow |
 | [transcription-and-captions.md](architecture/transcription-and-captions.md) | On-device speech to text, and the caption layer derived from it |
 | [mcp-server.md](architecture/mcp-server.md) | `openscreen mcp`: the tools Claude Code, Codex and other MCP clients edit, record and export with, and its channel to the running app |
@@ -33,7 +33,7 @@ who reads and writes the project document.
 | Doc | Topic |
 |---|---|
 | [rendering-performance.md](engineering/rendering-performance.md) | The measurement record for preview fluidity and export speed |
-| [build-and-packaging.md](engineering/build-and-packaging.md) | Build commands, native artifacts, per-platform packaging |
+| [build-and-packaging.md](engineering/build-and-packaging.md) | Build commands, native artifacts, packaging |
 | [tooltips.md](engineering/tooltips.md) | Writing and building tooltips and accessible names: the rules, the toggle pattern, the shared terms |
 
 ## Testing
@@ -42,8 +42,7 @@ who reads and writes the project document.
 |---|---|
 | [writing-tests.md](testing/writing-tests.md) | Unit, browser and end-to-end tests: which to write, where, how to run them |
 | [manual-e2e-checklist.md](testing/manual-e2e-checklist.md) | What automated tests cannot reach — real capture, a real webcam, the tray, export |
-| [native-cursor-diagnostics.md](testing/native-cursor-diagnostics.md) | Windows and macOS cursor sampler tools and how to read their reports |
-| [performance-ab.md](testing/performance-ab.md) | Comparing the smoothness and speed of two packaged builds, and the results log |
+| [native-cursor-diagnostics.md](testing/native-cursor-diagnostics.md) | Cursor capture diagnostics and how to read their reports |
 
 ## Keeping this current
 

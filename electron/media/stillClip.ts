@@ -68,22 +68,11 @@ export function stillFrameSize(
 }
 
 /**
- * The H.264 encoder the bundled ffmpeg has, and its settings, chosen by measurement: at least
- * 45 dB of luma PSNR on a text-heavy screenshot, on every frame.
- *
- * The Windows and Linux builds are BtbN's LGPL builds, which carry `libopenh264`; the macOS
- * build is compiled by `scripts/fetch-ffmpeg-macos.mjs` with VideoToolbox and no openh264.
- * VideoToolbox's constant quality (`-q:v`) exists only on Apple Silicon, so an Intel Mac
- * gets a bitrate instead.
+ * The H.264 encoder the bundled ffmpeg has (BtbN's LGPL build carries `libopenh264`), and
+ * its settings, chosen by measurement: at least 45 dB of luma PSNR on a text-heavy
+ * screenshot, on every frame.
  */
-export function stillEncoderArgs(platform: NodeJS.Platform, arch: string): string[] {
-	if (platform === "darwin") {
-		return arch === "arm64"
-			? ["-c:v", "h264_videotoolbox", "-q:v", "75"]
-			: ["-c:v", "h264_videotoolbox", "-b:v", "20M"];
-	}
-	return ["-c:v", "libopenh264", "-qmin", "14", "-qmax", "22"];
-}
+const STILL_ENCODER_ARGS = ["-c:v", "libopenh264", "-qmin", "14", "-qmax", "22"];
 
 /** The ffmpeg arguments, as a pure function so the command can be asserted without running it. */
 export function stillClipArgs(
@@ -93,8 +82,6 @@ export function stillClipArgs(
 		/** The image's own size. */
 		width: number;
 		height: number;
-		platform: NodeJS.Platform;
-		arch: string;
 	},
 	outPath: string,
 ): string[] {
@@ -128,7 +115,7 @@ export function stillClipArgs(
 		"-an",
 		"-vf",
 		filters,
-		...stillEncoderArgs(spec.platform, spec.arch),
+		...STILL_ENCODER_ARGS,
 		"-g",
 		String(GOP_FRAMES),
 		"-colorspace",
@@ -227,14 +214,9 @@ export async function ensureStillClip(
 	// later import would take for a finished one.
 	const partPath = `${outPath}.${randomUUID()}.part`;
 	try {
-		await run(
-			ffmpeg,
-			stillClipArgs(
-				{ imagePath: absolute, holdSec, ...size, platform: process.platform, arch: process.arch },
-				partPath,
-			),
-			{ check: true },
-		);
+		await run(ffmpeg, stillClipArgs({ imagePath: absolute, holdSec, ...size }, partPath), {
+			check: true,
+		});
 		await rename(partPath, outPath);
 	} finally {
 		await rm(partPath, { force: true });

@@ -28,7 +28,6 @@ function prefs(micEnabled: boolean): RecordingPrefs {
 		camQuality: "2160p",
 		systemAudioEnabled: false,
 		cursorCaptureMode: "editable-overlay",
-		hideDesktopIcons: false,
 		autoZoomEnabled: true,
 		keySoundsEnabled: false,
 	};
@@ -53,7 +52,6 @@ describe("useScreenRecorder prefs snapshot/event race", () => {
 					onChange = undefined;
 				};
 			}),
-			getPlatform: vi.fn(() => "win32"),
 			getSelectedSource: vi.fn(async () => SOURCE),
 		} as unknown as ElectronAPI;
 

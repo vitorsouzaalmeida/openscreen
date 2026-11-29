@@ -34,22 +34,11 @@ import {
 	nativeBridgeClient,
 	pushAllNativeParams,
 } from "@/native";
-import { getPlatform } from "@/utils/platformUtils";
 import styles from "./NewEditorShell.module.css";
 import topbarStyles from "./v4/EditorShellV4.module.css";
 
 function errorMessage(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
-}
-
-function revealLabelKey():
-	| "stylePresets.revealMac"
-	| "stylePresets.revealWindows"
-	| "stylePresets.revealLinux" {
-	const platform = getPlatform();
-	if (platform === "darwin") return "stylePresets.revealMac";
-	if (platform === "win32") return "stylePresets.revealWindows";
-	return "stylePresets.revealLinux";
 }
 
 /** What the menu is in the middle of. Only one inline editor exists at a time. */
@@ -387,7 +376,7 @@ export function StylePresetsMenu() {
 							</div>
 						) : (
 							<>
-								{actionRow(ts(revealLabelKey()), () => void runReveal(preset.id))}
+								{actionRow(ts("stylePresets.revealLinux"), () => void runReveal(preset.id))}
 								{actionRow(ts("stylePresets.rename"), () => {
 									resetInline();
 									setMode({ kind: "rename", id: preset.id });

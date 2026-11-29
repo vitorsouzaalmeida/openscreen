@@ -35,7 +35,7 @@ import {
 } from "@/native/webcamSizeCache";
 
 /**
- * POC Option A — preview rendue par le compositeur D3D11 natif (`compositor_view.node`),
+ * POC Option A — preview rendue par le compositeur natif (`compositor_view.node`),
  * streamée dans un `<canvas>` via `readFrame`. Le compositor tourne OFFSCREEN
  * (pas de fenêtre OS à parenter), donc il n'y a plus de problème de z-index
  * Chromium : le canvas EST un élément DOM, et toute la chaîne d'événements
@@ -393,11 +393,9 @@ export function NativeCompositorOverlay({
 		return null;
 	}
 
-	// The render thread died — no D3D11 device on this host, a decoder that refused the
+	// The render thread died — no GPU device on this host, a decoder that refused the
 	// recording, etc. There is no second renderer to fall back to (the CPU and web preview
-	// paths were removed on purpose), and WARP is not one either: it has no video decoder,
-	// so it could not produce a single frame (see `crates/compositor/src/d3d.rs`). All we
-	// can do is say so. The canvas would otherwise just stay black, which reads as "the app
+	// paths were removed on purpose). All we can do is say so. The canvas would otherwise just stay black, which reads as "the app
 	// is slow today" — the native message names the real cause and is worth surfacing raw,
 	// since it is what a bug report needs.
 	if (error) {

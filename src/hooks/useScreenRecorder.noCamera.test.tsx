@@ -34,7 +34,6 @@ function prefs(camEnabled: boolean): RecordingPrefs {
 		camQuality: "2160p",
 		systemAudioEnabled: false,
 		cursorCaptureMode: "editable-overlay",
-		hideDesktopIcons: false,
 		autoZoomEnabled: true,
 		keySoundsEnabled: false,
 	};
@@ -50,7 +49,6 @@ function stub(stored: RecordingPrefs) {
 		getRecordingPrefs: vi.fn(async () => stored),
 		setRecordingPrefs,
 		onRecordingPrefsChanged: vi.fn(() => () => undefined),
-		getPlatform: vi.fn(() => "darwin"),
 		getSelectedSource: vi.fn(async () => null),
 	} as unknown as ElectronAPI;
 	Object.defineProperty(navigator, "mediaDevices", {

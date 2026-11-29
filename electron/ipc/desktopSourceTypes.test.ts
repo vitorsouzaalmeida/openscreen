@@ -2,23 +2,14 @@ import { describe, expect, it, vi } from "vitest";
 import { getSourcesByType, shouldEnumerateSourceTypesSeparately } from "./desktopSourceTypes";
 
 describe("shouldEnumerateSourceTypesSeparately", () => {
-	it("splits on Linux X11, including a bare Xvfb with no session variables", () => {
-		expect(shouldEnumerateSourceTypesSeparately("linux", {})).toBe(true);
-		expect(shouldEnumerateSourceTypesSeparately("linux", { XDG_SESSION_TYPE: "x11" })).toBe(true);
+	it("splits on X11, including a bare Xvfb with no session variables", () => {
+		expect(shouldEnumerateSourceTypesSeparately({})).toBe(true);
+		expect(shouldEnumerateSourceTypesSeparately({ XDG_SESSION_TYPE: "x11" })).toBe(true);
 	});
 
 	it("keeps one call on Wayland, where splitting would raise the portal twice", () => {
-		expect(shouldEnumerateSourceTypesSeparately("linux", { XDG_SESSION_TYPE: "wayland" })).toBe(
-			false,
-		);
-		expect(shouldEnumerateSourceTypesSeparately("linux", { WAYLAND_DISPLAY: "wayland-0" })).toBe(
-			false,
-		);
-	});
-
-	it("keeps one call on Windows and macOS", () => {
-		expect(shouldEnumerateSourceTypesSeparately("win32", {})).toBe(false);
-		expect(shouldEnumerateSourceTypesSeparately("darwin", {})).toBe(false);
+		expect(shouldEnumerateSourceTypesSeparately({ XDG_SESSION_TYPE: "wayland" })).toBe(false);
+		expect(shouldEnumerateSourceTypesSeparately({ WAYLAND_DISPLAY: "wayland-0" })).toBe(false);
 	});
 });
 

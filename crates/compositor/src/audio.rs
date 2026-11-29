@@ -1608,9 +1608,8 @@ unsafe fn atempo_pass(
 }
 
 /// Étire le PCM d'un facteur `speed` via une chaîne `abuffer → atempo… → abuffersink` montée
-/// en processus, dans l'avfilter LGPL déjà vendored avec l'app (avfilter-11.dll /
-/// libavfilter.so.11 / libavfilter.11.dylib voyagent dans le même lot que avcodec — cf.
-/// scripts/fetch-ffmpeg.mjs qui copie TOUTES les av*.dll du build BtbN).
+/// en processus, dans l'avfilter LGPL déjà vendored avec l'app (libavfilter.so.11 voyage
+/// dans le même lot que libavcodec).
 ///
 /// **Deux passes.** atempo ne rend pas exactement `n/tempo` échantillons : il en manque un
 /// nombre fixe par chaîne, indépendant de la longueur de l'entrée (mesuré sur n8.1.2 :

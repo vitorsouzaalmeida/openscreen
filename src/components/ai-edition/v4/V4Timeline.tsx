@@ -708,7 +708,7 @@ export function V4Timeline({
 	const ts = useScopedT("settings");
 	// The live bindings, not the defaults: these keys are remappable, and a menu
 	// that taught the wrong one would be worse than teaching none.
-	const { shortcuts, isMac } = useShortcuts();
+	const { shortcuts } = useShortcuts();
 	// Wheel zoom/pan listens on the whole pane (toolbar down through the nav bar),
 	// not just the lanes — a user scrolling over the ruler or the hint labels
 	// expects the same zoom/pan the lanes give, not silence.
@@ -1869,19 +1869,19 @@ export function V4Timeline({
 		{
 			id: "cut",
 			label: t("buttons.addTrim"),
-			shortcut: formatBinding(shortcuts.addTrim, isMac),
+			shortcut: formatBinding(shortcuts.addTrim),
 			icon: <Scissors size={16} />,
 		},
 		{
 			id: "comment",
 			label: t("buttons.addAnnotation"),
-			shortcut: formatBinding(shortcuts.addAnnotation, isMac),
+			shortcut: formatBinding(shortcuts.addAnnotation),
 			icon: <MessageSquare size={16} />,
 		},
 		{
 			id: "speed",
 			label: t("buttons.addSpeed"),
-			shortcut: formatBinding(shortcuts.addSpeed, isMac),
+			shortcut: formatBinding(shortcuts.addSpeed),
 			icon: <Clock size={16} />,
 		},
 	];
@@ -2150,19 +2150,19 @@ export function V4Timeline({
 	// bindings, formatted like the toolbar tooltips' chips, so a rebind in the shortcuts dialog
 	// moves the hint with it (#966).
 	const missingKinds = [
-		!showZoomLane && { id: "zoom", key: formatBinding(shortcuts.addZoom, isMac) },
-		!showTrimLane && { id: "trim", key: formatBinding(shortcuts.addTrim, isMac) },
-		!showSpeedLane && { id: "speed", key: formatBinding(shortcuts.addSpeed, isMac) },
+		!showZoomLane && { id: "zoom", key: formatBinding(shortcuts.addZoom) },
+		!showTrimLane && { id: "trim", key: formatBinding(shortcuts.addTrim) },
+		!showSpeedLane && { id: "speed", key: formatBinding(shortcuts.addSpeed) },
 		!showAnnotationLane && {
 			id: "annotation",
-			key: formatBinding(shortcuts.addAnnotation, isMac),
+			key: formatBinding(shortcuts.addAnnotation),
 		},
-		!showAudioLane && { id: "audio", key: formatBinding(shortcuts.addAudio, isMac) },
-		!showAudioLane && { id: "voiceover", key: formatBinding(shortcuts.addVoiceover, isMac) },
+		!showAudioLane && { id: "audio", key: formatBinding(shortcuts.addAudio) },
+		!showAudioLane && { id: "voiceover", key: formatBinding(shortcuts.addVoiceover) },
 		// Only where there is a pointer to draw again: a take recorded with the system cursor
 		// has it in the picture, and a second one over it would be a second pointer.
 		canEditCursor &&
-			!showCursorLane && { id: "cursor", key: formatBinding(shortcuts.addCursorPath, isMac) },
+			!showCursorLane && { id: "cursor", key: formatBinding(shortcuts.addCursorPath) },
 	].filter((kind) => kind !== false);
 	const contentHeightPx = timelineContentHeightPx({
 		laneHeights: [
@@ -2460,7 +2460,7 @@ export function V4Timeline({
 										<Popover open={audioMenuOpen} onOpenChange={setAudioMenuOpen}>
 											<Tooltip
 												content={t("toolbar.addAudioTooltip")}
-												shortcut={formatBinding(shortcuts.addAudio, isMac)}
+												shortcut={formatBinding(shortcuts.addAudio)}
 											>
 												<PopoverTrigger asChild>
 													<button
@@ -2497,7 +2497,7 @@ export function V4Timeline({
 															</span>
 														</span>
 														<kbd className={styles.recMenuKey}>
-															{formatBinding(shortcuts.addVoiceover, isMac)}
+															{formatBinding(shortcuts.addVoiceover)}
 														</kbd>
 													</button>
 													<button
@@ -2516,7 +2516,7 @@ export function V4Timeline({
 															</span>
 														</span>
 														<kbd className={styles.recMenuKey}>
-															{formatBinding(shortcuts.addAudio, isMac)}
+															{formatBinding(shortcuts.addAudio)}
 														</kbd>
 													</button>
 												</div>
@@ -2525,10 +2525,7 @@ export function V4Timeline({
 									) : null}
 								</Fragment>
 							))}
-							<Tooltip
-								content={t("buttons.addZoom")}
-								shortcut={formatBinding(shortcuts.addZoom, isMac)}
-							>
+							<Tooltip content={t("buttons.addZoom")} shortcut={formatBinding(shortcuts.addZoom)}>
 								<button
 									type="button"
 									className={styles.tlToolBtn}
@@ -2553,7 +2550,7 @@ export function V4Timeline({
 							<Popover open={canChangeLayout && layoutOpen} onOpenChange={setLayoutOpen}>
 								<Tooltip
 									content={t("layouts.changeHere")}
-									shortcut={formatBinding(shortcuts.addCameraFullscreen, isMac)}
+									shortcut={formatBinding(shortcuts.addCameraFullscreen)}
 								>
 									<PopoverTrigger asChild>
 										<button
@@ -2933,7 +2930,7 @@ export function V4Timeline({
 														onSelect={tl.selectAudioTrack}
 														label={track.label || asset?.label || ts("audioTrack.defaultLabel")}
 														slipHint={ts("audioTrack.slipHint", {
-															modifier: isMac ? "Option" : "Alt",
+															modifier: "Alt",
 														})}
 														slipArmed={slipArmed}
 														outputGain={audioGainScalar(settings.audioGainDb)}

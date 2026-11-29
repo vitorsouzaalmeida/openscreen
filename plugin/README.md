@@ -2,7 +2,7 @@
 
 This plugin turns one sentence into a finished demo video of an app or a feature. Its skills have Claude plan a short storyboard, record the screen with [OpenScreen](https://getopenscreen.com), add zooms, captions and on-screen callouts, export an MP4, check the frames, and then either attach the video to a pull request or draft a post on X.
 
-OpenScreen is a free, open-source (MIT) screen recorder and video editor for Windows, macOS and Linux. <!-- full-plugin -->The plugin carries several skills and OpenScreen's MCP server, so the recording and editing tools are there as soon as the plugin is enabled. The tools themselves come from the desktop app's own executable, started with `mcp`.<!-- /full-plugin -->
+OpenScreen is a free, open-source (MIT) screen recorder and video editor for Linux. <!-- full-plugin -->The plugin carries several skills and OpenScreen's MCP server, so the recording and editing tools are there as soon as the plugin is enabled. The tools themselves come from the desktop app's own executable, started with `mcp`.<!-- /full-plugin -->
 <!-- directory-plugin
 This edition of the plugin carries the skills. The recording and editing tools come from the OpenScreen desktop app; this edition does not add them to your agent. [OpenScreen's documentation](https://getopenscreen.com/docs/ai-editing) covers its AI editing.
 -->
@@ -26,7 +26,7 @@ This edition of the plugin carries the skills. The recording and editing tools c
 <!-- directory-plugin
 - **Uses OpenScreen's tools when the agent already has them.** The skills install nothing and change no settings: if the tools are missing, Claude says so and links to OpenScreen's documentation. Nothing needs an account.
 -->
-<!-- full-plugin -->- **Installs OpenScreen, only after you agree.** If the app is missing, a skill offers to download the latest installer from [the project's GitHub releases](https://github.com/getopenscreen/openscreen/releases/latest), or the Microsoft Store on Windows, and install it.<!-- /full-plugin -->
+<!-- full-plugin -->- **Installs OpenScreen, only after you agree.** If the app is missing, a skill offers to download the latest package from [the project's GitHub releases](https://github.com/getopenscreen/openscreen/releases/latest) and install it.<!-- /full-plugin -->
 - **Records the window you choose.** The recording and the project stay on your machine. The exported video leaves it only when you share it, as below.
 - **Attaches the video to a pull request** with `gh`, on the repository you work in, when you ask for a pull request video.
 - **Drafts a post on X** for a launch demo, and posts it only after your explicit yes.

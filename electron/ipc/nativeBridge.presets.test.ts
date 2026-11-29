@@ -72,7 +72,6 @@ beforeEach(async () => {
 	electron.showItemInFolder.mockClear();
 	electron.openPath.mockClear();
 	registerNativeBridgeHandlers({
-		getPlatform: () => "darwin",
 		getAiEditionDocuments: () => ({}),
 		getStylePresets: () => service,
 	} as unknown as NativeBridgeContext);

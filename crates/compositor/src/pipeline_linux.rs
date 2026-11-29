@@ -1,8 +1,7 @@
-//! Pipeline Linux (PR #183) : decode software (`linux_decode::SwDecoder`) +
-//! upload NV12-split (`linux_frames::CpuFrames`).
+//! Pipeline : decode software (`linux_decode::SwDecoder`) + upload NV12-split
+//! (`linux_frames::CpuFrames`).
 //!
-//! Equivalent Linux de `pipeline_windows.rs` / `pipeline_macos.rs` : meme
-//! surface publique consommee par le code partage (`Decoder`, `ClipSource`,
+//! Surface publique consommee via `crate::pipeline` (`Decoder`, `ClipSource`,
 //! `ExportCodec`, `ExportParams`, `Stats`, `run_composited_multi`).
 //!
 //! **Export (WP6).** `run_composited_multi` encode + mux un MP4 **vidéo** :
@@ -12,7 +11,7 @@
 //! `Compositor::set_readback_depth`) puis convertie
 //! YUV420P par `sws_scale`. La marche de timeline est PARTAGÉE
 //! (`timeline_walk::walk_composited_timeline`) et le muxer passe par le shim C
-//! `sn_fmt_set_pb` (comme Windows/macOS). **L'audio AAC n'est pas encore muxé**
+//! `sn_fmt_set_pb`. **L'audio AAC n'est pas encore muxé**
 //! (increment suivant : `audio.rs` + `AacEncoder` sont déjà partagés).
 //!
 //! **Le débit demandé n'est pas un contrat sur ce chemin.** `libopenh264` n'a pas
@@ -41,7 +40,7 @@ use crate::linux_decode::SwDecoder;
 use crate::timeline_walk::NextFrameTime;
 use crate::linux_frames::CpuFrames;
 
-/// Bilan d'un run d'export. Memes champs que `pipeline_macos::Stats`.
+/// Bilan d'un run d'export.
 pub struct Stats {
     pub frames: u64,
     pub wall_s: f64,
@@ -49,7 +48,7 @@ pub struct Stats {
     pub video_duration_s: f64,
 }
 
-/// Un clip de la timeline. Memes champs que `pipeline_macos::ClipSource`.
+/// Un clip de la timeline.
 pub struct ClipSource {
     pub screen: String,
     pub webcam: String,
@@ -59,14 +58,14 @@ pub struct ClipSource {
     pub has_audio: bool,
 }
 
-/// Codec cible. Memes variantes que `pipeline_macos::ExportCodec`.
+/// Codec cible.
 #[derive(Clone, Copy, Debug)]
 pub enum ExportCodec {
     H264,
     H265,
 }
 
-/// Params d'export. Memes champs que `pipeline_macos::ExportParams`, `bit_rate` compris.
+/// Params d'export.
 pub struct ExportParams {
     pub width: u32,
     pub height: u32,
@@ -87,10 +86,9 @@ impl Default for ExportParams {
     }
 }
 
-/// Decodeur Linux : software decode (`SwDecoder`) + upload NV12-split
-/// (`CpuFrames`). Meme surface que `pipeline_macos::Decoder`
-/// (`open`/`seek_to`/`next`/`cur_frame`/`cur_time_sec`/`fps`) pour que `live.rs`
-/// le pilote sans connaitre la plateforme.
+/// Decodeur : software decode (`SwDecoder`) + upload NV12-split (`CpuFrames`).
+/// `live.rs` et `timeline_walk` le pilotent par
+/// `open`/`seek_to`/`next`/`cur_frame`/`cur_time_sec`/`fps`.
 pub struct Decoder {
     sw: SwDecoder,
     frames: CpuFrames,
@@ -101,12 +99,12 @@ pub struct Decoder {
 }
 
 // SAFETY : les pointeurs FFI n'ont pas d'affinite thread ; le caller uphold la
-// regle « un thread a la fois » (idem `pipeline_macos::Decoder`).
+// regle « un thread a la fois ».
 unsafe impl Send for Decoder {}
 
 impl Decoder {
-    /// Même point d'entrée que sur macOS, pour que `timeline_walk` reste portable. Le backend
-    /// Linux décode déjà en logiciel (`SwDecoder`) : l'intention n'a rien à trancher.
+    /// Le point d'entrée de `timeline_walk` pour un export. Le décodage est déjà logiciel
+    /// (`SwDecoder`) : l'intention n'a rien à trancher.
     pub fn open_for_export(path: &str, gpu: &Gpu) -> Result<Decoder> {
         Self::open(path, gpu)
     }
@@ -130,8 +128,8 @@ impl Decoder {
         self.decode_present(idx)
     }
 
-    /// Contrat de `pipeline_windows::Decoder::seek_to_or_last`, que `seek_to` remplit déjà ici :
-    /// au-delà de la fin, `pump_to_target` tient la dernière image décodée.
+    /// `seek_to` qui, au-delà de la fin, tient la dernière image décodée — ce que `seek_to`
+    /// fait déjà (`pump_to_target`).
     pub unsafe fn seek_to_or_last(&mut self, seconds: f64) -> Result<*mut AVFrame> {
         self.seek_to(seconds)
     }
@@ -162,14 +160,14 @@ impl Decoder {
 
     /// Décode la prochaine frame dans le buffer de lookahead du décodeur sous-jacent et
     /// renvoie son temps, sans la présenter (donc sans toucher `self.cur`).
-    /// Cf. `pipeline_macos::Decoder::peek_next_time_sec` pour la sémantique "hold".
+    /// Cf. `SwDecoder::peek_next_time_sec` pour la sémantique "hold".
     pub(crate) unsafe fn peek_next_time_sec(&mut self) -> Result<NextFrameTime> {
         self.sw.peek_next_time_sec()
     }
 
     /// Promeut la frame de lookahead au rang de frame courante ET la présente (upload NV12
-    /// vers la texture carrier), contrairement au chemin macOS/Windows où la promotion est
-    /// un pur échange de pointeurs — ici la présentation est le pas qui manque.
+    /// vers la texture carrier) : la promotion côté `SwDecoder` n'est qu'un échange de
+    /// pointeurs, la présentation est le pas qui manque.
     pub(crate) unsafe fn commit_peek(&mut self) -> Result<*mut AVFrame> {
         let raw = self.sw.commit_peek()?;
         let carrier = self.frames.present(raw)?;
@@ -199,9 +197,8 @@ impl Decoder {
         self.fps
     }
 
-    /// Duree du flux (secondes). Pendant de
-    /// `pipeline_macos::Decoder::available_duration_sec` ; consomme par
-    /// `timeline_walk` pour borner la marche d'export.
+    /// Duree du flux (secondes) ; consomme par `timeline_walk` pour borner la marche
+    /// d'export.
     pub unsafe fn available_duration_sec(&self) -> Option<f64> {
         self.sw.duration_sec()
     }
@@ -209,9 +206,7 @@ impl Decoder {
 
 /// Encodeur video SOFTWARE (`libopenh264` / `libkvazaar`). Pas de zero-copy HW
 /// (VAAPI/Vulkan-encode = suivi) : la frame composee est relue RGBA par
-/// l'appelant puis convertie YUV420P par `sws_scale`. Surface
-/// `open`/`send_rgba`/`flush` alignee sur le chemin software de
-/// `pipeline_macos::VideoEncoder`.
+/// l'appelant puis convertie YUV420P par `sws_scale`.
 pub struct VideoEncoder {
     ctx: *mut crate::ffi::AVCodecContext,
     w: i32,
@@ -545,8 +540,7 @@ struct Muxer {
 unsafe impl Send for Muxer {}
 
 impl Muxer {
-    /// Draine les paquets de l'encodeur vers le fichier. Symetrique de
-    /// `pipeline_macos::drain_encoder`.
+    /// Draine les paquets de l'encodeur vers le fichier.
     unsafe fn drain(&mut self, ectx: *mut crate::ffi::AVCodecContext) -> Result<()> {
         use crate::ffi::*;
         loop {
@@ -556,7 +550,7 @@ impl Muxer {
             }
             averr(r, "receive_packet")?;
             // A packet without a duration ends the MP4 edit list on its pts, which drops the
-            // last frame (see `pipeline_macos::drain_encoder`). Time base 1/fps: one tick, one frame.
+            // last frame. Time base 1/fps: one tick, one frame.
             if (*self.opkt).duration <= 0 {
                 (*self.opkt).duration = 1;
             }
@@ -771,7 +765,7 @@ impl Drop for EncodeWorker {
 
 /// Export multiclip VIDEO (WP6). Encode software + mux MP4. Audio AAC = suivi
 /// (`audio.rs`/`AacEncoder` partages, il ne manque que le branchement du 2e flux
-/// + l'assemblage PCM par clip, cf. `pipeline_macos::run_composited_multi`).
+/// + l'assemblage PCM par clip).
 ///
 /// La marche de timeline est PARTAGEE (`walk_composited_timeline`) : elle compose
 /// chaque frame de sortie (vitesse/fenetrage/curseur inclus) puis appelle
@@ -866,8 +860,7 @@ pub fn run_composited_multi(
 }
 
 /// `run_composited_multi`, arretable entre deux frames par `control` (erreur `ExportCancelled`).
-/// Symetrique de `pipeline_windows::run_composited_multi_cancellable` : le MP4 s'ecrit a cote de
-/// `out` et n'est renomme par-dessus qu'une fois complet. Le `Drop` de `Muxer` ferme le fichier
+/// Le MP4 s'ecrit a cote de `out` et n'est renomme par-dessus qu'une fois complet. Le `Drop` de `Muxer` ferme le fichier
 /// sur toutes les sorties, annulation comprise.
 pub fn run_composited_multi_cancellable(
     clips: &[ClipSource],
@@ -902,10 +895,8 @@ fn run_multi_inner(
     }
     let (out_w, out_h) = (params.width, params.height);
     let out_fps = params.fps.unwrap_or(30) as i32;
-    // Debit fourni par l'app, calcule d'apres la taille ET la cadence : c'est lui qui fait
-    // que les trois plateformes exportent au meme poids. Le repli (8 Mbps @ 1920x1080 quelle
-    // que soit la cadence) est IDENTIQUE a celui de `pipeline_macos.rs` et
-    // `pipeline_windows.rs`, et ne sert plus qu'au banc et aux tests.
+    // Debit fourni par l'app, calcule d'apres la taille ET la cadence. Le repli (8 Mbps @
+    // 1920x1080 quelle que soit la cadence) ne sert plus qu'au banc et aux tests.
     //
     // Sur `libopenh264` ce nombre n'est qu'indicatif : c'est une entree d'un modele
     // complexite -> QP, pas un contrat. Il agit comme un plafond APPROXIMATIF sur du
@@ -1019,8 +1010,7 @@ fn run_multi_inner(
         )?;
         crate::ffi::sn_fmt_set_pb(octx, pb);
         // Le flux AAC doit exister AVANT l'en-tete (le muxer y fige sa table de flux).
-        // Meme si aucun clip n'a d'audio, on ecrit une piste silencieuse -- parite
-        // avec Windows/macOS, qui muxent toujours l'AAC.
+        // Meme si aucun clip n'a d'audio, on ecrit une piste silencieuse.
         audio_encoder = AacEncoder::open(octx)?;
         crate::ffi::averr(
             crate::ffi::avformat_write_header(octx, ptr::null_mut()),

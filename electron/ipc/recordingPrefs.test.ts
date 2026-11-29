@@ -22,7 +22,6 @@ const defaults: RecordingPrefs = {
 	camQuality: "2160p",
 	systemAudioEnabled: false,
 	cursorCaptureMode: "editable-overlay",
-	hideDesktopIcons: false,
 	autoZoomEnabled: true,
 	keySoundsEnabled: false,
 };
@@ -108,10 +107,10 @@ describe("recording preferences IPC", () => {
 	it("reports each saved change with the value it replaced", () => {
 		const onChange = vi.fn();
 		const session = start(undefined, undefined, onChange);
-		session.set({ hideDesktopIcons: true });
+		session.set({ keySoundsEnabled: true });
 		expect(onChange).toHaveBeenCalledWith(
-			expect.objectContaining({ hideDesktopIcons: false }),
-			expect.objectContaining({ hideDesktopIcons: true }),
+			expect.objectContaining({ keySoundsEnabled: false }),
+			expect.objectContaining({ keySoundsEnabled: true }),
 		);
 	});
 

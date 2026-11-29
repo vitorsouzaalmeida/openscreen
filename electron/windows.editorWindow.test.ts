@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WAYLAND_MAXIMIZE_SETTLE_MS } from "./editorWindowState";
 
 const electron = vi.hoisted(() => {
@@ -143,15 +143,7 @@ vi.mock("electron", () => ({
 	},
 }));
 
-const REAL_PLATFORM = process.platform;
-
-/** windows.ts reads the platform and the OS version (an Electron-only API) at import. */
-async function load(platform: NodeJS.Platform) {
-	Object.defineProperty(process, "platform", { value: platform, configurable: true });
-	Object.defineProperty(process, "getSystemVersion", {
-		value: () => "10.0.26100",
-		configurable: true,
-	});
+async function load() {
 	vi.resetModules();
 	return import("./windows");
 }
@@ -184,11 +176,6 @@ afterEach(() => {
 	vi.unstubAllEnvs();
 });
 
-afterAll(() => {
-	Object.defineProperty(process, "platform", { value: REAL_PLATFORM, configurable: true });
-	Reflect.deleteProperty(process, "getSystemVersion");
-});
-
 describe("editor window under Wayland (GNOME 46, Electron 41)", () => {
 	beforeEach(() => {
 		vi.stubEnv("XDG_SESSION_TYPE", "wayland");
@@ -205,7 +192,7 @@ describe("editor window under Wayland (GNOME 46, Electron 41)", () => {
 	});
 
 	it("maximizes only once the compositor has focused the window and settled", async () => {
-		const { createEditorWindow } = await load("linux");
+		const { createEditorWindow } = await load();
 		const win = openEditor(createEditorWindow);
 		expect(win.maximize).not.toHaveBeenCalled();
 
@@ -217,7 +204,7 @@ describe("editor window under Wayland (GNOME 46, Electron 41)", () => {
 	});
 
 	it("saves the normal bounds it opened with after a maximized session, every session", async () => {
-		const { createEditorWindow } = await load("linux");
+		const { createEditorWindow } = await load();
 		// The file the rc.1 pass started from.
 		writeFileSync(
 			stateFile(),
@@ -245,7 +232,7 @@ describe("editor window under Wayland (GNOME 46, Electron 41)", () => {
 	});
 
 	it("saves the size the user restored to, not the shadowed one Electron reports", async () => {
-		const { createEditorWindow } = await load("linux");
+		const { createEditorWindow } = await load();
 		const win = openEditor(createEditorWindow);
 		win.emit("focus");
 		vi.advanceTimersByTime(WAYLAND_MAXIMIZE_SETTLE_MS);
@@ -259,7 +246,7 @@ describe("editor window under Wayland (GNOME 46, Electron 41)", () => {
 	});
 
 	it("records an un-maximized close as such", async () => {
-		const { createEditorWindow } = await load("linux");
+		const { createEditorWindow } = await load();
 		const win = openEditor(createEditorWindow);
 		win.emit("focus");
 		vi.advanceTimersByTime(WAYLAND_MAXIMIZE_SETTLE_MS);
@@ -271,7 +258,7 @@ describe("editor window under Wayland (GNOME 46, Electron 41)", () => {
 	});
 
 	it("still records maximized when closed before the deferred maximize", async () => {
-		const { createEditorWindow } = await load("linux");
+		const { createEditorWindow } = await load();
 		const win = openEditor(createEditorWindow);
 		win.close();
 		vi.runAllTimers();
@@ -281,7 +268,7 @@ describe("editor window under Wayland (GNOME 46, Electron 41)", () => {
 	});
 
 	it("does not fight a maximize the user made first", async () => {
-		const { createEditorWindow } = await load("linux");
+		const { createEditorWindow } = await load();
 		const win = openEditor(createEditorWindow);
 		win.emit("focus");
 		win.maximize();
@@ -293,7 +280,7 @@ describe("editor window under Wayland (GNOME 46, Electron 41)", () => {
 	});
 
 	it("opens the default window for a hand-edited zero size and non-boolean maximized", async () => {
-		const { createEditorWindow } = await load("linux");
+		const { createEditorWindow } = await load();
 		writeFileSync(
 			stateFile(),
 			JSON.stringify({ x: 10, y: 20, width: 0, height: 0, maximized: "true" }),
@@ -307,7 +294,7 @@ describe("editor window under Wayland (GNOME 46, Electron 41)", () => {
 	});
 
 	it("keeps the immediate maximize for the export bench", async () => {
-		const { createEditorWindow } = await load("linux");
+		const { createEditorWindow } = await load();
 		createEditorWindow({ windowType: "bench" });
 		expect(electron.state.windows.at(-1)?.maximize).toHaveBeenCalledTimes(1);
 	});
@@ -316,7 +303,7 @@ describe("editor window under Wayland (GNOME 46, Electron 41)", () => {
 		electron.state.ozonePlatform = "x11";
 		electron.state.restoredInsets = electron.NONE;
 		electron.state.maximizedInsets = electron.NONE;
-		const { createEditorWindow } = await load("linux");
+		const { createEditorWindow } = await load();
 		writeFileSync(
 			stateFile(),
 			JSON.stringify({ x: 40, y: 30, width: 1280, height: 720, maximized: true }),
@@ -328,8 +315,10 @@ describe("editor window under Wayland (GNOME 46, Electron 41)", () => {
 	});
 });
 
-describe("editor window on Windows", () => {
+describe("editor window on X11", () => {
 	beforeEach(() => {
+		// `--ozone-platform=x11`: not the Wayland backend, whatever session the test runs in.
+		electron.state.ozonePlatform = "x11";
 		electron.state.restoredInsets = electron.NONE;
 		electron.state.maximizedInsets = electron.NONE;
 		electron.state.workArea = { x: 0, y: 0, width: 1920, height: 1040 };
@@ -340,7 +329,7 @@ describe("editor window on Windows", () => {
 	});
 
 	it("keeps the saved position, maximizes at once and saves getNormalBounds()", async () => {
-		const { createEditorWindow } = await load("win32");
+		const { createEditorWindow } = await load();
 		writeFileSync(
 			stateFile(),
 			JSON.stringify({ x: 100, y: 50, width: 1280, height: 720, maximized: true }),
@@ -354,7 +343,7 @@ describe("editor window on Windows", () => {
 	});
 
 	it("clamps what it saves to the work area", async () => {
-		const { createEditorWindow } = await load("win32");
+		const { createEditorWindow } = await load();
 		const win = openEditor(createEditorWindow);
 		win.unmaximize();
 		win.resizeTo(1920, 1080);

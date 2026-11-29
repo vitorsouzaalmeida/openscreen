@@ -3,7 +3,7 @@
 //! This is now the ONLY GIF path: the renderer-side `gif.js` exporter it
 //! originally sat beside — and the `NATIVE_GIF_EXPORT_ENABLED` flag that
 //! chose between them — were deleted when GIF moved over for good. Same
-//! compositor as the MP4 path (D3D11 on Windows, Metal on macOS), but the
+//! compositor as the MP4 path, but the
 //! per-frame output is a 256-color GIF89a file written from scratch in
 //! pure Rust.
 //!
@@ -385,11 +385,7 @@ fn export_gif_inner(
 
 		let mut screen_decs: HashMap<String, Decoder> = HashMap::new();
 		let mut webcam_decs: HashMap<String, Decoder> = HashMap::new();
-		// `open_for_export` is an `unsafe fn` on Windows only.
-		#[allow(unused_unsafe)]
-		screen_decs.insert(clips[0].screen.clone(), unsafe {
-			Decoder::open_for_export(&clips[0].screen, gpu)?
-		});
+		screen_decs.insert(clips[0].screen.clone(), Decoder::open_for_export(&clips[0].screen, gpu)?);
 
 		// Mapping and LZW are over 90 % of a frame's time and need nothing but
 		// the frame and its palette, so they run on a pool, one frame per

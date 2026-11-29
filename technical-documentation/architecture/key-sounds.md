@@ -11,7 +11,7 @@ where each part lives.
 
 | Part | Where | What it does |
 | --- | --- | --- |
-| Key timing service | `electron/native/keytickd/` | Reads the keyboards. Hands one authorized client press and release times, a key class and a voice number. Linux only. |
+| Key timing service | `electron/native/keytickd/` | Reads the keyboards. Hands one authorized client press and release times, a key class and a voice number. |
 | Service client | `electron/keystrokes/keytickClient.ts` | The app's end of the service's socket. |
 | Take orchestration | `electron/keystrokes/keySoundsRecording.ts`, hooks in `electron/ipc/handlers.ts` | Starts and stops listening around a take, writes the sidecar. |
 | Sidecar format | `src/lib/keystrokes/keyRecording.ts` | `<video>.keys.json`, the keyboard's `<video>.cursor.json`. |
@@ -127,7 +127,7 @@ list agree; the compositor's mix is unchanged.
 ## Replacing the sounds
 
 A file of the same name in `<userData>/sounds/` replaces a bundled sample, in the preview and in
-the export. On Linux that folder is `~/.config/openscreen/sounds/`.
+the export. That folder is `~/.config/openscreen/sounds/`.
 
 - Clicks: `click-down.wav`, `click-up.wav`.
 - Keys: `key-1.wav` to `key-9.wav`, `key-up-1.wav` to `key-up-3.wav`, `space.wav`, `enter.wav`,
@@ -148,12 +148,11 @@ sudo sh <resources>/electron/native/bin/linux-x64/keytickd/install.sh
 ```
 
 Run it again after an update that changes the service. `uninstall.sh` in the same folder removes
-it. Without the service the toggle stays visible on Linux, says why it cannot be turned on, and
+it. Without the service the toggle stays visible, says why it cannot be turned on, and
 everything else works as before.
 
 ## Not built
 
-- Key capture on Windows and macOS.
 - Showing pressed keys on screen.
 - Agent tools to read or write the key track, or to silence one press. The agent can turn the
   sound on and off and set its level through `setEditorSettings`.

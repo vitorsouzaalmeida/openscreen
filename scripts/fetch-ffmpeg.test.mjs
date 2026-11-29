@@ -2,7 +2,7 @@
 // so itself: "tag, asset name and digest are one unit. Re-pin all three or none."
 // Nothing enforced it. A re-pin that moved some entries and not others merges clean
 // — the edits do not even touch the same lines — and then fails only on the arch
-// nobody builds in CI, where `npm run build:linux` dies on a 404 from the pinned
+// nobody builds day to day, where `npm run build:linux` dies on a 404 from the pinned
 // release before it has done anything.
 //
 // That is not hypothetical: the linux-arm64 shared entry arrived naming
@@ -34,7 +34,7 @@ describe("fetch-ffmpeg pins", () => {
 	// Without this, a reformat that breaks the regexes above would leave every other
 	// assertion iterating an empty array and passing vacuously.
 	it("still finds the pin table", () => {
-		expect(assets.length).toBeGreaterThanOrEqual(8);
+		expect(assets.length).toBeGreaterThanOrEqual(4);
 		expect(digests).toHaveLength(assets.length);
 	});
 

@@ -8,7 +8,6 @@ vi.mock("@/contexts/ShortcutsContext", async () => {
 	return {
 		useShortcuts: () => ({
 			shortcuts: DEFAULT_SHORTCUTS,
-			isMac: false,
 			isConfigOpen: false,
 			openConfig: vi.fn(),
 			closeConfig: vi.fn(),
@@ -78,7 +77,6 @@ describe("NewEditorShell timeline height", () => {
 				/* noop */
 			},
 			findRecordingCamera: () => Promise.resolve(null),
-			preparePreviewAudioTrack: () => Promise.resolve(null),
 			isAppPackaged: () => false,
 		};
 		Element.prototype.scrollTo = () => {

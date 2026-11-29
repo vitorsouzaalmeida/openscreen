@@ -5,7 +5,7 @@
 // two places to keep the tray, the display-sleep blocker and `appRecording` in step.
 //
 // Every path now goes through `setAppRecording` in handlers.ts. The scan below is
-// syntactic, like macSpaces.test.ts: registerIpcHandlers needs all of Electron to run.
+// syntactic: registerIpcHandlers needs all of Electron to run.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -37,9 +37,9 @@ describe("recording state routing", () => {
 		expect(body).toContain("onRecordingStateChange?.(recording, sourceName, preparing)");
 	});
 
-	it.each(["windows", "mac", "linux"])("a native %s start and stop notify it", (platform) => {
-		expect(handlerBody(`start-native-${platform}-recording`)).toContain("setAppRecording(true");
-		expect(handlerBody(`stop-native-${platform}-recording`)).toContain("setAppRecording(false");
+	it("a native start and stop notify it", () => {
+		expect(handlerBody("start-native-linux-recording")).toContain("setAppRecording(true");
+		expect(handlerBody("stop-native-linux-recording")).toContain("setAppRecording(false");
 	});
 
 	it("the browser path notifies it", () => {

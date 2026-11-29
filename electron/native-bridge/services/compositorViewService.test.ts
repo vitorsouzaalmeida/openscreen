@@ -1,7 +1,6 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { WebFrameMain } from "electron";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CURSOR_THEMES, DEFAULT_CURSOR_SPRITES } from "../../../src/lib/cursor/cursorThemes";
 import type { CompositorViewAddon, GifExportStats } from "../../native/compositor-view/addon";
@@ -10,8 +9,6 @@ import {
 	CompositorViewService,
 	ffmpegSharedBinCandidates,
 	resolveSceneAssetPaths,
-	SHARED_SLOT_RELEASE_DELAY_MS,
-	sharedSlotHoldMs,
 } from "./compositorViewService";
 
 describe("native GIF cancellation capability", () => {
@@ -102,257 +99,22 @@ describe("native MP4 cancellation capability", () => {
 	});
 });
 
-describe("CompositorViewService frames handed over as shared GPU textures", () => {
-	const target = { frameTreeNodeId: 1 } as unknown as WebFrameMain;
-	const sharedFrame = {
-		gen: 3,
-		slot: 1,
-		handle: Buffer.from([1, 2, 3, 4, 5, 6, 7, 8]),
-		width: 4,
-		height: 2,
-		footage: null,
-		footageProjective: false,
-	};
-
-	function setup(
-		options: {
-			addon?: Partial<CompositorViewAddon>;
-			gpuCompositing?: boolean | (() => boolean);
-			displayHz?: number | null;
-		} = {},
-	) {
-		const addon = {
-			createView: vi.fn(() => 7),
-			setSharedFrames: vi.fn(() => true),
-			readSharedFrame: vi.fn(() => sharedFrame),
-			readFrame: vi.fn(() => null),
-			releaseSharedFrame: vi.fn(),
-			destroyView: vi.fn(),
-			...options.addon,
-		};
-		const imported = { release: vi.fn() };
-		let allReferencesReleased: (() => void) | undefined;
-		const sharedTexture = {
-			importSharedTexture: vi.fn((importOptions: Electron.ImportSharedTextureOptions) => {
-				allReferencesReleased = importOptions.allReferencesReleased as () => void;
-				return imported as unknown as Electron.SharedTextureImported;
-			}),
-			sendSharedTexture: vi.fn(async () => undefined),
-		};
-		const gpu = options.gpuCompositing ?? true;
+describe("CompositorViewService preview frames", () => {
+	it("reads the frame's pixels back from the addon, or null when nothing is newer", () => {
+		const packet = { gen: 4, width: 4, height: 2, data: Buffer.alloc(32) };
+		const readFrame = vi.fn<CompositorViewAddon["readFrame"]>(() => packet);
 		const service = new CompositorViewService({
-			addon: addon as unknown as CompositorViewAddon,
-			sharedTexture,
-			gpuCompositing: typeof gpu === "function" ? gpu : () => gpu,
-			displayHz: () => options.displayHz ?? 60,
+			addon: { createView: () => 7, readFrame } as unknown as CompositorViewAddon,
 		});
 		const id = service.createView({ x: 0, y: 0, width: 4, height: 2 });
-		return {
-			addon,
-			id,
-			imported,
-			service,
-			sharedTexture,
-			releaseEverywhere: () => allReferencesReleased?.(),
-		};
-	}
 
-	afterEach(() => {
-		vi.unstubAllEnvs();
-	});
+		expect(service.readFrame(id, 3)).toBe(packet);
+		expect(readFrame).toHaveBeenCalledWith(id, 3);
 
-	it("sends the texture to the frame that asked, and answers with its receipt", async () => {
-		const { addon, id, imported, service, sharedTexture } = setup();
-		expect(addon.setSharedFrames).toHaveBeenCalledWith(id, true);
-
-		const receipt = await service.readFrame(id, 2, target);
-
-		expect(addon.readSharedFrame).toHaveBeenCalledWith(id, 2);
-		expect(sharedTexture.importSharedTexture).toHaveBeenCalledWith(
-			expect.objectContaining({
-				textureInfo: {
-					pixelFormat: "rgba",
-					codedSize: { width: 4, height: 2 },
-					handle: { ntHandle: sharedFrame.handle },
-				},
-			}),
-		);
-		const meta = {
-			viewId: id,
-			gen: 3,
-			width: 4,
-			height: 2,
-			footage: null,
-			footageProjective: false,
-		};
-		expect(sharedTexture.sendSharedTexture).toHaveBeenCalledWith(
-			{ frame: target, importedSharedTexture: imported },
-			meta,
-		);
-		expect(receipt).toEqual({ ...meta, shared: true });
-		// This process's reference goes at once: the renderer holds its own.
-		expect(imported.release).toHaveBeenCalled();
-		expect(addon.releaseSharedFrame).not.toHaveBeenCalled();
-	});
-
-	it("hands the slot back a while after Chromium has let go of the texture everywhere", async () => {
-		vi.useFakeTimers();
-		try {
-			const { addon, id, releaseEverywhere, service } = setup();
-			await service.readFrame(id, 0, target);
-
-			releaseEverywhere();
-			// Not at once: the GPU copy into the canvas may still be queued behind the release.
-			vi.advanceTimersByTime(SHARED_SLOT_RELEASE_DELAY_MS - 1);
-			expect(addon.releaseSharedFrame).not.toHaveBeenCalled();
-
-			vi.advanceTimersByTime(1);
-			expect(addon.releaseSharedFrame).toHaveBeenCalledWith(id, 1, 3);
-		} finally {
-			vi.useRealTimers();
-		}
-	});
-
-	it("holds the slot two frames of a slow display, never less than the floor", async () => {
-		expect(sharedSlotHoldMs(60)).toBe(SHARED_SLOT_RELEASE_DELAY_MS);
-		expect(sharedSlotHoldMs(144)).toBe(SHARED_SLOT_RELEASE_DELAY_MS);
-		expect(sharedSlotHoldMs(30)).toBe(67);
-		expect(sharedSlotHoldMs(null)).toBe(SHARED_SLOT_RELEASE_DELAY_MS);
-		expect(sharedSlotHoldMs(0)).toBe(SHARED_SLOT_RELEASE_DELAY_MS);
-
-		vi.useFakeTimers();
-		try {
-			const { addon, id, releaseEverywhere, service } = setup({ displayHz: 30 });
-			await service.readFrame(id, 0, target);
-			releaseEverywhere();
-			vi.advanceTimersByTime(66);
-			expect(addon.releaseSharedFrame).not.toHaveBeenCalled();
-			vi.advanceTimersByTime(1);
-			expect(addon.releaseSharedFrame).toHaveBeenCalledWith(id, 1, 3);
-		} finally {
-			vi.useRealTimers();
-		}
-	});
-
-	it("holds every frame in flight on its own clock, so none of them loses its slot", async () => {
-		vi.useFakeTimers();
-		try {
-			const frames = [
-				{ ...sharedFrame, gen: 3, slot: 1 },
-				{ ...sharedFrame, gen: 4, slot: 2 },
-			];
-			const { addon, id, service, sharedTexture } = setup({
-				addon: { readSharedFrame: vi.fn(() => frames.shift() ?? null) },
-			});
-			const released: Array<() => void> = [];
-			sharedTexture.importSharedTexture.mockImplementation((options) => {
-				released.push(options.allReferencesReleased as () => void);
-				return { release: vi.fn() } as unknown as Electron.SharedTextureImported;
-			});
-			await service.readFrame(id, 0, target);
-			await service.readFrame(id, 3, target);
-
-			released[0]();
-			vi.advanceTimersByTime(20);
-			released[1]();
-			vi.advanceTimersByTime(SHARED_SLOT_RELEASE_DELAY_MS - 20);
-			expect(addon.releaseSharedFrame).toHaveBeenCalledTimes(1);
-			expect(addon.releaseSharedFrame).toHaveBeenLastCalledWith(id, 1, 3);
-			vi.advanceTimersByTime(20);
-			expect(addon.releaseSharedFrame).toHaveBeenLastCalledWith(id, 2, 4);
-		} finally {
-			vi.useRealTimers();
-		}
-	});
-
-	it("goes back to read-back when a delivery fails", async () => {
-		const { addon, id, service, sharedTexture } = setup();
-		sharedTexture.sendSharedTexture.mockRejectedValueOnce(new Error("timed out after 1000ms"));
-		const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-		try {
-			expect(await service.readFrame(id, 0, target)).toBeNull();
-		} finally {
-			warn.mockRestore();
-		}
-		expect(addon.setSharedFrames).toHaveBeenLastCalledWith(id, false);
-
-		vi.mocked(addon.readSharedFrame).mockClear();
-		await service.readFrame(id, 3, target);
-		expect(addon.readSharedFrame).not.toHaveBeenCalled();
-		expect(addon.readFrame).toHaveBeenCalledWith(id, 3);
-	});
-
-	it("frees the slot itself when the texture never got imported", async () => {
-		const { addon, id, service, sharedTexture } = setup();
-		sharedTexture.importSharedTexture.mockImplementationOnce(() => {
-			throw new TypeError("Invalid ntHandle value");
-		});
-		const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-		try {
-			await service.readFrame(id, 0, target);
-		} finally {
-			warn.mockRestore();
-		}
-		expect(addon.releaseSharedFrame).toHaveBeenCalledWith(id, 1, 3);
-	});
-
-	it("reads pixels for a view whose render thread went back to read-back on its own", async () => {
-		const packet = { gen: 4, width: 4, height: 2, data: Buffer.alloc(32) };
-		const { id, service, sharedTexture } = setup({
-			addon: { readSharedFrame: vi.fn(() => null), readFrame: vi.fn(() => packet) },
-		});
-
-		expect(await service.readFrame(id, 3, target)).toBe(packet);
-		expect(sharedTexture.sendSharedTexture).not.toHaveBeenCalled();
-	});
-
-	it("keeps a view on read-back when Chromium does not composite on the GPU", async () => {
-		const { addon, id, service } = setup({ gpuCompositing: false });
-		expect(addon.setSharedFrames).not.toHaveBeenCalled();
-
-		await service.readFrame(id, 0, target);
-		expect(addon.readSharedFrame).not.toHaveBeenCalled();
-		expect(addon.readFrame).toHaveBeenCalledWith(id, 0);
-	});
-
-	it("goes back to read-back when GPU compositing drops to software mid-session", async () => {
-		let gpu = true;
-		const { addon, id, service, sharedTexture } = setup({ gpuCompositing: () => gpu });
-		expect(addon.setSharedFrames).toHaveBeenCalledWith(id, true);
-
-		gpu = false;
-		await service.readFrame(id, 0, target);
-		expect(sharedTexture.importSharedTexture).not.toHaveBeenCalled();
-		expect(addon.setSharedFrames).toHaveBeenLastCalledWith(id, false);
-		expect(addon.readFrame).toHaveBeenCalledWith(id, 0);
-	});
-
-	it("keeps a view on read-back when OPENSCREEN_PREVIEW_READBACK=1", () => {
-		vi.stubEnv("OPENSCREEN_PREVIEW_READBACK", "1");
-		const { addon } = setup();
-		expect(addon.setSharedFrames).not.toHaveBeenCalled();
-	});
-
-	it("keeps a view on read-back when the addon cannot share (not Windows, software backend)", async () => {
-		const { id, service, sharedTexture } = setup({
-			addon: { setSharedFrames: vi.fn(() => false) },
-		});
-
-		await service.readFrame(id, 0, target);
-		expect(sharedTexture.importSharedTexture).not.toHaveBeenCalled();
+		readFrame.mockReturnValueOnce(null);
+		expect(service.readFrame(id, 4)).toBeNull();
 	});
 });
-
-/** A source checkout's `crates/.cargo/config.toml`, with `FFMPEG_DIR` written as `body`. */
-function writeCargoConfig(root: string, body: string): void {
-	const cargoDir = path.join(root, "crates", ".cargo");
-	fs.mkdirSync(cargoDir, { recursive: true });
-	fs.writeFileSync(
-		path.join(cargoDir, "config.toml"),
-		`# pin comment\n[env]\n${body}\nLIBCLANG_PATH = "C:\\\\Program Files\\\\LLVM\\\\bin"\n`,
-		"utf8",
-	);
-}
 
 describe("CompositorViewService checks an effect's code off the main thread", () => {
 	const service = (checkShaderEffect: CompositorViewAddon["checkShaderEffect"]) =>
@@ -387,78 +149,22 @@ describe("CompositorViewService checks an effect's code off the main thread", ()
 });
 
 describe("ffmpegSharedBinCandidates", () => {
-	let tmpRoot: string;
+	it("starts at the arch-tagged native bin dir under the app root", () => {
+		const candidates = ffmpegSharedBinCandidates("/app");
 
-	beforeEach(() => {
-		tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "openscreen-ffmpeg-pin-test-"));
-	});
-
-	afterEach(() => {
-		fs.rmSync(tmpRoot, { recursive: true, force: true });
-	});
-
-	it("reads the dev-vendored dir off the cargo pin instead of a second hardcoded copy of the name", () => {
-		// The pin has moved before (floating `master-latest` → fixed `n8.1.2`) and
-		// left this list probing a directory that no longer existed. Deriving it
-		// means the next repin cannot rot the loader.
-		writeCargoConfig(
-			tmpRoot,
-			`FFMPEG_DIR = { value = "thirdparty/ffmpeg-n9.9.9-win64-lgpl-shared", relative = true }`,
-		);
-		const candidates = ffmpegSharedBinCandidates(tmpRoot).map((p) => p.replace(/\\/g, "/"));
-
-		expect(candidates[0]).toBe(
-			`${tmpRoot.replace(/\\/g, "/")}/crates/thirdparty/ffmpeg-n9.9.9-win64-lgpl-shared/bin`,
-		);
-		expect(candidates[1]).toMatch(/electron\/native\/bin\/(win32|darwin|linux)-(x64|arm64)$/);
-	});
-
-	it("accepts the plain-string spelling of the pin as well as the table one", () => {
-		writeCargoConfig(tmpRoot, `FFMPEG_DIR = "thirdparty/ffmpeg-plain"`);
-		const candidates = ffmpegSharedBinCandidates(tmpRoot).map((p) => p.replace(/\\/g, "/"));
-
-		expect(candidates[0]).toBe(`${tmpRoot.replace(/\\/g, "/")}/crates/thirdparty/ffmpeg-plain/bin`);
-	});
-
-	it("keeps an absolute pin absolute rather than nesting it under the crate dir", () => {
-		// `path.isAbsolute` is platform-dependent — "C:/vendor" is absolute on
-		// Windows and relative on POSIX — so spell the pin through path.resolve
-		// and assert the behaviour rather than one platform's drive letter.
-		const absolutePin = path.resolve("/vendor/ffmpeg").replace(/\\/g, "/");
-		writeCargoConfig(tmpRoot, `FFMPEG_DIR = "${absolutePin}"`);
-		const candidates = ffmpegSharedBinCandidates(tmpRoot).map((p) => p.replace(/\\/g, "/"));
-
-		expect(candidates[0]).toBe(`${absolutePin}/bin`);
-		expect(candidates[0]).not.toContain("crates");
-	});
-
-	it("starts at the arch-tagged native bin dir when there is no cargo pin to read", () => {
-		// Packaged builds ship no `crates/` at all — the dev candidate must drop
-		// out silently rather than contribute a path that can never exist.
-		const candidates = ffmpegSharedBinCandidates(tmpRoot).map((p) => p.replace(/\\/g, "/"));
-
-		expect(candidates[0]).toMatch(/electron\/native\/bin\/(win32|darwin|linux)-(x64|arm64)$/);
-		expect(candidates.some((c) => c.includes("crates"))).toBe(false);
-	});
-
-	it("ignores a cargo config that pins no FFMPEG_DIR", () => {
-		writeCargoConfig(tmpRoot, `SOME_OTHER_VAR = "thirdparty/nope"`);
-		const candidates = ffmpegSharedBinCandidates(tmpRoot).map((p) => p.replace(/\\/g, "/"));
-
-		expect(candidates.some((c) => c.includes("crates"))).toBe(false);
+		expect(candidates[0]).toMatch(/^\/app\/electron\/native\/bin\/linux-(x64|arm64)$/);
 	});
 
 	it("also probes process.resourcesPath, since electron/native/bin ships only via extraResources in packaged builds", () => {
-		writeCargoConfig(tmpRoot, `FFMPEG_DIR = { value = "thirdparty/ffmpeg-x", relative = true }`);
 		const original = process.resourcesPath;
 		Object.defineProperty(process, "resourcesPath", {
-			value: "C:/fake/resources",
+			value: "/fake/resources",
 			configurable: true,
 		});
 		try {
-			const candidates = ffmpegSharedBinCandidates(tmpRoot).map((p) => p.replace(/\\/g, "/"));
+			const candidates = ffmpegSharedBinCandidates("/app");
 			expect(candidates).toContain(
-				`C:/fake/resources/electron/native/bin/${candidates[1]!.split("/").at(-1)}`,
+				`/fake/resources/electron/native/bin/${candidates[0]!.split("/").at(-1)}`,
 			);
 		} finally {
 			Object.defineProperty(process, "resourcesPath", { value: original, configurable: true });
@@ -532,82 +238,6 @@ describe("buildCandidatePaths", () => {
 	it("keeps the env override first", () => {
 		const candidates = buildCandidatePaths(tmpRoot, false, "/explicit/compositor_view.node");
 		expect(norm(candidates[0]!)).toBe("/explicit/compositor_view.node");
-	});
-});
-
-describe("CompositorViewService ffmpeg PATH prepend", () => {
-	let tmpRoot: string;
-	let originalPath: string | undefined;
-	let originalPlatform: PropertyDescriptor | undefined;
-
-	beforeEach(() => {
-		tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "openscreen-compositor-test-"));
-		originalPath = process.env.PATH;
-		originalPlatform = Object.getOwnPropertyDescriptor(process, "platform");
-		Object.defineProperty(process, "platform", { value: "win32", configurable: true });
-	});
-
-	afterEach(() => {
-		fs.rmSync(tmpRoot, { recursive: true, force: true });
-		process.env.PATH = originalPath;
-		if (originalPlatform) {
-			Object.defineProperty(process, "platform", originalPlatform);
-		}
-	});
-
-	/** Lay down a source checkout: the cargo pin plus the tree it points at. */
-	function vendorPinnedFfmpeg(root: string): string {
-		writeCargoConfig(
-			root,
-			`FFMPEG_DIR = { value = "thirdparty/ffmpeg-n8.1.2-win64-lgpl-shared", relative = true }`,
-		);
-		const dir = path.join(root, "crates", "thirdparty", "ffmpeg-n8.1.2-win64-lgpl-shared", "bin");
-		fs.mkdirSync(dir, { recursive: true });
-		return dir;
-	}
-
-	it("prepends the ffmpeg shared-DLL dir to PATH when it exists, even though the addon itself is absent", () => {
-		const ffmpegDir = vendorPinnedFfmpeg(tmpRoot);
-		process.env.PATH = "C:\\Windows\\System32";
-
-		const service = new CompositorViewService({ appRoot: tmpRoot, isPackaged: false });
-		expect(service.hasAddon()).toBe(false); // no compositor_view.node under tmpRoot
-		expect(process.env.PATH?.split(path.delimiter)).toContain(ffmpegDir);
-	});
-
-	it("skips a pinned dir the checkout never vendored, instead of putting a dead path on PATH", () => {
-		// The exact rot this derivation removes: a pin naming a tree that isn't
-		// on disk must contribute nothing, not a candidate that can never resolve.
-		writeCargoConfig(tmpRoot, `FFMPEG_DIR = "thirdparty/ffmpeg-not-vendored"`);
-		process.env.PATH = "C:\\Windows\\System32";
-		const before = process.env.PATH;
-
-		new CompositorViewService({ appRoot: tmpRoot, isPackaged: false }).hasAddon();
-
-		expect(process.env.PATH).toBe(before);
-	});
-
-	it("leaves PATH untouched when no ffmpeg shared-DLL dir exists", () => {
-		process.env.PATH = "C:\\Windows\\System32";
-		const before = process.env.PATH;
-
-		const service = new CompositorViewService({ appRoot: tmpRoot, isPackaged: false });
-		service.hasAddon();
-
-		expect(process.env.PATH).toBe(before);
-	});
-
-	it("does not duplicate the entry when PATH already contains it", () => {
-		const ffmpegDir = vendorPinnedFfmpeg(tmpRoot);
-		process.env.PATH = "C:\\Windows\\System32";
-
-		// simulates a second view/service instance loading after PATH was
-		// already primed by the first — same appRoot, fresh instance.
-		new CompositorViewService({ appRoot: tmpRoot, isPackaged: false }).hasAddon();
-		new CompositorViewService({ appRoot: tmpRoot, isPackaged: false }).hasAddon();
-
-		const occurrences = process.env.PATH?.split(path.delimiter).filter((p) => p === ffmpegDir);
-		expect(occurrences?.length).toBe(1);
 	});
 });
 

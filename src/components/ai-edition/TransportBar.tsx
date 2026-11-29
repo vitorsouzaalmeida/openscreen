@@ -28,7 +28,7 @@ export const TransportBar = memo(function TransportBar({
 	onTogglePlay,
 }: TransportBarProps) {
 	const te = useScopedT("editor");
-	const { shortcuts, isMac } = useShortcuts();
+	const { shortcuts } = useShortcuts();
 	// Same reason as PlayheadOverlay (see V4Timeline.tsx): the timecode is animated
 	// during playback, so it subscribes to the playhead directly instead of forcing
 	// V4Timeline — and the whole editor shell above it — to re-render once per frame
@@ -45,7 +45,7 @@ export const TransportBar = memo(function TransportBar({
 
 	return (
 		<div className={styles.transport} role="toolbar" aria-label={te("transport.playbackControls")}>
-			<Tooltip content={playLabel} shortcut={formatBinding(shortcuts.playPause, isMac)}>
+			<Tooltip content={playLabel} shortcut={formatBinding(shortcuts.playPause)}>
 				<button
 					type="button"
 					className={`${styles.tbtn} ${styles.play}`}

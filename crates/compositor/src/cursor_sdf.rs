@@ -15,8 +15,8 @@
 //!    droit (le champ y est affine) et n'arrondit un coin que d'un demi-texel source.
 //!
 //! La texture (R16F, même rect que le sprite) garde les distances telles quelles : un demi-flottant
-//! est exact au millième près autour de zéro, là où la silhouette se joue, et il est filtrable sur
-//! les trois backends (D3D11, Metal, wgpu), contrairement au R32F.
+//! est exact au millième près autour de zéro, là où la silhouette se joue, et il est filtrable,
+//! contrairement au R32F.
 
 use anyhow::{anyhow, Result};
 

@@ -1,5 +1,5 @@
 // `openscreen mcp` forwarding to the running app (#1174), over the real channel: a
-// named pipe on Windows, a Unix socket elsewhere. The "app" is `serveAppChannel` with
+// Unix socket. The "app" is `serveAppChannel` with
 // an in-memory editor and a real DocumentService; the "stdio process" is `routeToApp`
 // with its own local runner, as stdio-server.ts wires them.
 
@@ -171,10 +171,7 @@ describe("discovery", () => {
 		const file = discoveryFilePath(userData);
 		const route = cliRouter();
 		for (const pid of [dead, process.pid]) {
-			const endpoint =
-				process.platform === "win32"
-					? "\\\\.\\pipe\\openscreen-mcp-gone"
-					: path.join(userData, "gone.sock");
+			const endpoint = path.join(userData, "gone.sock");
 			writeFileSync(file, JSON.stringify({ pid, endpoint, token: "x" }));
 			expect((await route(LIST_PROJECTS_TOOL, {})).isError).toBeFalsy();
 		}
@@ -182,10 +179,7 @@ describe("discovery", () => {
 	});
 
 	it("gives up on an endpoint that accepts and never answers", async () => {
-		const endpoint =
-			process.platform === "win32"
-				? `\\\\.\\pipe\\openscreen-mcp-mute-${process.pid}`
-				: path.join(userData, "mute.sock");
+		const endpoint = path.join(userData, "mute.sock");
 		const mute = net.createServer(() => undefined);
 		await new Promise<void>((resolve) => mute.listen(endpoint, resolve));
 		try {
@@ -405,12 +399,9 @@ describe("access", () => {
 		expect(Buffer.concat(received).length).toBe(0);
 	});
 
-	it.skipIf(process.platform === "win32")(
-		"keeps the socket and the token file private",
-		async () => {
-			await startApp();
-			expect(statSync(discoveryFilePath(userData)).mode & 0o077).toBe(0);
-			expect(statSync(channel?.endpoint ?? "").mode & 0o077).toBe(0);
-		},
-	);
+	it("keeps the socket and the token file private", async () => {
+		await startApp();
+		expect(statSync(discoveryFilePath(userData)).mode & 0o077).toBe(0);
+		expect(statSync(channel?.endpoint ?? "").mode & 0o077).toBe(0);
+	});
 });

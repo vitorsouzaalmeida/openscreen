@@ -4,15 +4,13 @@
 //
 // WHY THIS EXISTS. The helper's unit tests mock `fetch`, so every assertion
 // about the wire format was made against a hand-written fixture rather than the
-// binary. Three defects lived in that blind spot at once on macOS: no ggml
-// dylib was staged next to the executable, the executable carried an absolute
-// rpath into the build tree, and `backend`/`detected_language` reported values
-// the helper had never actually resolved. All three are things only a real
-// request can see.
+// binary. Three defects lived in that blind spot at once: no ggml library was
+// staged next to the executable, the executable carried an absolute rpath into
+// the build tree, and `backend`/`detected_language` reported values the helper
+// had never actually resolved. All three are things only a real request can see.
 //
 // Usage:
-//   node scripts/test-whisper-stt.mjs                # macOS: synthesizes speech with `say`
-//   node scripts/test-whisper-stt.mjs --wav a.wav    # any platform: bring your own clip
+//   node scripts/test-whisper-stt.mjs --wav a.wav    # a 16 kHz mono clip of speech
 //   node scripts/test-whisper-stt.mjs --wav a.wav --ref "expected words"
 //   node scripts/test-whisper-stt.mjs --language fr  # force a language instead of auto
 //
@@ -24,7 +22,7 @@
 //   OPENSCREEN_ALIGNER_MODEL       CTC word aligner (default: the cached one for the detected
 //                                  language; the aligner checks run only when it is there)
 
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -44,17 +42,10 @@ const argOf = (flag) => {
 	return i >= 0 && i + 1 < process.argv.length ? process.argv[i + 1] : null;
 };
 
-const TAG = `${process.platform}-${process.arch}`;
+const TAG = `linux-${process.arch}`;
 const BIN =
 	process.env.OPENSCREEN_WHISPER_SERVER_EXE ??
-	path.join(
-		ROOT,
-		"electron",
-		"native",
-		"bin",
-		TAG,
-		process.platform === "win32" ? "whisper-stt-server.exe" : "whisper-stt-server",
-	);
+	path.join(ROOT, "electron", "native", "bin", TAG, "whisper-stt-server");
 
 const MODEL = process.env.OPENSCREEN_WHISPER_MODEL ?? defaultModelPath();
 const VAD_MODEL =
@@ -76,14 +67,9 @@ const REF_ARG = argOf("--ref");
  */
 function defaultModelPath() {
 	const file = path.join("stt-models", "whisper-ggml", "ggml-small-q8_0.bin");
-	const roots =
-		process.platform === "darwin"
-			? [path.join(os.homedir(), "Library", "Application Support")]
-			: process.platform === "win32"
-				? [process.env.APPDATA ?? ""]
-				: [process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config")];
-	const candidates = roots.flatMap((root) =>
-		["openscreen", "Openscreen", "Electron"].map((appName) => path.join(root, appName, file)),
+	const root = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config");
+	const candidates = ["openscreen", "Openscreen", "Electron"].map((appName) =>
+		path.join(root, appName, file),
 	);
 	return candidates.find((p) => fs.existsSync(p)) ?? candidates[0];
 }
@@ -120,24 +106,6 @@ function readWavMeta(file) {
 	if (!fmt || dataBytes == null) throw new Error(`${file} has no fmt/data chunk`);
 	const bytesPerFrame = (fmt.bitsPerSample / 8) * fmt.channels;
 	return { ...fmt, durationSec: dataBytes / bytesPerFrame / fmt.sampleRate };
-}
-
-/** macOS-only: synthesize a clip with a known transcript so WER is meaningful. */
-function synthesizeWav() {
-	const text =
-		"And so my fellow Americans, ask not what your country can do for you, " +
-		"ask what you can do for your country.";
-	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "whisper-stt-test-"));
-	const aiff = path.join(dir, "speech.aiff");
-	const wav = path.join(dir, "speech.wav");
-	for (const [cmd, args] of [
-		["say", ["-o", aiff, text]],
-		["afconvert", ["-f", "WAVE", "-d", "LEI16@16000", "-c", "1", aiff, wav]],
-	]) {
-		const r = spawnSync(cmd, args, { stdio: "inherit" });
-		if (r.status !== 0) throw new Error(`${cmd} failed (status ${r.status})`);
-	}
-	return { wav, ref: text, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
 
 const normalize = (s) =>
@@ -199,19 +167,11 @@ async function main() {
 		}
 	}
 
-	let wavPath = WAV_ARG;
-	let refText = REF_ARG;
-	// No-op unless we synthesize a clip into a temp dir that needs removing.
-	let cleanup = () => undefined;
+	const wavPath = WAV_ARG;
+	const refText = REF_ARG;
 	if (!wavPath) {
-		if (process.platform !== "darwin") {
-			console.error("FATAL: --wav <file> is required off macOS (no `say` to synthesize with).");
-			process.exit(2);
-		}
-		const made = synthesizeWav();
-		wavPath = made.wav;
-		refText = refText ?? made.ref;
-		cleanup = made.cleanup;
+		console.error("FATAL: --wav <file> is required.");
+		process.exit(2);
 	}
 
 	const meta = readWavMeta(wavPath);
@@ -295,7 +255,6 @@ async function main() {
 		}
 	} finally {
 		child.kill();
-		cleanup();
 	}
 
 	const segments = json.segments ?? [];
@@ -315,23 +274,14 @@ async function main() {
 	// the result is reported, and a FAIL there is a 500 rather than a bad body.
 	check(/§4\.1 guardrail: PASS/.test(stderr), "DTW guardrail passed in the helper");
 
-	// `backend` is documented as the source of truth for the device that ran.
-	// Metal reported as CPU is the exact bug this catches: ggml's Metal *device*
-	// is named "MTL0", so a matcher looking for "Metal" never fires.
-	const gpuExpected =
-		(process.platform === "darwin" && process.arch === "arm64") || process.platform === "win32";
+	// `backend` is documented as the source of truth for the device that ran. Which
+	// one that is depends on the host (Vulkan, or the CPU fallback), so only its
+	// shape is checked.
 	check(
 		typeof json.backend === "string" && json.backend.startsWith("whispercpp-"),
 		"backend is a contract value",
 		String(json.backend),
 	);
-	if (gpuExpected) {
-		check(
-			json.backend !== "whispercpp-cpu",
-			"backend reports GPU offload on a GPU-capable host",
-			String(json.backend),
-		);
-	}
 
 	// "auto" is a request value, never a response value: the helper must report
 	// the language whisper resolved.
@@ -430,13 +380,6 @@ async function main() {
 				"aligner frames are log-probabilities",
 				`max |sum - 1| = ${worst.toExponential(1)}`,
 			);
-			if (gpuExpected) {
-				check(
-					emissions.device !== "CPU",
-					"aligner runs on the GPU on a GPU-capable host",
-					emissions.device,
-				);
-			}
 			// Letters, not words: the aligner spells "OpenScreen" as it hears it.
 			// Measured: 0.31 on a real French take, 0.11 on English TTS; a forward
 			// pass gone wrong decodes to noise, near 1.

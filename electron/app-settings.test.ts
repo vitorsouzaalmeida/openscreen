@@ -66,7 +66,6 @@ describe("app settings store", () => {
 		const dir = temp();
 		const store = new AppSettingsStore(dir);
 		const source = {
-			platform: "win32",
 			kind: "screen",
 			id: "screen:1",
 			name: "Display",
@@ -86,7 +85,7 @@ describe("app settings store", () => {
 		const store = new AppSettingsStore(dir);
 		store.setRecordingPreferences({ micEnabled: true });
 		expect(() => store.setRecordingPreferences({ micEnabled: "yes" as never })).toThrow(TypeError);
-		expect(() => store.setRecordingPreferences({ hideDesktopIcons: 1 as never })).toThrow(
+		expect(() => store.setRecordingPreferences({ keySoundsEnabled: 1 as never })).toThrow(
 			TypeError,
 		);
 		expect(store.getSnapshot().recording.micEnabled).toBe(true);

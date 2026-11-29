@@ -20,7 +20,6 @@ import {
 	serializeStylePresetFile,
 	stylePresetFileBaseName,
 } from "../../src/lib/ai-edition/stylePresets";
-import { renameWithRetry } from "../atomic-rename";
 
 export type StylePresetErrorCode = "NAME_TAKEN" | "NOT_FOUND" | "INVALID_ID";
 
@@ -157,7 +156,7 @@ export class StylePresetService {
 				// names are the SAME file, so "write the new one, delete the old one" would delete
 				// the preset. Rewrite in place, then let rename change the case.
 				await this.writeAtomic(from, json);
-				await renameWithRetry(from, to);
+				await fs.rename(from, to);
 			} else {
 				await this.writeAtomic(to, json);
 				try {
@@ -319,7 +318,7 @@ export class StylePresetService {
 			await handle.sync();
 			await handle.close();
 			handle = undefined;
-			await renameWithRetry(tempPath, filePath);
+			await fs.rename(tempPath, filePath);
 		} catch (error) {
 			await handle?.close().catch(() => undefined);
 			await fs.unlink(tempPath).catch(() => undefined);

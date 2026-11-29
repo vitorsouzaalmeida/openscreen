@@ -1632,7 +1632,7 @@ function attachedEffectImage(
 
 /** The code and parameter layout `addEffect` or `setEffectDefinition` will have the compositor
  *  check, read from the same arguments the executor reads; `null` for a call that compiles nothing.
- *  The check is asynchronous (a Metal compile takes 120 ms and more) and the executor is not: the
+ *  The check is asynchronous (the real shader compile is slow) and the executor is not: the
  *  async wrapper asks first, then hands the answer over (`shaderEffectCheckLookup`). */
 export function shaderEffectToCheck(
 	document: AxcutDocument,

@@ -11,15 +11,11 @@ import { isWaylandSession } from "../wayland";
 //
 // So on X11 each type gets its own call, one after the other. Not on Wayland:
 // there Electron serves both types from a single PipeWire capturer, and one
-// call per type would raise the portal picker twice. Not on Windows or macOS
-// either, where nothing points at this and the combined call is what ships.
-export function shouldEnumerateSourceTypesSeparately(
-	platform: NodeJS.Platform,
-	env: Partial<NodeJS.ProcessEnv>,
-): boolean {
+// call per type would raise the portal picker twice.
+export function shouldEnumerateSourceTypesSeparately(env: Partial<NodeJS.ProcessEnv>): boolean {
 	// The same test that turns on the PipeWire capturer at startup, whichever Ozone
 	// backend the app runs on.
-	return platform === "linux" && !isWaylandSession(env);
+	return !isWaylandSession(env);
 }
 
 export async function getSourcesByType<T>(

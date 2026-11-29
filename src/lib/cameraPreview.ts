@@ -30,16 +30,16 @@ function clampBounds(
 	};
 }
 
-/** Place the complete camera frame just above the bar's right end. */
-export function cameraPreviewBounds(workArea: Rect, bar?: Rect): Rect {
+/** Place the complete camera frame right of centre, just above where the bar sits. */
+export function cameraPreviewBounds(workArea: Rect): Rect {
 	const size = previewSize(
 		CAMERA_PREVIEW_DEFAULT_SIZE,
 		CAMERA_PREVIEW_DEFAULT_ASPECT_RATIO,
 		workArea,
 	);
 	return clampBounds(
-		bar ? bar.x + bar.width - size.width : workArea.x + workArea.width / 2 + 160,
-		(bar?.y ?? workArea.y + workArea.height - 84) - size.height - 8,
+		workArea.x + workArea.width / 2 + 160,
+		workArea.y + workArea.height - 84 - size.height - 8,
 		size,
 		workArea,
 	);

@@ -198,7 +198,7 @@ const TRANSCRIBE_NOTE =
 	"Speech: transcribe makes an asset's transcript with OpenScreen's on-device Whisper. Everything that reads speech needs it (getTranscript, getTranscriptWords, removeWords, the captions); a fresh take has none until you call it.";
 
 const LIST_PROJECTS_DESCRIPTION =
-	"List every OpenScreen project: id, title, last update, asset count, and `open`: whether the OpenScreen editor has it open, in which case an edit to it goes through the editor, shows there live and the user can undo it with Ctrl/Cmd+Z. Pass a project's id as `projectId` to any other tool to read or edit that project.";
+	"List every OpenScreen project: id, title, last update, asset count, and `open`: whether the OpenScreen editor has it open, in which case an edit to it goes through the editor, shows there live and the user can undo it with Ctrl+Z. Pass a project's id as `projectId` to any other tool to read or edit that project.";
 
 const PROJECT_ID_DESCRIPTION =
 	"The project to act on, from listProjects. Omit it only for the project open in the OpenScreen editor, which works only while the app runs.";
@@ -216,9 +216,9 @@ const PROJECT_CHANGED_MESSAGE =
 	"The edit was NOT applied: the project was opened in the editor or saved elsewhere while this call ran. Call getCurrentDocument with the same projectId to re-read it, then retry.";
 
 const CHECKPOINT_REQUIRED_MESSAGES: Record<McpTransport, string> = {
-	app: "The edit was NOT applied: this project is not open in the editor, so the user cannot undo an edit to it with Ctrl/Cmd+Z. Call createCheckpoint with this projectId first, so restoreCheckpoint can take your edits back in one step, then retry.",
+	app: "The edit was NOT applied: this project is not open in the editor, so the user cannot undo an edit to it with Ctrl+Z. Call createCheckpoint with this projectId first, so restoreCheckpoint can take your edits back in one step, then retry.",
 	stdio:
-		"The edit was NOT applied: OpenScreen is not running (or not answering), so this server saves each edit straight to the project's file, where Ctrl/Cmd+Z cannot reach it. Call createCheckpoint with this projectId first, so restoreCheckpoint can take your edits back in one step, then retry.",
+		"The edit was NOT applied: OpenScreen is not running (or not answering), so this server saves each edit straight to the project's file, where Ctrl+Z cannot reach it. Call createCheckpoint with this projectId first, so restoreCheckpoint can take your edits back in one step, then retry.",
 };
 
 // ponytail: kept in memory, last 20 only. In the app one store serves every
@@ -252,7 +252,7 @@ const DESTRUCTIVE_TOOLS: ReadonlySet<string> = new Set([
 
 /** What a client is told about projects and checkpoints. */
 const CORE_PREAMBLE: readonly string[] = [
-	"These tools act on the user's OpenScreen projects: call listProjects for their ids, and pass one as projectId. Every edit is saved straight away. While the OpenScreen app runs, this server hands each call to it: an edit to the project open in its editor appears there, where the user can undo it with Ctrl/Cmd+Z, and any other project is saved to its file. When the app is not running, every project is read from and saved to its file, and Ctrl/Cmd+Z cannot reach the edit.",
+	"These tools act on the user's OpenScreen projects: call listProjects for their ids, and pass one as projectId. Every edit is saved straight away. While the OpenScreen app runs, this server hands each call to it: an edit to the project open in its editor appears there, where the user can undo it with Ctrl+Z, and any other project is saved to its file. When the app is not running, every project is read from and saved to its file, and Ctrl+Z cannot reach the edit.",
 	"Before a series of edits, call createCheckpoint with the same projectId. Undo is one step per call, so if the result is not what the user wanted, restoreCheckpoint takes the project back in one step instead of many. A project that is not open in the editor cannot be edited until it has a checkpoint, since restoreCheckpoint is its only undo.",
 ];
 

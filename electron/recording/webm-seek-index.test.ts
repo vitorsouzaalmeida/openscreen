@@ -4,9 +4,6 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { reindexRecordingOnDisk } from "./webm-seek-index";
 
-/** The platforms whose native helpers already write an indexed file. */
-const NON_LINUX = ["darwin", "win32"] as const;
-
 /**
  * The property under test is not "does libavformat work" — the Rust side owns
  * that, and `crates/compositor/tests/remux_seek_index.rs` proves it. It is the
@@ -17,26 +14,12 @@ const NON_LINUX = ["darwin", "win32"] as const;
 describe("recording re-index", () => {
 	let dir: string;
 	const ORIGINAL = "original recording bytes";
-	const REAL_PLATFORM = process.platform;
-
-	const setPlatform = (value: NodeJS.Platform) =>
-		Object.defineProperty(process, "platform", { value, configurable: true });
-
-	/**
-	 * Pin the platform, because the wrapper is Linux-gated and returns
-	 * `unsupported-platform` before it touches anything else. Left to the real
-	 * platform, every case below stops at that guard and asserts nothing on a
-	 * macOS or Windows checkout — where this suite read as six red tests that
-	 * were neither the contributor's fault nor a real regression.
-	 */
 	beforeEach(async () => {
-		setPlatform("linux");
 		dir = await mkdtemp(path.join(tmpdir(), "openscreen-reindex-"));
 		vi.spyOn(console, "warn").mockImplementation(() => undefined);
 	});
 
 	afterEach(async () => {
-		setPlatform(REAL_PLATFORM);
 		await rm(dir, { recursive: true, force: true });
 		vi.restoreAllMocks();
 	});
@@ -130,19 +113,5 @@ describe("recording re-index", () => {
 
 		expect(result).toMatchObject({ reindexed: true });
 		expect(await readFile(filePath, "utf8")).toBe("remuxed bytes");
-	});
-
-	// Both platforms the guard is there for, so the Linux pin above can never
-	// quietly become the only thing this suite ever exercises.
-	it.each(NON_LINUX)("does nothing on %s, which captures an index already", async (platform) => {
-		const filePath = await makeRecording();
-		const service = fakeRemux("remuxed bytes");
-		setPlatform(platform);
-
-		const result = await reindexRecordingOnDisk(filePath, service);
-
-		expect(result).toEqual({ reindexed: false, reason: "unsupported-platform" });
-		expect(service.remuxSeekable).not.toHaveBeenCalled();
-		expect(await readFile(filePath, "utf8")).toBe(ORIGINAL);
 	});
 });

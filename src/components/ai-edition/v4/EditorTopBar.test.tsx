@@ -13,19 +13,12 @@ vi.mock("@/contexts/I18nContext", () => ({
 	useScopedT: () => (key: string) => key,
 }));
 
-// The platform decides whether the chips read Ctrl or ⌘.
-const platform = vi.hoisted(() => ({ isMac: false }));
-vi.mock("@/contexts/ShortcutsContext", () => ({
-	useShortcuts: () => ({ isMac: platform.isMac }),
-}));
-
 class StubResizeObserver {
 	observe = vi.fn();
 	unobserve = vi.fn();
 	disconnect = vi.fn();
 }
 beforeEach(() => {
-	platform.isMac = false;
 	vi.stubGlobal("ResizeObserver", StubResizeObserver);
 });
 
@@ -214,7 +207,7 @@ describe("AppMenu", () => {
 		expect(screen.queryByRole("menu")).not.toBeInTheDocument();
 	});
 
-	it("saves diagnostics through main, the editor having no menu bar on Windows and Linux", () => {
+	it("saves diagnostics through main, the editor having no menu bar", () => {
 		const saveDiagnostics = vi.fn(() => Promise.resolve());
 		(window as unknown as { electronAPI?: unknown }).electronAPI = { saveDiagnostics };
 		try {
@@ -419,18 +412,11 @@ describe("EditorTopBar responsive affordances and tooltips", () => {
 		return result;
 	}
 
-	it("shows the live shortcut as a chip on undo and redo, with ⌘ on macOS", async () => {
+	it("shows the live shortcut as a chip on undo and redo", async () => {
 		renderTopBar("Demo Project", { canUndo: true, canRedo: true });
 		expect((await tooltipOn("fixedActions.undo")).chip).toBe("Ctrl + Z");
 		// One chip, the first binding: redo is also on Ctrl + Y.
 		expect((await tooltipOn("fixedActions.redo")).chip).toBe("Ctrl + Shift + Z");
-	});
-
-	it("reads ⌘ and ⇧ from the platform", async () => {
-		platform.isMac = true;
-		renderTopBar("Demo Project", { canUndo: true, canRedo: true });
-		expect((await tooltipOn("fixedActions.undo")).chip).toBe("⌘ + Z");
-		expect((await tooltipOn("fixedActions.redo")).chip).toBe("⌘ + ⇧ + Z");
 	});
 
 	it("still opens the undo tooltip when there is nothing to undo", async () => {

@@ -6,20 +6,15 @@ export function isWaylandSession(env: Env): boolean {
 }
 
 /**
- * Whether Chromium draws this process's windows through its Wayland backend: a Linux Wayland
+ * Whether Chromium draws this process's windows through its Wayland backend: a Wayland
  * session, unless an explicit `--ozone-platform=x11` sent it to Xwayland, which
  * configureWaylandSupport leaves alone.
  */
 export function usesWaylandBackend(
-	platform: NodeJS.Platform,
 	commandLine: Pick<Electron.CommandLine, "getSwitchValue">,
 	env: Env,
 ): boolean {
-	return (
-		platform === "linux" &&
-		isWaylandSession(env) &&
-		commandLine.getSwitchValue("ozone-platform") !== "x11"
-	);
+	return isWaylandSession(env) && commandLine.getSwitchValue("ozone-platform") !== "x11";
 }
 
 /** Prefer Wayland in a Wayland session, while respecting an explicit backend. */
@@ -33,10 +28,7 @@ export function configureWaylandSupport(commandLine: CommandLine, env: Env): voi
 	 * Electron 46 alpha has the fix; OpenScreen adoption may take 3–4 months (Nov 2026).
 	 * TODO: Once we ship the fix for crbug.com/566940916, verify on Hyprland and remove.
 	 */
-	if (
-		usesWaylandBackend("linux", commandLine, env) &&
-		!commandLine.hasSwitch("force-device-scale-factor")
-	) {
+	if (usesWaylandBackend(commandLine, env) && !commandLine.hasSwitch("force-device-scale-factor")) {
 		commandLine.appendSwitch("force-device-scale-factor", "1");
 	}
 	// Enable WebRTCPipeWireCapturer for screen capture on Wayland

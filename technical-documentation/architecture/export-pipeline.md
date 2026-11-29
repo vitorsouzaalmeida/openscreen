@@ -1,12 +1,12 @@
 # Export pipeline
 
-The MP4 export drives the same Rust + Direct3D 11 compositor that powers the
+The MP4 export drives the same Rust compositor (wgpu over Vulkan) that powers the
 live preview ([preview.md](preview.md) /
 [native-compositor.md](native-compositor.md)), one segment at a time. The
 Electron renderer turns the project document into the same `SceneDescription`
 the live preview uses plus an ordered clip list, hands both to the napi addon
 through the `compositor` IPC domain, and the addon drives `openscreen-compositor`'s
-`Player` + `Compositor::compose_frame` + AMF encoder + muxer to write one
+`Player` + `Compositor::compose_frame` + encoder + muxer to write one
 `.mp4`. The renderer only watches progress; the actual rendering does not
 leave the native process. Performance numbers, the bench, and the rejected
 alternatives that drove the design live in
@@ -26,7 +26,7 @@ flowchart LR
     TSD["src/native/sceneDescription.ts<br/>resolveVisibleClips / buildSceneDescription"]
     RP["clips + SceneDescription JSON<br/>layout + effects + background + zoom + cursor + webcam"]
     ADDON["compositor_view.node addon<br/>exportMulti (Electron IPC)"]
-    NATIVE["openscreen_compositor::live::Player<br/>Compositor::compose_frame<br/>h264_amf encoder + mux"]
+    NATIVE["openscreen_compositor::live::Player<br/>Compositor::compose_frame<br/>h264_vaapi or libopenh264 + mux"]
     FILE["output.mp4"]
     DOC --> TSD --> RP --> ADDON --> NATIVE --> FILE
 ```
@@ -46,9 +46,10 @@ The addon loads `openscreen-compositor`'s `Player` with the clip list and the sh
 and **one** encoder + muxer pair:
 
 - Per segment: load metadata, hand the asset to the `Player` (so screen
-  and webcam decode land on `openscreen-compositor`'s shared `ID3D11Device`), drive
-  `compose_frame` at the segment's source time, and let the AMF encoder
-  consume the rendered RT. The compositor is paused on the live preview
+  and webcam frames are uploaded to `openscreen-compositor`'s shared wgpu device), drive
+  `compose_frame` at the segment's source time, and let the encoder
+  consume the rendered frame: `h264_vaapi` takes it as a dmabuf with no CPU readback,
+  and the software encoder reads it back through a staging ring. The compositor is paused on the live preview
   for the duration of the export (`set_playing(false)` on every active
   preview view), which the addon does automatically — the only cost of
   running export against a live preview is GPU contention from the preview
@@ -133,8 +134,7 @@ and **one** encoder + muxer pair:
   destination's extension because ffmpeg picks the container from it, and
   renamed over the destination only once the trailer is written. A
   cancelled or failed run deletes the staged file and leaves an existing
-  destination untouched. Guards close the muxer on every exit, which
-  Windows requires: it refuses to delete a file ffmpeg still holds open.
+  destination untouched. Guards close the muxer on every exit.
   Audio jobs already in flight are joined, so a cancel settles once they
   finish.
 
@@ -225,11 +225,11 @@ and **one** encoder + muxer pair:
 ## Output formats and codecs
 
 The native MP4 export takes `width`, `height`, `fps`, `codec` and `bitrate` as
-parameters on `exportMulti` and writes H.264 (AMF) by default. The dialog
+parameters on `exportMulti` and writes H.264 by default (`h264_vaapi` when a
+VAAPI device opens, `libopenh264` otherwise). The dialog
 always sends `"h264"`: `ExportVideoCodec` still accepts `"h265"`, which the
-pipeline encodes, but nothing offers it any more — H.265 is software-only on
-Linux, slower than software on the measured Macs (see
-[native-compositor.md](native-compositor.md)), and the files are the ones half
+pipeline encodes, but nothing offers it any more — H.265 is software-only
+(`libkvazaar`, see [native-compositor.md](native-compositor.md)), and the files are the ones half
 the players cannot open. VP9
 falls back to the same H.264 path on machines without a hardware VP9
 encoder (software VP9 was measured too slow and removed — see
@@ -271,36 +271,33 @@ Each cost hours and each produced a confident, wrong conclusion.
 
 1. **`app.getGPUFeatureStatus()` from a windowless script** reports
    everything `disabled_software`. Always probe with a real window.
-2. **Piping via `cat` under Git Bash** caps at ~70 MB/s — MSYS emulation,
-   not Windows.
-3. **`new VideoFrame(canvas)` is lazy.** Timing the constructor measures
+2. **`new VideoFrame(canvas)` is lazy.** Timing the constructor measures
    nothing.
-4. **Isolated component benchmarks cannot price the cost of connecting
+3. **Isolated component benchmarks cannot price the cost of connecting
    the component.** A `node → ffmpeg` probe measured 489–589 MB/s by
    materialising frames **once**, outside the timed loop — a true
    statement about the pipe that said nothing about the pipeline.
-5. **`-encoders` lists what was compiled in, not what the machine can
-   run.** A portable build lists nvenc/qsv/amf everywhere; on this AMD
-   laptop nvenc dies with "Cannot load nvcuda.dll". Only a one-frame
+4. **`-encoders` lists what was compiled in, not what the machine can
+   run.** A portable build lists nvenc/qsv/vaapi everywhere, whatever the
+   machine holds. Only a one-frame
    smoke encode settles it — and the unit tests passed *because the
    fixtures encoded the same wrong assumption as the code*.
-6. **Electron cannot transfer an `ArrayBuffer` renderer→main.** The
+5. **Electron cannot transfer an `ArrayBuffer` renderer→main.** The
    transfer list takes `MessagePort[]`; transferring a buffer silently
    drops the whole message
    ([electron#34905](https://github.com/electron/electron/issues/34905)) —
    it works renderer→renderer.
-7. **`Buffer.from(typedArray)` copies.** Wrapping
+6. **`Buffer.from(typedArray)` copies.** Wrapping
    (`Buffer.from(buf.buffer, byteOffset, byteLength)`) measured +31 %.
-8. **A stale `dist-electron` bundle** runs the *previous* main process
+7. **A stale `dist-electron` bundle** runs the *previous* main process
    against the new renderer. It read as "export IPC not registered" once
    and as "the bench flag does nothing" once. The bench now refuses to
    run against one.
-9. **A second instance of the same build quits silently.** The lock keys
+8. **A second instance of the same build quits silently.** The lock keys
    on the `userData` path, so another dev build already running makes a
    launch exit 0 and report nothing. The installed app
-   (`openscreen.exe`) resolves a different `userData` path and does not
-   conflict.
-10. **`libopenh264` accepts a bitrate and does not control it**
+   resolves the same `userData` path, so it conflicts too.
+9. **`libopenh264` accepts a bitrate and does not control it**
     ([#572](https://github.com/getopenscreen/openscreen/issues/572)). Not a
     wiring mistake: ffmpeg *does* forward `bit_rate` into `iTargetBitrate`
     and `sSpatialLayers[0].iSpatialBitrate`, and it reads back correctly
@@ -318,7 +315,7 @@ Each cost hours and each produced a confident, wrong conclusion.
     you ask for 8 or 40. Two knobs do work and are set in
     `VideoEncoder::tune_openh264` — see that doc comment before reaching
     for a third.
-11. **A missing `gop_size` cost every Linux export its keyframes.** Most
+10. **A missing `gop_size` cost every Linux export its keyframes.** Most
     encoders inherit the generic `AVCodecContext` default of 12, so leaving
     the field unset is survivable; `libopenh264` overrides it to `-1` in its
     `FFCodecDefault` table, which openh264 reads as `uiIntraPeriod = 0` —

@@ -16,16 +16,12 @@ interface SystemServiceOptions {
 export class SystemService {
 	constructor(private readonly options: SystemServiceOptions) {}
 
-	getPlatform() {
-		return this.options.getPlatform();
-	}
-
 	getAssetBasePath() {
 		return this.options.getAssetBasePath();
 	}
 
 	async getCapabilities(): Promise<SystemCapabilities> {
-		const platform = this.getPlatform();
+		const platform = this.options.getPlatform();
 		const cursorCapabilities = await this.options.getCursorCapabilities();
 
 		const capabilities: SystemCapabilities = {

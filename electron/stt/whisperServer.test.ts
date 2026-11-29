@@ -523,11 +523,8 @@ describe("WhisperServerManager", () => {
 		try {
 			const modelPath = path.join(dir, "ggml-small-q8_0.bin");
 			await writeFile(modelPath, "dummy-ggml");
-			// ponytail: no `.exe` branch on Windows, because there is no name to get
-			// right: every test here hands `start()` an explicit `binaryPath`, which is
-			// the branch that skips `resolveBinaryPath()` entirely. A `process.platform`
-			// read that decides nothing is a platform gate CI cannot pin and cannot
-			// exercise — it only looks like coverage.
+			// Every test here hands `start()` an explicit `binaryPath`, which is the
+			// branch that skips `resolveBinaryPath()` entirely.
 			const fakeBinaryPath = path.join(dir, "whisper-stt-server");
 			// mode 0o755: the manager refuses a helper it cannot execute, and the
 			// default write mode is not executable on POSIX.
@@ -559,8 +556,7 @@ describe("WhisperServerManager", () => {
 				expect(args).not.toContain("--cuda");
 				expect(args).not.toContain("--int8");
 				expect(args).not.toContain("--vad");
-				// A CPU-labelled helper is CPU from the first launch: the macOS x64 build
-				// still carries ggml's default-on Metal backend (#1594).
+				// A CPU-labelled helper is CPU from the first launch (#1594).
 				expect(args).toContain("--cpu");
 				expect(args[args.indexOf("--threads") + 1]).toBe(String(inferenceThreads()));
 				const os = await import("node:os");
@@ -637,7 +633,7 @@ describe("WhisperServerManager", () => {
 					queueMicrotask(() => {
 						gpuChild.stderr.emit(
 							"data",
-							Buffer.from("ggml_metal_buffer_init: initialized\nfailed to allocate GPU buffer"),
+							Buffer.from("ggml_vulkan: initialized\nfailed to allocate GPU buffer"),
 						);
 						gpuChild.emit("exit", 1);
 					});
@@ -656,7 +652,7 @@ describe("WhisperServerManager", () => {
 			const result = await mgr.start({
 				modelPath,
 				binaryPath: fakeBinaryPath,
-				backend: "whispercpp-metal",
+				backend: "whispercpp-vulkan",
 			});
 			expect(result.backend).toBe("whispercpp-cpu");
 			expect(spawn).toHaveBeenCalledTimes(2);

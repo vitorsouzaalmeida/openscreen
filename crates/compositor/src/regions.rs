@@ -3208,7 +3208,7 @@ mod tilt_tests {
 
     // ---- Mapping inverse du mode 8, reproduit à l'identique -------------------------------
     // Le pixel shader retrouve (s,t) dans le quad projeté en résolvant un système quadratique.
-    // Le miroir ci-dessous est une COPIE de `shaders.hlsl` (mode 8) : même algèbre, même choix
+    // Le miroir ci-dessous est une COPIE de `vk_shaders/layer.wgsl` (mode 8) : même algèbre, même choix
     // de racine, mêmes tolérances. Il sert à interroger ce mapping sans GPU — un bord droit qui
     // tranche un écran penché ne peut venir que de trois endroits (les coins, ce mapping, le
     // rect source), et c'est le seul des trois qu'on ne pouvait pas encore examiner.

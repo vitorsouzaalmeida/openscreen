@@ -1,6 +1,6 @@
 /**
  * Pure helpers for translating a DOM `getBoundingClientRect()` into device-pixel
- * coordinates the native D3D11 compositor addon expects. Kept side-effect free
+ * coordinates the native compositor addon expects. Kept side-effect free
  * so it's trivially unit-testable and shareable between the React hook and any
  * non-React caller (e.g. a future render-loop chip in Pixi).
  */

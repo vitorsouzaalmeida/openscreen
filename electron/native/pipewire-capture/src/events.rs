@@ -1,9 +1,7 @@
 //! NDJSON protocol spoken on stdout: one JSON object per line, flushed per
 //! line, every object carrying `event` and `schemaVersion`.
 //!
-//! The vocabulary is the ScreenCaptureKit helper's (`ready` / `warning` /
-//! `error`, see electron/native/screencapturekit/…/main.swift) plus what this
-//! helper needs on top:
+//! The vocabulary is `ready` / `warning` / `error`, plus:
 //!
 //!   * `stream-started` — the portal dialog is done and PipeWire is streaming.
 //!     It is separate from `ready` on purpose. `ready` fires in milliseconds,
@@ -13,9 +11,8 @@
 //!     does not have to accommodate a human.
 //!   * `cursor-sample` — one cursor observation.
 //!   * `encoder-selection` / `capture-started` / `capture-stopped` — Stage 2's
-//!     video half. `capture-started` is the Linux spelling of the "Recording
-//!     started" line the Windows helper prints, and the parent waits on it
-//!     before telling the UI that recording has begun.
+//!     video half. The parent waits on `capture-started` before telling the
+//!     UI that recording has begun.
 //!   * `debug` — the Stage 1 instrumentation, gated on OPENSCREEN_PIPEWIRE_DEBUG.
 
 use std::io::{self, Write};
@@ -139,8 +136,8 @@ pub enum Event {
         /// One line per backend that was tried and refused, in ladder order.
         rejected: Vec<String>,
     },
-    /// The output file is open and the first frame has been encoded. The parent
-    /// treats this the way it treats Windows's "Recording started".
+    /// The output file is open and the first frame has been encoded: the parent
+    /// takes it as the recording having started.
     #[serde(rename_all = "camelCase")]
     CaptureStarted {
         timestamp_ms: u64,
@@ -229,8 +226,8 @@ impl<W: Write> Emitter<W> {
     }
 }
 
-/// Millisecond wall clock, matching the `timestampMs` the macOS and Windows
-/// helpers emit (the Electron sessions subtract their own start time from it).
+/// Millisecond wall clock for `timestampMs` (the Electron session subtracts
+/// its own start time from it).
 pub fn timestamp_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

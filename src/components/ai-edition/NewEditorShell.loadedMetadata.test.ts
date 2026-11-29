@@ -12,7 +12,6 @@ vi.mock("@/contexts/ShortcutsContext", async () => {
 	return {
 		useShortcuts: () => ({
 			shortcuts: DEFAULT_SHORTCUTS,
-			isMac: false,
 			isConfigOpen: false,
 			openConfig: vi.fn(),
 			closeConfig: vi.fn(),

@@ -1,9 +1,8 @@
 import { toast } from "sonner";
 
 /**
- * Whether the OS lists any audio input. A Mac with no microphone still records a take
- * that asks for one, then fails the next take in the same picker session (#995). A failed
- * enumeration answers `true`: not knowing is not "none".
+ * Whether the OS lists any audio input (#995). A failed enumeration answers `true`: not
+ * knowing is not "none".
  */
 async function hasMicrophoneDevice(): Promise<boolean> {
 	try {
@@ -47,7 +46,7 @@ export function canTurnMicrophoneOn(t: (key: string) => string): Promise<boolean
 
 /**
  * Whether a take records the microphone: switched on, and an input listed. A stored "on"
- * the toggle never checked (an older build, another Mac, an input unplugged since) must
+ * the toggle never checked (an older build, another machine, an input unplugged since) must
  * not reach the capture helper (#995), and is cleared so the toggles show it off.
  */
 export async function shouldRecordMicrophone(enabled: boolean): Promise<boolean> {

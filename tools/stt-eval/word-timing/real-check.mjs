@@ -1,6 +1,6 @@
 // Sanity check on real speech, which has no ground truth: the VAD onset is the
 // only boundary we can trust there.
-// Usage: node real-check.mjs <whisper-stt-server.exe> <take.wav> [--cpu] [--snap <post-pass.ts>]
+// Usage: node real-check.mjs <whisper-stt-server> <take.wav> [--cpu] [--snap <post-pass.ts>]
 //          [--align <aligner.gguf>]
 //   (16 kHz mono s16 WAV, e.g. ffmpeg -i take.webm -ar 16000 -ac 1 take.wav)
 // Prints how far each word's first-token time (`anchor`) lies after its start
@@ -23,7 +23,7 @@ import { REPO, RESULTS, readWav, SR, startHelper, transcribe } from "./lib.mjs";
 const [exe, wav, ...rest] = process.argv.slice(2);
 if (!exe || !wav)
 	throw new Error(
-		"usage: node real-check.mjs <whisper-stt-server.exe> <take.wav> [--cpu] [--snap <post-pass.ts>] [--align <aligner.gguf>]",
+		"usage: node real-check.mjs <whisper-stt-server> <take.wav> [--cpu] [--snap <post-pass.ts>] [--align <aligner.gguf>]",
 	);
 const flag = (name) => {
 	const i = rest.indexOf(name);

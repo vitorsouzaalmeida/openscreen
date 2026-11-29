@@ -5,7 +5,7 @@ import {
 	CAMERA_PREVIEW_SIZES,
 } from "../src/lib/cameraPreview";
 
-/** One stable window per HUD: hiding it must not change the native capture exclusion id. */
+/** One stable window per HUD, kept while hidden. */
 export class CameraPreviewController {
 	private window: BrowserWindow | null = null;
 	private owner: WebContents | null = null;
@@ -60,7 +60,7 @@ export class CameraPreviewController {
 		window.showInactive();
 	}
 
-	/** Reserve the capture-exclusion window before renderer configuration arrives. */
+	/** The preview window for `owner`, created on first use. */
 	ensure(owner: WebContents): BrowserWindow | null {
 		if (this.owner && this.owner !== owner) return null;
 		if (!this.owner) {
@@ -74,7 +74,7 @@ export class CameraPreviewController {
 				else this.dispose();
 			};
 			owner.once("destroyed", this.onOwnerDestroyed);
-			// Windows and macOS minimize the HUD, Linux hides it; the tray brings it back.
+			// The HUD is hidden, not minimized; the tray brings it back.
 			const hud = this.windowOf(owner);
 			if (hud) {
 				this.hud = hud;
@@ -94,7 +94,7 @@ export class CameraPreviewController {
 			this.window = this.createWindow();
 			const previewWindow = this.window;
 			// A system-menu close is the same action as the preview's hide button.
-			// Retain the native ID for capture exclusions and the renderer's size state.
+			// Retain the window and the renderer's size state.
 			previewWindow.on("close", (event) => {
 				event.preventDefault();
 				this.hide(previewWindow.webContents);
@@ -119,9 +119,7 @@ export class CameraPreviewController {
 
 	configure(owner: WebContents, enabled: boolean, visible: boolean): void {
 		// The HUD configures on mount, camera on or off. With the camera off, do not open a
-		// second content-protected transparent window beside the HUD at launch: v2.3.0 did,
-		// and on macOS 15 the HUD then never painted (#1639). The macOS capture paths still
-		// reserve the window before they read exclusion IDs (ensureMacCameraPreviewWindow).
+		// second transparent window beside the HUD at launch.
 		if (!enabled && !this.window) return;
 		const previewWindow = this.ensure(owner);
 		if (!previewWindow) return;
@@ -130,7 +128,7 @@ export class CameraPreviewController {
 		else if (!this.shouldShow()) this.conceal(previewWindow);
 	}
 
-	/** Linux portal monitor captures cannot exclude app windows. */
+	/** Portal monitor captures cannot exclude app windows. */
 	setCaptureAllowed(allowed: boolean): void {
 		this.captureGeneration++;
 		this.captureAllowed = allowed;

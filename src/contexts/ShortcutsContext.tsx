@@ -8,11 +8,9 @@ import {
 	useState,
 } from "react";
 import { DEFAULT_SHORTCUTS, mergeWithDefaults, type ShortcutsConfig } from "@/lib/shortcuts";
-import { isMac as getIsMac } from "@/utils/platformUtils";
 
 interface ShortcutsContextValue {
 	shortcuts: ShortcutsConfig;
-	isMac: boolean;
 	setShortcuts: (config: ShortcutsConfig) => void;
 	persistShortcuts: (config?: ShortcutsConfig) => Promise<boolean>;
 	/** False where the session grants no global shortcut, so Open App cannot work. */
@@ -32,21 +30,14 @@ export function useShortcuts(): ShortcutsContextValue {
 
 export function ShortcutsProvider({ children }: { children: ReactNode }) {
 	const [shortcuts, setShortcuts] = useState<ShortcutsConfig>(DEFAULT_SHORTCUTS);
-	// `getIsMac()` is synchronous, but it reads `window.electronAPI`, so keep it
-	// in an effect rather than in the initial state — that keeps the first render
-	// free of any dependency on preload having been installed.
-	const [isMac, setIsMac] = useState(false);
 	const [isConfigOpen, setIsConfigOpen] = useState(false);
 	const [openAppAvailable, setOpenAppAvailable] = useState(true);
 
 	useEffect(() => {
-		setIsMac(getIsMac());
-
-		// Guard `electronAPI` itself, not just the method on it — that is what the
-		// note above is after. Without preload (browser mode, and any test that
-		// renders a consumer) the bare property read threw and took the whole
-		// subtree with it, rather than falling back to the defaults already in
-		// state.
+		// Guard `electronAPI` itself, not just the method on it. Without preload
+		// (browser mode, and any test that renders a consumer) the bare property
+		// read threw and took the whole subtree with it, rather than falling back
+		// to the defaults already in state.
 		window.electronAPI
 			?.getShortcuts?.()
 			?.then((saved) => {
@@ -82,7 +73,6 @@ export function ShortcutsProvider({ children }: { children: ReactNode }) {
 	const value = useMemo<ShortcutsContextValue>(
 		() => ({
 			shortcuts,
-			isMac,
 			setShortcuts,
 			persistShortcuts,
 			openAppAvailable,
@@ -90,7 +80,7 @@ export function ShortcutsProvider({ children }: { children: ReactNode }) {
 			openConfig,
 			closeConfig,
 		}),
-		[shortcuts, isMac, persistShortcuts, openAppAvailable, isConfigOpen, openConfig, closeConfig],
+		[shortcuts, persistShortcuts, openAppAvailable, isConfigOpen, openConfig, closeConfig],
 	);
 
 	return <ShortcutsContext.Provider value={value}>{children}</ShortcutsContext.Provider>;

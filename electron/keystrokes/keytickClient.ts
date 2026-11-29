@@ -56,12 +56,10 @@ export function parseKeyLine(message: unknown): KeyEvent | null {
 
 export interface KeytickClientOptions {
 	socketPath?: string;
-	platform?: NodeJS.Platform;
 }
 
 export class KeytickClient {
 	private readonly socketPath: string;
-	private readonly platform: NodeJS.Platform;
 	private socket: net.Socket | null = null;
 	private connecting: Promise<net.Socket | null> | null = null;
 	private buffered = "";
@@ -72,12 +70,11 @@ export class KeytickClient {
 
 	constructor(options: KeytickClientOptions = {}) {
 		this.socketPath = options.socketPath ?? KEYTICK_SOCKET_PATH;
-		this.platform = options.platform ?? process.platform;
 	}
 
 	/** Whether the service's socket exists. Cheap; says nothing about authorization. */
 	isInstalled(): boolean {
-		return this.platform === "linux" && existsSync(this.socketPath);
+		return existsSync(this.socketPath);
 	}
 
 	get isCapturing(): boolean {

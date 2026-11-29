@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import type { Readable, Writable } from "node:stream";
 import type { NativeLinuxCaptureSource } from "../../../src/lib/nativeLinuxRecording";
 import type { CursorRecordingData } from "../../../src/native/contracts";
-import { salvageNativeMacCapture } from "../../recording/nativeMacCaptureSalvage";
+import { salvageNativeCapture } from "../../recording/nativeCaptureSalvage";
 import {
 	type CursorPauseRange,
 	compactCursorTelemetryPauseRanges,
@@ -59,8 +59,7 @@ const FIRST_FRAME_TIMEOUT_MS = 10_000;
 const PICKER_CLOSE_MS = 500;
 /**
  * The most of the helper's output [`helperOutput`] keeps, in UTF-8 bytes: the 64 KiB
- * Save Diagnostics writes of each helper. Only the newest is kept, as on Windows and
- * macOS.
+ * Save Diagnostics writes. Only the newest is kept.
  */
 const HELPER_OUTPUT_MAX_BYTES = 64 * 1024;
 
@@ -488,8 +487,8 @@ export class LinuxNativeCaptureSession {
 	 *
 	 * A helper that died first, or during the stop, never says `capture-stopped`.
 	 * Its file is fragmented MP4, so what it wrote up to its last whole fragment
-	 * still opens: that part is returned with `interrupted` set, as macOS and
-	 * Windows keep theirs. Only a file with no usable frame is deleted and thrown.
+	 * still opens: that part is returned with `interrupted` set. Only a file with no
+	 * usable frame is deleted and thrown.
 	 */
 	async stop(): Promise<LinuxCaptureResult> {
 		this.stopRequested = true;
@@ -533,7 +532,7 @@ export class LinuxNativeCaptureSession {
 
 	private async recoverInterruptedTake(failure: unknown): Promise<LinuxCaptureResult> {
 		const outputPath = this.config.outputPath;
-		const salvage = await salvageNativeMacCapture(outputPath);
+		const salvage = await salvageNativeCapture(outputPath);
 		if (!salvage.ok) {
 			console.error("[capture-linux] nothing recoverable in the interrupted take", {
 				failure: String(failure),

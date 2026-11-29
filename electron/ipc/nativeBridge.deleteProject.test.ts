@@ -30,7 +30,6 @@ beforeEach(() => {
 	electron.handle.mockClear();
 	service.deleteProject.mockClear();
 	registerNativeBridgeHandlers({
-		getPlatform: () => "linux",
 		getAiEditionDocuments: () => ({}),
 	} as unknown as NativeBridgeContext);
 	const handler = electron.handle.mock.calls[0]?.[1] as (

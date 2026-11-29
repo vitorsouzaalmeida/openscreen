@@ -1,7 +1,7 @@
 // Glass Lens has no raster master: its arrow and hand are the shapes the compositor models
-// (`s_glass2` in crates/compositor/src/shaders.hlsl), and this script draws the theme picker's
-// PNGs from those same distance fields. The shape tables and the GLASS_* widths are read from the
-// HLSL and the model boxes from sculpt.rs, so the 2D art cannot drift from the model.
+// (`s_glass2` in crates/compositor/src/vk_shaders/layer.wgsl), and this script draws the theme
+// picker's PNGs from those same distance fields. The shape tables and the GLASS_* widths are read
+// from the shader and the model boxes from sculpt.rs, so the 2D art cannot drift from the model.
 // The compositor never draws these PNGs: with the 3D option off it renders the glass itself
 // (mode 19), refracting the picture under it, and in 3D it ray-marches the model. They only have
 // to read as glass in a picker cell: a translucent body, the dark outline, a pale glass rim.
@@ -21,20 +21,23 @@ const SPRITE = 128;
 // Samples per pixel side, for the antialiasing.
 const SS = 4;
 
-const hlsl = await readFile(path.join(SRC, "shaders.hlsl"), "utf8");
+const SHADER = path.join("vk_shaders", "layer.wgsl");
+const shader = await readFile(path.join(SRC, SHADER), "utf8");
 const sculpt = await readFile(path.join(SRC, "sculpt.rs"), "utf8");
 
 function constant(src, name) {
-	const m = src.match(new RegExp(`static const float ${name} = (-?[\\d.]+);`));
-	if (!m) throw new Error(`${name} not found in shaders.hlsl`);
+	const m = src.match(new RegExp(`const ${name}: f32 = (-?[\\d.]+);`));
+	if (!m) throw new Error(`${name} not found in ${SHADER}`);
 	return Number(m[1]);
 }
-// The numbers of the HLSL table `name`, vector constructors dropped, in groups of `n`.
+// The numbers of the WGSL table `name`, vector constructors dropped, in groups of `n`.
 function table(src, name, n) {
-	const decl = src.match(new RegExp(`${name}\\[\\d+\\] = \\{([^}]*)\\}`));
-	if (!decl) throw new Error(`${name} not found in shaders.hlsl`);
+	const decl = src.match(
+		new RegExp(`const ${name} = array<vec${n}<f32>, \\d+>\\(([\\s\\S]*?)\\n\\);`),
+	);
+	if (!decl) throw new Error(`${name} not found in ${SHADER}`);
 	const values = decl[1]
-		.replace(/float[234]/g, "")
+		.replace(/vec[234]<f32>/g, "")
 		.match(/-?\d+(\.\d+)?/g)
 		.map(Number);
 	return Array.from({ length: values.length / n }, (_, i) => values.slice(i * n, i * n + n));
@@ -45,12 +48,12 @@ function box(name) {
 	return m[1].split(",").map(Number);
 }
 
-const SCULPT_SCALE = constant(hlsl, "SCULPT_SCALE");
-const LINE = constant(hlsl, "GLASS_LINE");
-const RIM = constant(hlsl, "GLASS_RIM");
-const RIM_POLY = table(hlsl, "RIM_POLY", 2);
-const RIM_GLOVE = table(hlsl, "RIM_GLOVE", 4);
-const RIM_GLOVE_R = table(hlsl, "RIM_GLOVE_R", 4);
+const SCULPT_SCALE = constant(shader, "SCULPT_SCALE");
+const LINE = constant(shader, "GLASS_LINE");
+const RIM = constant(shader, "GLASS_RIM");
+const RIM_POLY = table(shader, "RIM_POLY", 2);
+const RIM_GLOVE = table(shader, "RIM_GLOVE", 4);
+const RIM_GLOVE_R = table(shader, "RIM_GLOVE_R", 4);
 
 // ---- The shapes, as `s_rim_poly`, `s_rim_glove` and `s_glass2` in the shaders ----
 

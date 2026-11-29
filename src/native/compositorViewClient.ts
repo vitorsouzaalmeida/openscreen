@@ -1,5 +1,5 @@
 /**
- * Renderer-side client for the native D3D11 compositor view. Each function
+ * Renderer-side client for the native compositor view. Each function
  * sends a `compositor` domain `NativeBridgeRequest` over the existing
  * `native-bridge:invoke` channel. The compositor renders OFFSCREEN now —
  * there's no native OS window to embed, so no HWND crosses the IPC boundary
@@ -19,8 +19,6 @@ import type {
 	CompositorExportResult,
 	CompositorFramePacket,
 	CompositorParamValue,
-	CompositorSharedFrameMeta,
-	CompositorSharedFrameReceipt,
 	CompositorViewRect,
 	CompositorViewResult,
 	SegmentationSupport,
@@ -120,36 +118,15 @@ export function setCompositorRect(id: number, rect: CompositorViewRect): Promise
  *  {@link CompositorFramePacket} on a new frame, or `null` when the addon is absent,
  *  no frame is ready yet, OR the caller already holds the current generation — the
  *  idle path, where `null` returns without any buffer crossing IPC. Pass `sinceGen = 0`
- *  to force delivery of the current frame.
- *
- *  A view on shared textures answers with a {@link CompositorSharedFrameReceipt} instead:
- *  its frame already went to {@link subscribeCompositorSharedFrames}, ahead of this reply. */
+ *  to force delivery of the current frame. */
 export function readCompositorFrame(
 	id: number,
 	sinceGen: number,
-): Promise<CompositorFramePacket | CompositorSharedFrameReceipt | null> {
-	return requireNativeBridgeData<CompositorFramePacket | CompositorSharedFrameReceipt | null>({
+): Promise<CompositorFramePacket | null> {
+	return requireNativeBridgeData<CompositorFramePacket | null>({
 		domain: "compositor",
 		action: "readFrame",
 		payload: { id, sinceGen },
-	});
-}
-
-/** Preview frames handed over as shared GPU textures. The listener draws `frame` and closes
- *  it. Returns the unsubscribe; without the Electron bridge (pure web, jsdom) nothing ever
- *  arrives. */
-export function subscribeCompositorSharedFrames(
-	listener: (frame: VideoFrame, meta: CompositorSharedFrameMeta) => void,
-): () => void {
-	return window.electronAPI?.onCompositorFrame?.(listener) ?? (() => undefined);
-}
-
-/** Back to read-back frames for `id`: a shared frame reached the canvas as nothing. */
-export function stopSharedCompositorFrames(id: number): Promise<{ ok: true }> {
-	return requireNativeBridgeData<{ ok: true }>({
-		domain: "compositor",
-		action: "stopSharedFrames",
-		payload: { id },
 	});
 }
 

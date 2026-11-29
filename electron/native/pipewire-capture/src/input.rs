@@ -7,8 +7,7 @@
 //! recorded — useless while the user is demoing. The one remaining source is the
 //! kernel's evdev interface (`/dev/input/event*`). Reading it needs membership in
 //! the `input` group (the nodes are `root:input`), which is the user's own,
-//! out-of-band act of consent — the Wayland equivalent of the button state the
-//! macOS and Windows helpers already read from their native APIs.
+//! out-of-band act of consent.
 //!
 //! SCOPE AND PRIVACY. A pointer node can also deliver keystrokes on a combined
 //! keyboard+mouse device. This reader inspects ONLY `EV_KEY` events whose code is

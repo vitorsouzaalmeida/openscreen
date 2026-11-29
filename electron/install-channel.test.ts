@@ -7,14 +7,12 @@ import {
 	platformOwnsUpdates,
 } from "./install-channel";
 
-/** A packaged Linux install with no channel markers at all. Every case overrides only the
+/** A packaged install with no channel markers at all. Every case overrides only the
  *  fields it is about, so a test never accidentally depends on the host it runs on. */
 function probe(overrides: Partial<InstallProbe> = {}): InstallProbe {
 	return {
-		platform: "linux",
 		isPackaged: true,
 		execPath: "/opt/Openscreen/openscreen",
-		windowsStore: false,
 		env: {},
 		hasFlatpakInfo: false,
 		packageType: null,
@@ -23,15 +21,11 @@ function probe(overrides: Partial<InstallProbe> = {}): InstallProbe {
 }
 
 describe("classifyInstall", () => {
-	it("reports dev for an unpacked build regardless of platform", () => {
-		for (const platform of ["win32", "darwin", "linux"] as const) {
-			expect(classifyInstall(probe({ platform, isPackaged: false }))).toBe("dev");
-		}
+	it("reports dev for an unpacked build", () => {
+		expect(classifyInstall(probe({ isPackaged: false }))).toBe("dev");
 	});
 
-	it("classifies the installers we build and own", () => {
-		expect(classifyInstall(probe({ platform: "win32" }))).toBe("nsis");
-		expect(classifyInstall(probe({ platform: "darwin" }))).toBe("dmg");
+	it("classifies the packages we build and own", () => {
 		expect(classifyInstall(probe({ env: { APPIMAGE: "/home/u/Apps/Openscreen.AppImage" } }))).toBe(
 			"appimage",
 		);
@@ -41,7 +35,6 @@ describe("classifyInstall", () => {
 	});
 
 	it("classifies the channels a package manager owns", () => {
-		expect(classifyInstall(probe({ platform: "win32", windowsStore: true }))).toBe("store");
 		expect(classifyInstall(probe({ env: { FLATPAK_ID: "com.getopenscreen.OpenScreen" } }))).toBe(
 			"flatpak",
 		);
@@ -68,15 +61,13 @@ describe("classifyInstall", () => {
 				probe({ execPath: "/nix/store/x/bin/openscreen", env: { APPIMAGE: "/x.AppImage" } }),
 			),
 		).toBe("nix");
-		// The Microsoft Store build is still a win32 packaged app; without the check it is "nsis".
-		expect(classifyInstall(probe({ platform: "win32", windowsStore: true }))).toBe("store");
 	});
 
 	it("does not mistake a stray SNAP variable for a snap install", () => {
 		expect(classifyInstall(probe({ env: { SNAP: "/snap/something" } }))).toBe("unknown");
 	});
 
-	it("returns unknown rather than guessing when a Linux build carries no marker", () => {
+	it("returns unknown rather than guessing when a build carries no marker", () => {
 		// package-type is only written when a publish config resolves. Guessing "appimage" here
 		// would hand a .deb to the AppImage updater, which fails on the missing APPIMAGE var.
 		expect(classifyInstall(probe())).toBe("unknown");
@@ -86,13 +77,13 @@ describe("classifyInstall", () => {
 
 describe("ownsItsUpdates", () => {
 	it("allows self-update only for the artifacts we build and can replace", () => {
-		for (const channel of ["nsis", "dmg", "appimage", "deb", "rpm", "pacman"] as const) {
+		for (const channel of ["appimage", "deb", "rpm", "pacman"] as const) {
 			expect(ownsItsUpdates(channel)).toBe(true);
 		}
 	});
 
 	it("refuses self-update wherever a package manager owns it", () => {
-		for (const channel of ["store", "flatpak", "snap", "nix", "dev", "unknown"] as const) {
+		for (const channel of ["flatpak", "snap", "nix", "dev", "unknown"] as const) {
 			expect(ownsItsUpdates(channel)).toBe(false);
 		}
 	});
@@ -100,7 +91,7 @@ describe("ownsItsUpdates", () => {
 
 describe("platformOwnsUpdates", () => {
 	it("is true exactly where a package manager keeps the app current", () => {
-		for (const channel of ["store", "flatpak", "snap", "nix"] as const) {
+		for (const channel of ["flatpak", "snap", "nix"] as const) {
 			expect(platformOwnsUpdates(channel)).toBe(true);
 		}
 	});
@@ -117,13 +108,10 @@ describe("platformOwnsUpdates", () => {
 
 	it("never claims both ownerships for the same channel", () => {
 		const all = [
-			"nsis",
-			"dmg",
 			"appimage",
 			"deb",
 			"rpm",
 			"pacman",
-			"store",
 			"flatpak",
 			"snap",
 			"nix",
@@ -140,17 +128,8 @@ describe("platformOwnsUpdates", () => {
 // that enforce them — the app menu, the Help menu, the tray, the HUD and the IPC handler — are
 // built in main.ts, which has no test file: this is the only place the matrix is checked.
 describe("offersUpdateCheck", () => {
-	const PACKAGE_MANAGED = ["store", "flatpak", "snap", "nix"] as const;
-	const SELF_MANAGED = [
-		"nsis",
-		"dmg",
-		"appimage",
-		"deb",
-		"rpm",
-		"pacman",
-		"dev",
-		"unknown",
-	] as const;
+	const PACKAGE_MANAGED = ["flatpak", "snap", "nix"] as const;
+	const SELF_MANAGED = ["appimage", "deb", "rpm", "pacman", "dev", "unknown"] as const;
 
 	it("offers nothing at all where a package manager owns the update", () => {
 		for (const channel of PACKAGE_MANAGED) {
@@ -169,8 +148,8 @@ describe("offersUpdateCheck", () => {
 	// recording menu holds nothing but "Stop Recording" — but the app and Help menus are built
 	// once, so the veto has to live in the rule rather than in one surface's template.
 	it("withdraws the check for the length of a recording", () => {
-		expect(offersUpdateCheck("nsis", { recording: true })).toBe(false);
-		expect(offersUpdateCheck("dmg", { recording: true })).toBe(false);
+		expect(offersUpdateCheck("appimage", { recording: true })).toBe(false);
+		expect(offersUpdateCheck("deb", { recording: true })).toBe(false);
 	});
 
 	// A package-managed copy is never offered the check, recording or not — the two vetoes are

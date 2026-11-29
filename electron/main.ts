@@ -14,13 +14,7 @@ import {
 	Tray,
 } from "electron";
 import { ShortcutBinding } from "../src/lib/shortcuts";
-import {
-	type AboutFacts,
-	COPYRIGHT,
-	formatAboutDetail,
-	PRODUCT_NAME,
-	usesNativeAboutPanel,
-} from "./about";
+import { type AboutFacts, COPYRIGHT, formatAboutDetail, PRODUCT_NAME } from "./about";
 import { AppSettingsStore } from "./app-settings";
 import {
 	blockedFromInstalling,
@@ -64,15 +58,10 @@ import { isOnlyLingeringOverlay } from "./lingeringOverlay";
 import { installMainProcessErrorGuards } from "./main-process-errors";
 import { serveAppChannel } from "./mcp/app-channel";
 import { showMessageBoxOver } from "./messageBox";
-import {
-	registerPermissionsIpc,
-	showPermissionsWindow,
-	showPermissionsWindowIfNeeded,
-} from "./permissions";
 import { describeChildProcessGone, describeRenderProcessGone } from "./processGoneLog";
 import { setDisplaySleepBlocked } from "./recording/displaySleepBlocker";
 import { RecordingsDirManager } from "./recording/recordingsDirManager";
-import { offersStarPrompt, REPO_URL, storeReviewUrl } from "./star-prompt";
+import { offersStarPrompt, REPO_URL } from "./star-prompt";
 import { registerSttIpc, shutdownStt } from "./stt";
 import { checkLatestRelease } from "./update-checker";
 import {
@@ -91,7 +80,6 @@ import {
 	createSourceSelectorWindow,
 	getCameraPreviewWindow,
 } from "./windows";
-import { isWindowsUpdatePending } from "./windows-update";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -100,7 +88,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const cliCommand = parseCliArgs(process.argv, app.isPackaged ? 1 : 2);
 
 // This CLI flag selects a source index, not the X server GTK should connect to.
-if (process.platform === "linux" && cliCommand?.kind === "record") {
+if (cliCommand?.kind === "record") {
 	app.commandLine.removeSwitch("display");
 }
 
@@ -115,21 +103,14 @@ const hasSingleInstanceLock = cliCommand ? false : app.requestSingleInstanceLock
 // second launch never rotates the file under the running one, and never in a CLI run,
 // whose stdout is its own protocol.
 if (hasSingleInstanceLock) {
-	// The lock is per userData, but macOS's default logs folder is per app name: an
-	// instance on another userData gets its own folder, or two would share one file.
-	const userData = app.getPath("userData");
-	if (userData === path.join(app.getPath("appData"), app.getName())) {
-		app.setAppLogsPath();
-	} else {
-		app.setAppLogsPath(path.join(userData, "logs"));
-	}
+	// Under userData, which is what the lock is per: an instance on another userData gets
+	// its own folder.
+	app.setAppLogsPath(path.join(app.getPath("userData"), "logs"));
 	mainLogFile.install(app.getPath("logs"), `launch ${app.getVersion()} pid ${process.pid}`);
 }
 
 // Keep the session default while allowing explicit Xwayland launches.
-if (process.platform === "linux") {
-	configureWaylandSupport(app.commandLine, process.env);
-}
+configureWaylandSupport(app.commandLine, process.env);
 
 disableHttpCacheForDevServer(app.commandLine, process.env);
 
@@ -195,16 +176,13 @@ let countdownOverlayWindow: BrowserWindow | null = null;
 let notesWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let selectedSourceName = "";
-const isMac = process.platform === "darwin";
-const trayIconSize = isMac ? 16 : 24;
+const trayIconSize = 24;
 
 // Tray Icons
-const defaultTrayIcon = getTrayIcon(isMac ? "trayTemplate.png" : "openscreen.png", trayIconSize);
-if (isMac) defaultTrayIcon.setTemplateImage(true);
+const defaultTrayIcon = getTrayIcon("openscreen.png", trayIconSize);
 const recordingTrayIcon = getTrayIcon("rec-button.png", trayIconSize);
 
 function createWindow() {
-	if (isWindowsUpdatePending()) return;
 	if (mainWindow && !mainWindow.isDestroyed()) {
 		return;
 	}
@@ -265,69 +243,7 @@ function sendEditorUndoRedo(channel: EditorUndoRedoChannel) {
 }
 
 function setupApplicationMenu() {
-	const isMac = process.platform === "darwin";
-	const template: Electron.MenuItemConstructorOptions[] = [];
-
-	if (isMac) {
-		template.push({
-			label: app.name,
-			submenu: [
-				{
-					role: "about",
-					label: mainT("common", "actions.about") || "About OpenScreen",
-				},
-				{
-					label: mainT("common", "actions.permissions") || "Permissions…",
-					click: showPermissionsWindow,
-				},
-				{ type: "separator" as const },
-				{
-					label: mainT("common", "actions.saveDiagnostics") || "Save Diagnostics",
-					click: runSaveDiagnostics,
-				},
-				// Permanent and unconditional, unlike the update check below: a link to the repo
-				// is the one thing every channel may show, the Store included. Not in the tray,
-				// which is the recording surface — nothing asks for a favour mid-take.
-				{
-					label: mainT("common", "actions.starOnGithub") || "Star on GitHub",
-					click: runStarOnGithub,
-				},
-				// Omitted entirely — here, in the Help menu and in the tray — where a package
-				// manager owns the update. See `canOfferUpdateCheck`.
-				...(canOfferUpdateCheck()
-					? [
-							{ type: "separator" as const },
-							{
-								label: mainT("common", "actions.checkForUpdates") || "Check for Updates",
-								click: runUpdateCheck,
-							},
-						]
-					: []),
-				{ type: "separator" },
-				{
-					role: "services",
-					label: mainT("common", "actions.services") || "Services",
-				},
-				{ type: "separator" },
-				{
-					role: "hide",
-					label: mainT("common", "actions.hide") || "Hide OpenScreen",
-				},
-				{
-					role: "hideOthers",
-					label: mainT("common", "actions.hideOthers") || "Hide Others",
-				},
-				{
-					role: "unhide",
-					label: mainT("common", "actions.unhide") || "Show All",
-				},
-				{ type: "separator" },
-				{ role: "quit", label: mainT("common", "actions.quit") || "Quit" },
-			],
-		});
-	}
-
-	template.push(
+	const template: Electron.MenuItemConstructorOptions[] = [
 		{
 			label: mainT("common", "actions.file") || "File",
 			submenu: [
@@ -352,15 +268,11 @@ function setupApplicationMenu() {
 					accelerator: "CmdOrCtrl+Shift+S",
 					click: () => sendEditorMenuAction("menu-save-project-as"),
 				},
-				...(isMac
-					? []
-					: [
-							{ type: "separator" as const },
-							{
-								role: "quit" as const,
-								label: mainT("common", "actions.quit") || "Quit",
-							},
-						]),
+				{ type: "separator" as const },
+				{
+					role: "quit" as const,
+					label: mainT("common", "actions.quit") || "Quit",
+				},
 			],
 		},
 		{
@@ -408,35 +320,22 @@ function setupApplicationMenu() {
 		},
 		{
 			label: mainT("common", "actions.window") || "Window",
-			submenu: isMac
-				? [
-						{
-							role: "minimize",
-							label: mainT("common", "actions.minimize") || "Minimize",
-						},
-						{ role: "zoom" },
-						{ type: "separator" },
-						{ role: "front" },
-					]
-				: [
-						{
-							role: "minimize",
-							label: mainT("common", "actions.minimize") || "Minimize",
-						},
-						{
-							role: "close",
-							label: mainT("common", "actions.close") || "Close",
-						},
-					],
+			submenu: [
+				{
+					role: "minimize",
+					label: mainT("common", "actions.minimize") || "Minimize",
+				},
+				{
+					role: "close",
+					label: mainT("common", "actions.close") || "Close",
+				},
+			],
 		},
-	);
-
-	// Windows and Linux have no app menu, so the two items macOS keeps there — About and the
-	// update check — live under Help, which is where those platforms look for them.
-	if (!isMac) {
-		template.push({
+		{
 			label: mainT("common", "actions.help") || "Help",
 			submenu: [
+				// Omitted entirely — here and in the tray — where a package manager owns the
+				// update. See `canOfferUpdateCheck`.
 				...(canOfferUpdateCheck()
 					? [
 							{
@@ -455,13 +354,16 @@ function setupApplicationMenu() {
 					label: mainT("common", "actions.saveDiagnostics") || "Save Diagnostics",
 					click: runSaveDiagnostics,
 				},
+				// Permanent and unconditional, unlike the update check: a link to the repo is
+				// the one thing every channel may show. Not in the tray, which is the recording
+				// surface — nothing asks for a favour mid-take.
 				{
 					label: mainT("common", "actions.starOnGithub") || "Star on GitHub",
 					click: runStarOnGithub,
 				},
 			],
-		});
-	}
+		},
+	];
 
 	const menu = Menu.buildFromTemplate(template);
 	Menu.setApplicationMenu(menu);
@@ -493,11 +395,11 @@ let updateCheckInFlight = false;
 let updateCheckAbort: AbortController | null = null;
 
 /** Every update affordance in the app keys off this one answer, so that the rule in
- *  install-channel.ts — a Store/Flathub/Snap/Nix copy is offered nothing at all, not even a
+ *  install-channel.ts — a Flathub/Snap/Nix copy is offered nothing at all, not even a
  *  disabled item — cannot be asked two different ways by the menu, the tray and the HUD.
  *
  *  Recording is part of the same answer. The tray used to enforce it structurally — its
- *  recording template holds nothing but "Stop Recording" — but the app and Help menus are
+ *  recording template holds nothing but "Stop Recording" — but the Help menu is
  *  built once and would otherwise stay live mid-take, and `blockedFromInstalling` only vetoes
  *  the install, i.e. after a 240 MB download has already competed with the encoder. Every
  *  surface is rebuilt when the flag flips (see `setupApplicationMenu`/`updateTrayMenu`). */
@@ -517,10 +419,9 @@ function channelAllowsUpdateCheck(): boolean {
 }
 
 /** Message boxes must be owned by a window. The HUD is `alwaysOnTop` and `skipTaskbar`
- *  (electron/windows.ts), so an unowned dialog opens *behind* it on Windows and most Linux
- *  WMs, with no taskbar entry to recover it — the user sees a button flash and nothing else.
- *  Mirrors what ipc/handlers.ts already does for its own dialogs. On macOS the HUD is
- *  skipped as an owner (see messageBox.ts). */
+ *  (electron/windows.ts), so an unowned dialog opens *behind* it on most Linux WMs, with no
+ *  taskbar entry to recover it — the user sees a button flash and nothing else. Mirrors
+ *  what ipc/handlers.ts already does for its own dialogs. */
 function showMessageBox(options: Electron.MessageBoxOptions) {
 	const visible = (win: BrowserWindow | null) =>
 		win && !win.isDestroyed() && win.isVisible() ? win : null;
@@ -540,22 +441,6 @@ function aboutFacts(): AboutFacts {
 		chrome: process.versions.chrome,
 		node: process.versions.node,
 	};
-}
-
-/** macOS gets its native About panel (the app menu's `role: "about"` opens it) because that
- *  is the window its users expect; this is the only chance to put our facts in it. */
-function configureAboutPanel() {
-	if (!usesNativeAboutPanel(process.platform)) return;
-	const facts = aboutFacts();
-	app.setAboutPanelOptions({
-		applicationName: PRODUCT_NAME,
-		applicationVersion: facts.version,
-		// Rendered in parentheses after the version, where a build number would go. The install
-		// channel is worth more there than a second copy of the version.
-		version: facts.channel,
-		copyright: COPYRIGHT,
-		credits: formatAboutDetail(facts),
-	});
 }
 
 /** Mirrors `updateCheckInFlight`. A menu item cannot fire twice — the menu closes on the
@@ -667,9 +552,7 @@ function runSaveDiagnostics() {
 		});
 }
 
-/** Mirrors the flag that already drives the tray icon. An update must never interrupt a take —
- *  and on Windows it physically cannot, because the capture helpers spawn from inside the
- *  install directory and NSIS cannot overwrite a running .exe. */
+/** Mirrors the flag that already drives the tray icon. An update must never interrupt a take. */
 let isRecording = false;
 let recordingStartPending = false;
 let backgroundUpdateTimer: ReturnType<typeof setInterval> | null = null;
@@ -691,26 +574,14 @@ function setUpdateBadge(badge: UpdateBadge | null, releasePage: string | null = 
 }
 
 function installBlock(): string | null {
-	return blockedFromInstalling({
-		recording: isRecording || recordingStartPending,
-		editorHasUnsavedChanges,
-		inApplicationsFolder:
-			process.platform === "darwin" ? (app.isInApplicationsFolder?.() ?? true) : true,
-		platform: process.platform,
-	});
+	return blockedFromInstalling({ recording: isRecording || recordingStartPending });
 }
 
-async function showBlockedInstall(blocked: string) {
+async function showBlockedInstall() {
 	await showMessageBox({
 		type: "info",
 		title: PRODUCT_NAME,
-		message:
-			blocked === "unsaved-changes"
-				? mainT("dialogs", "unsavedChanges.message")
-				: mainT(
-						"common",
-						blocked === "recording" ? "updates.blockedRecording" : "updates.blockedLocation",
-					),
+		message: mainT("common", "updates.blockedRecording"),
 	});
 }
 
@@ -720,7 +591,7 @@ async function installWhenReady() {
 		blocked = installBlock();
 		return blocked === null;
 	});
-	if (blocked) await showBlockedInstall(blocked);
+	if (blocked) await showBlockedInstall();
 }
 
 let usagePingEnabled = true;
@@ -799,8 +670,7 @@ async function downloadAndInstall(latestVersion: string) {
 		setUpdateBadge({ state: "ready", version: latestVersion });
 	}
 	if (result.status === "blocked") {
-		const blocked = installBlock();
-		if (blocked) await showBlockedInstall(blocked);
+		if (installBlock()) await showBlockedInstall();
 	}
 }
 
@@ -833,12 +703,6 @@ async function runBackgroundUpdateCheck() {
 		}
 		const { version } = outcome;
 		if (updateBadge?.state === "ready" && updateBadge.version === version) return;
-		// A translocated Mac cannot install, so there is no point fetching: it gets the button
-		// alone, whose click says to move the app.
-		if (installBlock() === "not-in-applications") {
-			setUpdateBadge({ state: "available", version });
-			return;
-		}
 		const downloaded = await downloadSelfUpdate();
 		if (downloaded.kind === "failed") {
 			console.warn("[updates] background download failed", downloaded.error.message);
@@ -855,7 +719,7 @@ async function runBackgroundUpdateCheck() {
 }
 
 /** The update button, the only thing that installs an update. A click is the user deciding, so a
- *  live CLI run does not stop it; a take or a translocated Mac does, with the dialog that says why. */
+ *  live CLI run does not stop it; a take does, with the dialog that says why. */
 async function applyUpdate() {
 	const badge = updateBadge;
 	if (!badge || applyUpdateInFlight) return;
@@ -867,8 +731,7 @@ async function applyUpdate() {
 		}
 		// Asked before any download: one started mid-take would compete with the encoder, and
 		// only be refused once it had finished.
-		const blocked = installBlock();
-		if (blocked) await showBlockedInstall(blocked);
+		if (installBlock()) await showBlockedInstall();
 		else if (badge.state === "available") await downloadAndInstall(badge.version);
 		else await installWhenReady();
 	} finally {
@@ -946,8 +809,7 @@ async function checkForUpdates(onVerdict?: () => void) {
 		}
 
 		// An install we built can replace itself; everything else — dev builds, an unclassified
-		// payload, and every macOS install predating Developer ID signing, which Squirrel can
-		// never update — can only be pointed at the download page. Ask the updater first so the
+		// payload — can only be pointed at the download page. Ask the updater first so the
 		// buttons offered match what this install can actually do.
 		const selfUpdate = await probeSelfUpdate();
 		const canSelfUpdate = selfUpdate.kind === "downloaded";
@@ -1039,8 +901,8 @@ function updateTrayMenu(recording: boolean = false) {
 							},
 						]
 					: []),
-				// Omitted entirely where a package manager owns the update (Microsoft Store,
-				// Flathub, Snap, Nix): there the app is already kept current, and offering a
+				// Omitted entirely where a package manager owns the update (Flathub, Snap,
+				// Nix): there the app is already kept current, and offering a
 				// GitHub download walks the user into a second, parallel installation.
 				...(canOfferUpdateCheck()
 					? [
@@ -1067,18 +929,13 @@ function updateTrayMenu(recording: boolean = false) {
 					: []),
 				// The About box's other homes are menu-bar items, and no window this app creates
 				// shows a menu bar: the HUD is frameless (electron/windows.ts), and the editor and
-				// notes windows call setAutoHideMenuBar(true) on Windows and Linux. Without this
-				// entry the box — and the Copy button that is the point of building it ourselves —
-				// is reachable there only by opening the editor and holding Alt.
-				isMac
-					? {
-							role: "about" as const,
-							label: mainT("common", "actions.about") || "About OpenScreen",
-						}
-					: {
-							label: mainT("common", "actions.about") || "About OpenScreen",
-							click: runAboutDialog,
-						},
+				// notes windows call setAutoHideMenuBar(true). Without this entry the box — and
+				// the Copy button that is the point of building it ourselves — is reachable only
+				// by opening the editor and holding Alt.
+				{
+					label: mainT("common", "actions.about") || "About OpenScreen",
+					click: runAboutDialog,
+				},
 				// Right next to About, and reachable without opening any window: this is the
 				// one place in the app most likely to still be usable right after a recording
 				// failed to stop, which is exactly when the [stop-timing]/encoder-selection
@@ -1087,14 +944,6 @@ function updateTrayMenu(recording: boolean = false) {
 					label: mainT("common", "actions.saveDiagnostics") || "Save Diagnostics",
 					click: runSaveDiagnostics,
 				},
-				...(isMac
-					? [
-							{
-								label: mainT("common", "actions.permissions") || "Permissions…",
-								click: showPermissionsWindow,
-							},
-						]
-					: []),
 				{ type: "separator" as const },
 				{
 					label: mainT("common", "actions.quit") || "Quit",
@@ -1253,31 +1102,14 @@ if (!cliCommand) {
 	});
 }
 
-app.on("activate", () => {
-	if (cliCommand) return;
-	// On macOS, re-open a window when the dock icon is clicked and none are open.
-	const hasVisibleWindow = BrowserWindow.getAllWindows().some((window) => {
-		if (window.isDestroyed() || !window.isVisible()) {
-			return false;
-		}
-
-		const url = window.webContents.getURL();
-		const isCountdownOverlayWindow = url.includes("windowType=countdown-overlay");
-		return !isCountdownOverlayWindow;
-	});
-	if (!hasVisibleWindow) {
-		showMainWindow();
-	}
-});
-
 let sttShutdownPromise: Promise<void> | null = null;
 let sttShutdownFinished = false;
 
 // Electron does not wait for an async event listener. Hold the first quit long
 // enough to terminate the long-lived Whisper helper, then re-enter app.quit()
 // with a guard so the second before-quit event can proceed normally. Without
-// this, a normal Cmd+Q orphaned the helper under launchd with the model and GPU
-// resources still resident after every OpenScreen window had gone away.
+// this, a normal quit orphaned the helper with the model and GPU resources
+// still resident after every OpenScreen window had gone away.
 app.on("before-quit", (event) => {
 	// A check started seconds ago must not settle after the app is gone and try to open a
 	// dialog on a quitting app. Aborting on the FIRST quit is deliberate even though that
@@ -1313,13 +1145,6 @@ appReady?.then(async () => {
 	// The app is dark-only: native menus, dialogs and scrollbars follow it whatever the OS
 	// setting is, instead of opening light next to a dark window.
 	nativeTheme.themeSource = "dark";
-
-	// Force "regular" activation policy so the Dock icon appears. The HUD overlay
-	// (transparent, frameless, skipTaskbar) is the first window, and AppKit would
-	// otherwise classify us as an accessory app.
-	if (process.platform === "darwin") {
-		app.dock?.show();
-	}
 
 	session.defaultSession.setPermissionCheckHandler((_webContents, permission) => {
 		const allowed = [
@@ -1363,10 +1188,7 @@ appReady?.then(async () => {
 				return;
 			}
 
-			callback({
-				video: source,
-				...(request.audioRequested && process.platform === "win32" ? { audio: "loopback" } : {}),
-			});
+			callback({ video: source });
 		},
 		{ useSystemPicker: false },
 	);
@@ -1391,7 +1213,6 @@ appReady?.then(async () => {
 	// and the camera are all gathered in the permissions window (electron/permissions),
 	// opened below when recording cannot work yet; the microphone and camera are also
 	// requested at the moment a take first uses them.
-	registerPermissionsIpc();
 
 	ipcMain.on("hud-overlay-close", () => {
 		app.quit();
@@ -1451,14 +1272,11 @@ appReady?.then(async () => {
 				// `headless` in star-prompt.ts.
 				headless: cliCommand !== null,
 			}),
-			// Drives which links the prompt shows. A Store copy must not be pointed at Releases
-			// or at an .exe, so it is offered the repo root and the Store's own review page.
-			store: getInstallChannel() === "store",
 		};
 	});
 
-	// Opening the repo goes through main like the Store link does, so the renderer holds no URL
-	// at all and every surface that offers a star opens the same one.
+	// Opening the repo goes through main, so the renderer holds no URL at all and every
+	// surface that offers a star opens the same one.
 	ipcMain.handle("star-prompt:open-repo", () => {
 		runStarOnGithub();
 	});
@@ -1466,16 +1284,6 @@ appReady?.then(async () => {
 	// Starring and declining are the same answer to this handler: the ask is over either way.
 	ipcMain.handle("star-prompt:dismiss", () => {
 		starPromptSettings.dismissStarPrompt();
-	});
-
-	// The deep link is built in the main process and never crosses the IPC boundary as a string.
-	// `open-external-url` allows http/https/mailto only — deliberately, because handing the OS a
-	// custom scheme from a renderer that runs with `webSecurity:false` is a launch primitive —
-	// and one fixed URL is not a reason to widen that.
-	ipcMain.handle("star-prompt:open-store-review", async () => {
-		if (getInstallChannel() !== "store") return { success: false };
-		await shell.openExternal(storeReviewUrl());
-		return { success: true };
 	});
 
 	// The editor's app menu opens the SAME About box the native menu and the tray do, rather
@@ -1487,19 +1295,11 @@ appReady?.then(async () => {
 	// awaiting it would leave the renderer's promise pending for as long as the user leaves
 	// the dialog open.
 	ipcMain.handle("show-about", () => {
-		// macOS asked for its own panel and `configureAboutPanel()` already filled it in.
-		// Calling runAboutDialog() here would open a second, differently-shaped box beside the
-		// one the app menu's `role: "about"` gives — the exact duplication about.ts:31-33 warns
-		// against.
-		if (usesNativeAboutPanel(process.platform)) {
-			app.showAboutPanel();
-			return;
-		}
 		runAboutDialog();
 	});
 
 	// The editor's wordmark menu: the same Save Diagnostics as the tray and the app menu, which
-	// the editor has no bar for on Windows and Linux. Not awaited, like About above.
+	// the editor has no bar for. Not awaited, like About above.
 	ipcMain.handle("save-diagnostics", () => {
 		runSaveDiagnostics();
 	});
@@ -1526,12 +1326,10 @@ appReady?.then(async () => {
 	startBackgroundUpdateTimer();
 	runUsagePing();
 	setInterval(runUsagePing, USAGE_PING_INTERVAL_MS).unref();
-	configureAboutPanel();
 	setupApplicationMenu();
 	await ensureRecordingsDir();
 
 	function switchToHudWrapper() {
-		if (isWindowsUpdatePending()) return;
 		if (mainWindow) {
 			isForceClosing = true;
 			mainWindow.close();
@@ -1594,7 +1392,4 @@ appReady?.then(async () => {
 	serveAppChannel({ userDataDir: app.getPath("userData"), ...mcpAppChannel })
 		.then((channel) => app.once("will-quit", () => channel.close()))
 		.catch((error) => console.warn("[mcp] could not open the channel for openscreen mcp:", error));
-	void showPermissionsWindowIfNeeded().catch((error) =>
-		console.warn("[permissions] could not read the permissions at launch:", error),
-	);
 });

@@ -25,8 +25,8 @@ export interface StarPromptState {
 	headless: boolean;
 }
 
-/** Pure, so the whole matrix pins from a Linux-only CI with no export, no window and no
- *  settings file — the same reason `offersUpdateCheck` and `blockedFromInstalling` are pure.
+/** Pure, so the whole matrix pins in a test with no export, no window and no settings
+ *  file — the same reason `offersUpdateCheck` and `blockedFromInstalling` are pure.
  *
  *  `===`, not `>=`: the ask fires on exactly one export. A user who closes the dialog without
  *  answering is never asked again, which is the point — re-asking is the failure mode this is
@@ -37,19 +37,7 @@ export function offersStarPrompt(state: StarPromptState): boolean {
 }
 
 /** The repo root — the only page any of this points at. Never Releases and never an asset: on
- *  a Store copy that is the second, parallel install `install-channel.ts` exists to prevent, and
- *  on every other channel it is simply not what the ask is about. Lives here so main, the app
- *  menu and the export prompt cannot drift to three different links. */
+ *  a package-managed copy that is the second, parallel install `install-channel.ts` exists to
+ *  prevent, and on every other channel it is simply not what the ask is about. Lives here so
+ *  main, the app menu and the export prompt cannot drift to three different links. */
 export const REPO_URL = "https://github.com/getopenscreen/openscreen";
-
-/** The Store listing this app ships under: the same id as in the
- *  `winget install --source msstore` command the README recommends. */
-export const MS_STORE_PRODUCT_ID = "9MXQ1HQJL5G5";
-
-/** Built here from a constant, and never from a string the renderer sends. `open-external-url`
- *  deliberately allows http/https/mailto only, because handing an arbitrary custom scheme to
- *  the OS handler is a launch primitive and the renderer runs with `webSecurity:false`. A fixed
- *  deep link needs no hole in that allowlist, so it does not get one. */
-export function storeReviewUrl(): string {
-	return `ms-windows-store://review/?ProductId=${MS_STORE_PRODUCT_ID}`;
-}

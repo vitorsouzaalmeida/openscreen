@@ -15,20 +15,11 @@ dist-ssr
 .env
 
 # Native helper build outputs
-/electron/native/wgc-capture/build/
 /electron/native/compositor-view/build/
-/electron/native/screencapturekit/build/
-/electron/native/screencapturekit/.build/
-/electron/native/screencapturekit/.swiftpm/
 /electron/native/bin/
 /electron/native/pipewire-capture/build/
 /electron/native/pipewire-capture/target/
 /electron/native/keytickd/target/
-
-# Native macOS generated files
-DerivedData/
-*.xcuserstate
-xcuserdata/
 
 # Editor directories and files
 .vscode/*
@@ -45,7 +36,6 @@ release/**
 *.kiro/
 .claude/
 .worktrees/
-# npx electron-builder --mac --win
 
 # Playwright
 test-results
@@ -85,7 +75,7 @@ result-*
 /.cache/
 
 # Vite's dependency cache, moved out of node_modules so concurrent dev servers
-# (main checkout + worktrees, which share node_modules via a junction) stop
+# (main checkout + worktrees, which share node_modules via a symlink) stop
 # re-optimising into each other's cache. See `cacheDir` in vite.config.ts.
 /.vite-cache/
 

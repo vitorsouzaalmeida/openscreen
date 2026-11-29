@@ -140,7 +140,7 @@ fn link_ffmpeg(dir: &Path) {
 
     assert!(
         include.join("libavcodec/avcodec.h").is_file(),
-        "vendored ffmpeg headers are missing at {} — run `npm run fetch:ffmpeg` or set FFMPEG_DIR",
+        "vendored ffmpeg headers are missing at {} — run `npm run fetch:ffmpeg:sdk` or set FFMPEG_DIR",
         include.display()
     );
 

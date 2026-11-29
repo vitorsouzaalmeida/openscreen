@@ -18,7 +18,6 @@ import type {
 	AiEditionRecordingsDisposal,
 } from "@/native/contracts";
 import { formatBytes } from "@/utils/formatBytes";
-import { getPlatform } from "@/utils/platformUtils";
 import {
 	type CropField,
 	type CropPct,
@@ -184,8 +183,8 @@ export function OpenProjectModal({
 		setRecordings(null);
 		setTrashRecordings(false);
 		setTrashFailed(false);
-		// The open project's take is held by the preview: Windows refuses to move it, after its
-		// sidecars are already gone. Its recordings are kept, and the row says so.
+		// The open project's take is held by the preview. Its recordings are kept, and the
+		// row says so.
 		if (!id || id === activeProjectId) return;
 		void loadRecordings(id)
 			.then((result) => {
@@ -198,7 +197,6 @@ export function OpenProjectModal({
 	useEffect(() => {
 		if (!open) arm(null);
 	}, [open]);
-	const recycleBin = getPlatform() === "win32";
 	const confirmDelete = async (id: string) => {
 		const disposal: AiEditionRecordingsDisposal = trashFailed
 			? "permanent"
@@ -333,11 +331,7 @@ export function OpenProjectModal({
 											}}
 										>
 											{trashFailed
-												? t(
-														recycleBin
-															? "openProjectDialog.recycleFailed"
-															: "openProjectDialog.trashFailed",
-													)
+												? t("openProjectDialog.trashFailed")
 												: recordings && recordings.count > 0
 													? t("openProjectDialog.confirmDeleteProject")
 													: t("openProjectDialog.confirmDelete")}
@@ -355,20 +349,14 @@ export function OpenProjectModal({
 												<Toggle
 													checked={trashRecordings}
 													onChange={setTrashRecordings}
-													ariaLabel={t(
-														recycleBin
-															? "openProjectDialog.alsoRecycle"
-															: "openProjectDialog.alsoTrash",
-														{ size: formatBytes(recordings.sizeBytes) },
-													)}
+													ariaLabel={t("openProjectDialog.alsoTrash", {
+														size: formatBytes(recordings.sizeBytes),
+													})}
 												/>
 												<span>
-													{t(
-														recycleBin
-															? "openProjectDialog.alsoRecycle"
-															: "openProjectDialog.alsoTrash",
-														{ size: formatBytes(recordings.sizeBytes) },
-													)}
+													{t("openProjectDialog.alsoTrash", {
+														size: formatBytes(recordings.sizeBytes),
+													})}
 												</span>
 											</div>
 										) : null}

@@ -176,8 +176,7 @@ export function renderLicenses({ npm, crates }) {
 }
 
 function cargoMetadata() {
-	const exe = process.platform === "win32" ? "cargo.exe" : "cargo";
-	const rustup = path.join(os.homedir(), ".cargo", "bin", exe);
+	const rustup = path.join(os.homedir(), ".cargo", "bin", "cargo");
 	const crates = path.join(ROOT, "crates");
 	const result = spawnSync(
 		fs.existsSync(rustup) ? rustup : "cargo",

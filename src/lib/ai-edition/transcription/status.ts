@@ -20,9 +20,7 @@ export interface TranscriptionFailure {
 	message: string;
 	/**
 	 * Audio extraction could not read the media file itself: the OS refused access,
-	 * or ffmpeg hung opening it (macOS parks the read behind a pending "access files
-	 * in your Downloads folder" prompt until the extraction timeout fires, issue
-	 * #968). Set only from the `STT_MEDIA_UNREADABLE` marker `extractAudio.ts` puts
+	 * or ffmpeg hung opening it until the extraction timeout fired (issue #968). Set only from the `STT_MEDIA_UNREADABLE` marker `extractAudio.ts` puts
 	 * on its rejection, never inferred from wording.
 	 * Transient, so `kind` stays `"error"`, but the user can fix it: the UI shows a
 	 * hint pointing at file access instead of the raw `message`.

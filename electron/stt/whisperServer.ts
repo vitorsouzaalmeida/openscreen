@@ -275,11 +275,7 @@ export class WhisperServerManager {
 			throw new Error(message);
 		}
 		try {
-			if (process.platform !== "win32") {
-				await access(binaryPath, fsConstants.X_OK);
-			} else if (!existsSync(binaryPath)) {
-				throw new Error("not found");
-			}
+			await access(binaryPath, fsConstants.X_OK);
 		} catch {
 			const message = `whisper-stt-server binary at ${binaryPath} is not executable`;
 			this.recordError(message);
@@ -399,10 +395,8 @@ export class WhisperServerManager {
 			return { port, backend: activeBackend };
 		};
 
-		// A CPU-labelled helper runs with `--cpu` from its first launch. The label does
-		// not make the binary CPU-only: ggml turns Metal on by default for every Apple
-		// build, so the macOS x64 helper carries it, and without the flag whisper.cpp
-		// decodes on the Intel iGPU — which hung the UHD 630 render ring (#1594).
+		// A CPU-labelled helper runs with `--cpu` from its first launch: the label does
+		// not make the binary CPU-only.
 		// An explicit `binaryPath` with no backend is auto: its CPU default above is only
 		// a label, so it does not force the flag.
 		const cpuLabelled =
@@ -413,7 +407,7 @@ export class WhisperServerManager {
 			const startupLog = `${err instanceof Error ? err.message : String(err)} ${this.stderrTail}`;
 			const startupLines = startupLog.split(/\r?\n/);
 			const mentionsGpuBackend = startupLines.some((line) =>
-				/(?:ggml_(?:metal|vulkan|cuda)|gpu)/i.test(line),
+				/(?:ggml_(?:vulkan|cuda)|gpu)/i.test(line),
 			);
 			const mentionsStartupFailure = startupLines.some((line) =>
 				/(?:fail|error|allocat)/i.test(line),
@@ -472,7 +466,6 @@ export class WhisperServerManager {
 
 	private toBackend(value: string | undefined): SttBackend {
 		switch (value) {
-			case "whispercpp-metal":
 			case "whispercpp-vulkan":
 			case "whispercpp-cuda":
 			case "whispercpp-cpu":

@@ -4,7 +4,6 @@ import {
 	ChevronDown,
 	FolderOpen,
 	Keyboard,
-	LayoutGrid,
 	Loader2,
 	MicOff,
 	Mic as MicOn,
@@ -28,7 +27,6 @@ import { useMicrophoneDevices } from "@/hooks/useMicrophoneDevices";
 import { usePortalOwnsSource } from "@/hooks/usePortalOwnsSource";
 import { canTurnCameraOn } from "@/lib/cameraAvailability";
 import { canTurnMicrophoneOn } from "@/lib/microphoneAvailability";
-import { canRecordMicrophone, getPlatform } from "@/utils/platformUtils";
 import styles from "./EditorShellV4.module.css";
 
 interface RecordingPrefsState {
@@ -40,7 +38,6 @@ interface RecordingPrefsState {
 	camDeviceName: string | null;
 	systemAudioEnabled: boolean;
 	cursorCaptureMode: "editable-overlay" | "system";
-	hideDesktopIcons: boolean;
 	autoZoomEnabled: boolean;
 	keySoundsEnabled: boolean;
 }
@@ -54,21 +51,17 @@ const DEFAULT_PREFS: RecordingPrefsState = {
 	camDeviceName: null,
 	systemAudioEnabled: false,
 	cursorCaptureMode: "editable-overlay",
-	hideDesktopIcons: false,
 	autoZoomEnabled: true,
 	keySoundsEnabled: false,
 };
 
-/** The last segment of a Windows or POSIX path; a drive root keeps its letter. */
+/** The last segment of a path. */
 function folderName(folderPath: string): string {
-	return folderPath.split(/[\\/]/).filter(Boolean).pop() ?? folderPath;
+	return folderPath.split("/").filter(Boolean).pop() ?? folderPath;
 }
 
 function normalizedRecordingPrefs(prefs: Partial<RecordingPrefsState>): RecordingPrefsState {
-	const next = { ...DEFAULT_PREFS, ...prefs };
-	// A saved microphone is not applied where a take cannot record it (#700): no
-	// meter holding the microphone open for a take that will not have it.
-	return { ...next, micEnabled: next.micEnabled && canRecordMicrophone() };
+	return { ...DEFAULT_PREFS, ...prefs };
 }
 
 /**
@@ -255,29 +248,7 @@ export function RecStage({
 	const [sourceTab, setSourceTab] = useState<"screen" | "window">("screen");
 	const [sources, setSources] = useState<ProcessedDesktopSource[]>([]);
 	const [loadingSources, setLoadingSources] = useState(false);
-	const [systemSourcePicker, setSystemSourcePicker] = useState(false);
-	useEffect(() => {
-		let active = true;
-		void window.electronAPI
-			?.usesSystemSourcePicker?.()
-			.then((uses) => {
-				if (active) {
-					setSystemSourcePicker(uses === true);
-				}
-			})
-			.catch(() => undefined);
-		return () => {
-			active = false;
-		};
-	}, []);
 	const openSourceModal = async () => {
-		// With Apple's system picker (macOS 15.2+) the choice is made there, and the pick
-		// comes back through `onSelectedSourceChanged` like any other. Listing sources here
-		// would go through the Screen Recording grant the picker makes unnecessary.
-		if (systemSourcePicker) {
-			await window.electronAPI?.openSourceSelector?.();
-			return;
-		}
 		setSourceModalOpen(true);
 		setLoadingSources(true);
 		try {
@@ -348,15 +319,6 @@ export function RecStage({
 	// which state it is in. A pill named "On" or "Off" says which control it is nowhere.
 	const rowLabels = useId();
 	const rowLabelId = (row: string) => `${rowLabels}-${row}`;
-	// macOS leaves the icons out of the capture; Windows covers them for the take. Linux
-	// records through the portal, which offers neither, so the row would do nothing there.
-	const platform = getPlatform();
-	const desktopIconsHint =
-		platform === "darwin"
-			? t("rec.hideDesktopIconsHintMac")
-			: platform === "win32"
-				? t("rec.hideDesktopIconsHintWindows")
-				: null;
 	// Same answer as the HUD, from the same place. This stage used to decide for
 	// itself and always showed a picker, so the same build hid the choice on the
 	// HUD and demanded it here.
@@ -468,63 +430,61 @@ export function RecStage({
 						</Tooltip>
 					</div>
 
-					{canRecordMicrophone() ? (
-						<div className={styles.recRow}>
-							<div id={rowLabelId("microphone")} className={styles.recRowLabel}>
-								{prefs.micEnabled ? <MicOn size={15} /> : <MicOff size={15} />}
-								{t("rec.microphone")}
-							</div>
-							<div className={styles.recRowControl}>
-								{prefs.micEnabled ? (
-									micDevices.isLoading || !micDevices.isReady ? (
-										<span className={styles.recRowMuted}>
-											<Loader2 size={13} className="animate-spin" />
-											{t("rec.loading")}
-										</span>
-									) : micDevices.error ? (
-										<span className={styles.recRowMuted} title={micDevices.error}>
-											{t("rec.microphoneUnavailable")}
-										</span>
-									) : micDevices.devices.length === 0 ? (
-										<span className={styles.recRowMuted}>{t("rec.noMicrophoneFound")}</span>
-									) : (
-										<select
-											className={styles.recSelect}
-											aria-labelledby={rowLabelId("microphone")}
-											value={micDevices.selectedDeviceId}
-											onChange={(e) => {
-												const deviceId = e.target.value;
-												micDevices.setSelectedDeviceId(deviceId);
-												// The label travels with the id: the native Windows
-												// helper selects a microphone by NAME, and records the
-												// Windows default endpoint when it is missing.
-												updatePrefs({
-													micDeviceId: deviceId,
-													micDeviceName:
-														micDevices.devices.find((d) => d.deviceId === deviceId)?.label ?? null,
-												});
-											}}
-										>
-											{micDevices.devices.map((d) => (
-												<option key={d.deviceId} value={d.deviceId}>
-													{d.label}
-												</option>
-											))}
-										</select>
-									)
-								) : null}
-								<button
-									type="button"
-									className={`${styles.recSwitch}${prefs.micEnabled ? ` ${styles.on}` : ""}`}
-									aria-labelledby={rowLabelId("microphone")}
-									aria-pressed={prefs.micEnabled}
-									onClick={toggleMicrophone}
-								>
-									{prefs.micEnabled ? t("rec.on") : t("rec.off")}
-								</button>
-							</div>
+					<div className={styles.recRow}>
+						<div id={rowLabelId("microphone")} className={styles.recRowLabel}>
+							{prefs.micEnabled ? <MicOn size={15} /> : <MicOff size={15} />}
+							{t("rec.microphone")}
 						</div>
-					) : null}
+						<div className={styles.recRowControl}>
+							{prefs.micEnabled ? (
+								micDevices.isLoading || !micDevices.isReady ? (
+									<span className={styles.recRowMuted}>
+										<Loader2 size={13} className="animate-spin" />
+										{t("rec.loading")}
+									</span>
+								) : micDevices.error ? (
+									<span className={styles.recRowMuted} title={micDevices.error}>
+										{t("rec.microphoneUnavailable")}
+									</span>
+								) : micDevices.devices.length === 0 ? (
+									<span className={styles.recRowMuted}>{t("rec.noMicrophoneFound")}</span>
+								) : (
+									<select
+										className={styles.recSelect}
+										aria-labelledby={rowLabelId("microphone")}
+										value={micDevices.selectedDeviceId}
+										onChange={(e) => {
+											const deviceId = e.target.value;
+											micDevices.setSelectedDeviceId(deviceId);
+											// The label travels with the id: the native helper
+											// selects a microphone by NAME, and records the session's
+											// default source when it is missing.
+											updatePrefs({
+												micDeviceId: deviceId,
+												micDeviceName:
+													micDevices.devices.find((d) => d.deviceId === deviceId)?.label ?? null,
+											});
+										}}
+									>
+										{micDevices.devices.map((d) => (
+											<option key={d.deviceId} value={d.deviceId}>
+												{d.label}
+											</option>
+										))}
+									</select>
+								)
+							) : null}
+							<button
+								type="button"
+								className={`${styles.recSwitch}${prefs.micEnabled ? ` ${styles.on}` : ""}`}
+								aria-labelledby={rowLabelId("microphone")}
+								aria-pressed={prefs.micEnabled}
+								onClick={toggleMicrophone}
+							>
+								{prefs.micEnabled ? t("rec.on") : t("rec.off")}
+							</button>
+						</div>
+					</div>
 
 					<div className={styles.recRow}>
 						<div id={rowLabelId("camera")} className={styles.recRowLabel}>
@@ -623,52 +583,27 @@ export function RecStage({
 						</div>
 					) : null}
 
-					{/* Linux only: elsewhere nothing can supply key timing, so the row is not offered. */}
-					{keySounds.supported ? (
-						<div className={styles.recRow}>
-							<div id={rowLabelId("keySounds")} className={styles.recRowLabel}>
-								<Keyboard size={15} />
-								{t("rec.keySounds")}
-							</div>
-							<Tooltip
-								content={
-									keySounds.installed ? t("rec.keySoundsTip") : t("rec.keySoundsNotInstalled")
-								}
-								side="top"
+					<div className={styles.recRow}>
+						<div id={rowLabelId("keySounds")} className={styles.recRowLabel}>
+							<Keyboard size={15} />
+							{t("rec.keySounds")}
+						</div>
+						<Tooltip
+							content={keySounds.installed ? t("rec.keySoundsTip") : t("rec.keySoundsNotInstalled")}
+							side="top"
+						>
+							<button
+								type="button"
+								data-testid="rec-key-sounds-button"
+								className={`${styles.recSwitch}${prefs.keySoundsEnabled ? ` ${styles.on}` : ""}`}
+								aria-labelledby={rowLabelId("keySounds")}
+								aria-pressed={prefs.keySoundsEnabled}
+								onClick={() => updatePrefs({ keySoundsEnabled: !prefs.keySoundsEnabled })}
 							>
-								<button
-									type="button"
-									data-testid="rec-key-sounds-button"
-									className={`${styles.recSwitch}${prefs.keySoundsEnabled ? ` ${styles.on}` : ""}`}
-									aria-labelledby={rowLabelId("keySounds")}
-									aria-pressed={prefs.keySoundsEnabled}
-									onClick={() => updatePrefs({ keySoundsEnabled: !prefs.keySoundsEnabled })}
-								>
-									{prefs.keySoundsEnabled ? t("rec.on") : t("rec.off")}
-								</button>
-							</Tooltip>
-						</div>
-					) : null}
-
-					{desktopIconsHint ? (
-						<div className={styles.recRow}>
-							<div id={rowLabelId("hideDesktopIcons")} className={styles.recRowLabel}>
-								<LayoutGrid size={15} />
-								{t("rec.hideDesktopIcons")}
-							</div>
-							<Tooltip content={desktopIconsHint} side="top">
-								<button
-									type="button"
-									className={`${styles.recSwitch}${prefs.hideDesktopIcons ? ` ${styles.on}` : ""}`}
-									aria-labelledby={rowLabelId("hideDesktopIcons")}
-									aria-pressed={prefs.hideDesktopIcons}
-									onClick={() => updatePrefs({ hideDesktopIcons: !prefs.hideDesktopIcons })}
-								>
-									{prefs.hideDesktopIcons ? t("rec.on") : t("rec.off")}
-								</button>
-							</Tooltip>
-						</div>
-					) : null}
+								{prefs.keySoundsEnabled ? t("rec.on") : t("rec.off")}
+							</button>
+						</Tooltip>
+					</div>
 
 					{recordingsDir ? (
 						<div className={styles.recRow}>

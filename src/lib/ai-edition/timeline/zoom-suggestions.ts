@@ -97,8 +97,7 @@ const CLICK_INTERACTION_TYPES: ReadonlySet<NonNullable<CursorTelemetryPoint["int
 function detectClicks(samples: CursorTelemetryPoint[]): RecordedClick[] {
 	const clicks: RecordedClick[] = [];
 	// A press without its own mouse-up sample has no known release: PipeWire and older sidecars
-	// record none, and the Windows and macOS samplers fold a release into the press sample when both
-	// land in one tick. A hidden sample on the next sampler tick still identifies a slider press; a
+	// record none. A hidden sample on the next sampler tick still identifies a slider press; a
 	// much later hidden interval (typing, leaving the display) must not erase a completed click.
 	const UNRELEASED_PRESS_GRACE_MS = 150;
 

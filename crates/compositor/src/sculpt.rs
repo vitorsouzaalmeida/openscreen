@@ -10,10 +10,10 @@
 //!
 //! Les formes sont écrites dans le repère du PROTOTYPE où elles ont été dessinées : hauteur du
 //! curseur 1, x à droite, y VERS LE HAUT, z vers la caméra, l'écran en z = 0. Les constantes
-//! ci-dessous sont le miroir des `SCULPT_*` des trois shaders.
+//! ci-dessous sont le miroir des `SCULPT_*` de `vk_shaders/layer.wgsl`.
 //!
 //! Les grilles de voxels de Pixel Candy sont des tables que
-//! `scripts/generate-pixel-candy-voxels.mjs` écrit dans les trois shaders : on change la grille
+//! `scripts/generate-pixel-candy-voxels.mjs` écrit dans le shader : on change la grille
 //! dans le script, on le relance, et on ajuste ici la boîte si la forme a bougé.
 
 use crate::frame_geometry::SpriteShape;
@@ -168,51 +168,43 @@ mod tests {
         }
     }
 
-    /// Les constantes que ce module et les shaders partagent ne divergent pas.
+    const SHADER: &str = "vk_shaders/layer.wgsl";
+
+    /// Les constantes que ce module et le shader partagent ne divergent pas.
     #[test]
-    fn the_shaders_mirror_the_constants() {
-        let shaders = [
-            ("shaders.hlsl", include_str!("shaders.hlsl")),
-            ("shaders.metal", include_str!("shaders.metal")),
-            ("vk_shaders/layer.wgsl", include_str!("vk_shaders/layer.wgsl")),
-        ];
-        for (file, src) in shaders {
-            for (name, value) in [
-                ("SCULPT_SCALE", SCULPT_SCALE),
-                ("SCULPT_ZREF_ARROW", ZREF_ARROW),
-                ("SCULPT_ZREF_HAND", ZREF_HAND),
-                ("SCULPT_HOVER", Z_LOW),
-                ("SCULPT_VOX", VOX),
-                ("PRISM_BEVEL", crate::prism_mesh::BEVEL),
-                ("GLASS_RIM", GLASS_RIM),
-            ] {
-                let line = src
-                    .lines()
-                    .find(|l| l.contains(name) && l.contains('='))
-                    .unwrap_or_else(|| panic!("{file} : {name} absent"));
-                let v: f32 = line
-                    .split('=')
-                    .nth(1)
-                    .and_then(|r| r.trim().trim_end_matches(';').trim().parse().ok())
-                    .unwrap_or_else(|| panic!("{file} : {name} illisible : {line}"));
-                assert_eq!(v, value, "{file} : {name}");
-            }
+    fn the_shader_mirrors_the_constants() {
+        let src = include_str!("vk_shaders/layer.wgsl");
+        for (name, value) in [
+            ("SCULPT_SCALE", SCULPT_SCALE),
+            ("SCULPT_ZREF_ARROW", ZREF_ARROW),
+            ("SCULPT_ZREF_HAND", ZREF_HAND),
+            ("SCULPT_HOVER", Z_LOW),
+            ("SCULPT_VOX", VOX),
+            ("PRISM_BEVEL", crate::prism_mesh::BEVEL),
+            ("GLASS_RIM", GLASS_RIM),
+        ] {
+            let line = src
+                .lines()
+                .find(|l| l.contains(name) && l.contains('='))
+                .unwrap_or_else(|| panic!("{SHADER} : {name} absent"));
+            let v: f32 = line
+                .split('=')
+                .nth(1)
+                .and_then(|r| r.trim().trim_end_matches(';').trim().parse().ok())
+                .unwrap_or_else(|| panic!("{SHADER} : {name} illisible : {line}"));
+            assert_eq!(v, value, "{SHADER} : {name}");
         }
     }
 
-    /// Les nombres de la table `name` d'un shader, du `=` à la fin de la liste, constructeurs de
-    /// vecteurs retirés : la même table s'écrit alors pareil dans les trois langages.
+    /// Les nombres de la table `name` du shader, du `=` à la fin de la liste, constructeurs de
+    /// vecteurs retirés.
     fn table(src: &str, name: &str) -> Vec<f32> {
-        // La déclaration : `NAME =` en WGSL, `NAME[taille]` en HLSL et en Metal (pas un `NAME[i]` du code).
-        let decl = format!("{name}[");
-        let sized = |&i: &usize| src[i + decl.len()..].starts_with(|c: char| c.is_ascii_digit());
-        let at = src.find(&format!("{name} =")).or_else(|| src.match_indices(&decl).map(|(i, _)| i).find(sized));
-        let rest = &src[at.expect(name)..];
+        let rest = &src[src.find(&format!("{name} =")).expect(name)..];
         let rest = &rest[rest.find('=').unwrap()..];
-        let open = rest.find(['(', '{']).unwrap() + 1;
-        let close = [rest.find(");"), rest.find("};")].into_iter().flatten().min().unwrap();
+        let open = rest.find('(').unwrap() + 1;
+        let close = rest.find(");").unwrap();
         let mut list = rest[open..close].to_string();
-        for ty in ["vec2<f32>", "vec3<f32>", "vec4<f32>", "vec4<i32>", "float2", "float3", "float4", "int4"] {
+        for ty in ["vec2<f32>", "vec3<f32>", "vec4<f32>", "vec4<i32>"] {
             list = list.replace(ty, "");
         }
         list.split(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-'))
@@ -221,19 +213,14 @@ mod tests {
             .collect()
     }
 
-    /// Les grilles de Pixel Candy, que `scripts/generate-pixel-candy-voxels.mjs` écrit dans les
-    /// trois shaders, y sont les mêmes ; chaque pixel coloré est plein, et d'une seule couleur.
+    /// Les grilles de Pixel Candy, que `scripts/generate-pixel-candy-voxels.mjs` écrit dans le
+    /// shader, y sont toutes ; chaque pixel coloré est plein, et d'une seule couleur.
     #[test]
-    fn the_voxel_tables_match_in_the_three_shaders() {
-        let hlsl = include_str!("shaders.hlsl");
-        let metal = include_str!("shaders.metal");
+    fn the_voxel_tables_are_whole_and_one_colour_per_pixel() {
         let wgsl = include_str!("vk_shaders/layer.wgsl");
         let names = ["PIX_BODY", "PIX_LINE", "PIX_HI", "PIX_SHADE", "PIX_RECT_N", "PIX_GRID", "PIX_ORIGIN", "PIX_BOX", "PIX_RECT"];
         for name in names {
-            let reference = table(wgsl, name);
-            assert!(!reference.is_empty(), "{name} vide");
-            assert_eq!(table(hlsl, name), reference, "{name} : HLSL et WGSL diffèrent");
-            assert_eq!(table(metal, name), reference, "{name} : Metal et WGSL diffèrent");
+            assert!(!table(wgsl, name).is_empty(), "{name} vide");
         }
         let body = table(wgsl, "PIX_BODY");
         let classes = ["PIX_LINE", "PIX_HI", "PIX_SHADE"].map(|name| table(wgsl, name));
@@ -287,18 +274,14 @@ mod tests {
         }
     }
 
-    /// Les trois shaders portent le maillage de `prism_mesh.rs` tel quel : triangles, boîtes,
-    /// polygones, et les débuts et longueurs de chaque modèle dans ces tables. Le WGSL lit
-    /// triangles, polygones et boîtes dans un uniform rempli de `prism_mesh.rs`
-    /// (`compositor_linux.rs`) : il n'en déclare que la taille.
+    /// Le shader porte le maillage de `prism_mesh.rs` tel quel : les débuts et longueurs de
+    /// chaque modèle dans ses tables. Triangles, polygones et boîtes, il les lit dans un uniform
+    /// rempli de `prism_mesh.rs` (`compositor_linux.rs`) : il n'en déclare que la taille.
     #[test]
-    fn the_shaders_carry_the_prism_mesh() {
+    fn the_shader_carries_the_prism_mesh() {
         use crate::prism_mesh::{PrismModel, BOXES, MODELS, POLYS, TRIS};
         let per_model = |f: fn(&PrismModel) -> usize| MODELS.iter().map(|m| f(m) as f32).collect::<Vec<f32>>();
-        let want: [(&str, Vec<f32>); 11] = [
-            ("PRISM_TRIS", TRIS.iter().flatten().copied().collect()),
-            ("PRISM_POLY", POLYS.iter().flatten().copied().collect()),
-            ("PRISM_BOXES", BOXES.iter().flatten().copied().collect()),
+        let want: [(&str, Vec<f32>); 8] = [
             ("PRISM_BOX_START", per_model(|m| m.box_start)),
             ("PRISM_BOX_COUNT", per_model(|m| m.box_count)),
             ("PRISM_TRI_START", per_model(|m| m.tri_start)),
@@ -314,19 +297,13 @@ mod tests {
             format!("poly: array<vec4<f32>, {}>", POLYS.len()),
             format!("boxes: array<vec4<f32>, {}>", BOXES.len()),
         ] {
-            assert!(wgsl.contains(&field), "vk_shaders/layer.wgsl : `{field}` attendu dans PrismMesh");
+            assert!(wgsl.contains(&field), "{SHADER} : `{field}` attendu dans PrismMesh");
         }
-        for (file, src, tables) in [
-            ("shaders.hlsl", include_str!("shaders.hlsl"), &want[..]),
-            ("shaders.metal", include_str!("shaders.metal"), &want[..]),
-            ("vk_shaders/layer.wgsl", wgsl, &want[3..]),
-        ] {
-            for (name, values) in tables {
-                let got = table(src, name);
-                assert_eq!(got.len(), values.len(), "{file} : {name}, nombre de valeurs");
-                for (i, (g, w)) in got.iter().zip(values).enumerate() {
-                    assert!((g - w).abs() <= 1e-6 + 1e-6 * w.abs(), "{file} : {name}[{i}] = {g} au lieu de {w}");
-                }
+        for (name, values) in &want {
+            let got = table(wgsl, name);
+            assert_eq!(got.len(), values.len(), "{SHADER} : {name}, nombre de valeurs");
+            for (i, (g, w)) in got.iter().zip(values).enumerate() {
+                assert!((g - w).abs() <= 1e-6 + 1e-6 * w.abs(), "{SHADER} : {name}[{i}] = {g} au lieu de {w}");
             }
         }
     }

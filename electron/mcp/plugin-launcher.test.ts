@@ -172,9 +172,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
 		expect(await exited).toBe(0);
 	});
 
-	it("ends on SIGTERM once it serves the notice for an app that died", async (ctx) => {
-		// Windows has no SIGTERM to send a process: there the client closes stdin instead.
-		if (process.platform === "win32") return ctx.skip();
+	it("ends on SIGTERM once it serves the notice for an app that died", async () => {
 		const cwd = tempDir();
 		writeFileSync(path.join(cwd, "mcp"), "process.exit(3);\n");
 		const { child, request, exited } = startLauncher({ OPENSCREEN_EXE: process.execPath }, cwd);
@@ -218,7 +216,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
 		// A minimal app.asar beside the executable, holding package.json at version 2.0.0.
 		const cwd = tempDir();
 		const appDir = path.join(cwd, "app");
-		const exe = path.join(appDir, "Openscreen.exe");
+		const exe = path.join(appDir, "openscreen");
 		mkdirSync(path.join(appDir, "resources"), { recursive: true });
 		writeFileSync(path.join(appDir, "resources", "app.asar"), asarWithVersion("2.0.0"));
 		// Never run: an empty file marked executable is enough to be found.

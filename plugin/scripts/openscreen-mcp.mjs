@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 // Starts OpenScreen's MCP server for the plugin: finds the installed app and runs `<app> mcp`
-// with the standard streams handed over as they are. No shell sits in between: a PowerShell
-// wrapper swallows the server's input after the first message.
+// with the standard streams handed over as they are, with no shell in between.
 //
 // When the app is missing, too old or cannot start, this script answers MCP itself instead of
 // failing, with one tool that says what to do. A server that fails is skipped by Claude Code for
@@ -9,7 +8,7 @@
 //
 // Plain Node 18+, no dependency. OPENSCREEN_EXE, when set, is the only location checked.
 
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import {
 	accessSync,
 	closeSync,
@@ -31,7 +30,6 @@ const FIRST_MCP_VERSION = [2, 1, 0];
 
 const checked = [];
 
-// accessSync, not existsSync: existsSync reports a Microsoft Store execution alias as missing.
 function runnable(file) {
 	try {
 		accessSync(file, constants.X_OK);
@@ -69,48 +67,9 @@ function appImages() {
 	return found.sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
 }
 
-function storeInstall() {
-	const query = spawnSync(
-		"powershell.exe",
-		[
-			"-NoProfile",
-			"-NonInteractive",
-			"-Command",
-			"(Get-AppxPackage EtienneLescot.OpenScreen).InstallLocation",
-		],
-		{ encoding: "utf8", timeout: 10000, windowsHide: true },
-	);
-	const location = query.stdout?.trim();
-	checked.push("Get-AppxPackage EtienneLescot.OpenScreen");
-	return location ? path.join(location, "app", "Openscreen.exe") : null;
-}
-
 function findExecutable() {
 	if (process.env.OPENSCREEN_EXE) {
 		return usable(process.env.OPENSCREEN_EXE) ? process.env.OPENSCREEN_EXE : null;
-	}
-	const env = process.env;
-	if (process.platform === "win32") {
-		const local = env.LOCALAPPDATA ?? path.join(homedir(), "AppData", "Local");
-		for (const file of [
-			path.join(local, "Programs", "Openscreen", "Openscreen.exe"),
-			path.join(env.ProgramFiles ?? "C:\\Program Files", "Openscreen", "Openscreen.exe"),
-		]) {
-			if (usable(file)) return file;
-		}
-		const alias = path.join(local, "Microsoft", "WindowsApps", "openscreen.exe");
-		const store = onPath("openscreen.exe") ?? (usable(alias) ? alias : null);
-		if (store) return store;
-		// Slowest lookup last: it starts PowerShell.
-		const installed = storeInstall();
-		return installed && usable(installed) ? installed : null;
-	}
-	if (process.platform === "darwin") {
-		for (const root of ["/Applications", path.join(homedir(), "Applications")]) {
-			const file = path.join(root, "Openscreen.app", "Contents", "MacOS", "Openscreen");
-			if (usable(file)) return file;
-		}
-		return onPath("openscreen");
 	}
 	return (
 		onPath("openscreen") ??
@@ -120,7 +79,7 @@ function findExecutable() {
 	);
 }
 
-// The version inside app.asar, or null where there is none to read (Store alias, AppImage, Nix).
+// The version inside app.asar, or null where there is none to read (AppImage, Nix).
 function appVersion(executable) {
 	// A package links the executable into the PATH (`/usr/bin/openscreen`): the archive sits
 	// beside the file the link points to.
@@ -128,31 +87,24 @@ function appVersion(executable) {
 	try {
 		real = realpathSync(executable);
 	} catch {
-		// An execution alias does not resolve: look beside it.
+		// A link that does not resolve: look beside it.
 	}
-	const dir = path.dirname(real);
-	for (const asar of [
-		path.join(dir, "resources", "app.asar"),
-		path.join(dir, "..", "Resources", "app.asar"),
-	]) {
-		let fd;
-		try {
-			fd = openSync(asar, "r");
-			const head = Buffer.alloc(16);
-			readSync(fd, head, 0, 16, 0);
-			const header = Buffer.alloc(head.readUInt32LE(12));
-			readSync(fd, header, 0, header.length, 16);
-			const entry = JSON.parse(header.toString("utf8")).files["package.json"];
-			const json = Buffer.alloc(entry.size);
-			readSync(fd, json, 0, entry.size, 8 + head.readUInt32LE(4) + Number(entry.offset));
-			return JSON.parse(json.toString("utf8")).version;
-		} catch {
-			// No readable app.asar here: try the next layout.
-		} finally {
-			if (fd !== undefined) closeSync(fd);
-		}
+	let fd;
+	try {
+		fd = openSync(path.join(path.dirname(real), "resources", "app.asar"), "r");
+		const head = Buffer.alloc(16);
+		readSync(fd, head, 0, 16, 0);
+		const header = Buffer.alloc(head.readUInt32LE(12));
+		readSync(fd, header, 0, header.length, 16);
+		const entry = JSON.parse(header.toString("utf8")).files["package.json"];
+		const json = Buffer.alloc(entry.size);
+		readSync(fd, json, 0, entry.size, 8 + head.readUInt32LE(4) + Number(entry.offset));
+		return JSON.parse(json.toString("utf8")).version;
+	} catch {
+		return null;
+	} finally {
+		if (fd !== undefined) closeSync(fd);
 	}
-	return null;
 }
 
 function tooOld(version) {
@@ -163,14 +115,8 @@ function tooOld(version) {
 	return false;
 }
 
-const INSTALL_STEP = {
-	win32:
-		"Windows: from the Microsoft Store (`winget install --source msstore OpenScreen`), or the `Openscreen.Setup.<version>.exe` installer from the latest release, run with `/S /currentuser` for a silent install for the current user.",
-	darwin:
-		"macOS: the `Openscreen-macOS-Apple-Silicon-<version>.dmg` from the latest release, or `-Intel-` on an Intel Mac (`uname -m`). Mount it, copy `Openscreen.app` to `/Applications`, unmount it.",
-	linux:
-		"Linux: the `.deb`, `.rpm` or `.pacman` package from the latest release for the distribution, or the `.AppImage` made executable.",
-};
+const INSTALL_STEP =
+	"The `.deb`, `.rpm` or `.pacman` package from the latest release for the distribution, or the `.AppImage` made executable.";
 
 function helpText(problem) {
 	return [
@@ -178,7 +124,7 @@ function helpText(problem) {
 		`Locations checked: ${checked.join("; ") || "none"}.`,
 		"If OpenScreen is installed somewhere else, set the environment variable OPENSCREEN_EXE to its executable in the environment the agent starts from.",
 		"Otherwise offer the user to install the latest OpenScreen, a free and open-source screen recorder and video editor, and install it only once they agree:",
-		`- ${INSTALL_STEP[process.platform] ?? INSTALL_STEP.linux}`,
+		`- ${INSTALL_STEP}`,
 		`- Downloads: ${RELEASES} (or \`gh release view --repo getopenscreen/openscreen --json assets\`).`,
 		"Then the user runs /reload-plugins, or starts a new session, and OpenScreen's real MCP server connects in place of this notice.",
 		"Never stand in for the missing tools by driving OpenScreen's window with computer use or a mouse tool.",
@@ -251,10 +197,7 @@ if (!executable) {
 		// The streams go through this process, so that an app that dies before it answers (a
 		// library missing, a crash at launch) still leaves the agent the notice. What the client
 		// sent until the app's first answer is kept, and replayed to the notice.
-		const child = spawn(executable, ["mcp"], {
-			stdio: ["pipe", "pipe", "inherit"],
-			windowsHide: true,
-		});
+		const child = spawn(executable, ["mcp"], { stdio: ["pipe", "pipe", "inherit"] });
 		const early = [];
 		let started = false;
 		let failed = false;
@@ -274,8 +217,8 @@ if (!executable) {
 		};
 		child.stdout.on("data", (chunk) => {
 			if (started) return process.stdout.write(chunk);
-			// The server has spoken once a whole line of it parses. Electron on Windows writes a
-			// lone line break first, and an app that dies mid-line has not answered at all.
+			// The server has spoken once a whole line of it parses: an app that dies mid-line
+			// has not answered at all.
 			unsent = Buffer.concat([unsent, chunk]);
 			const lines = unsent.toString("utf8").split("\n");
 			lines.pop();

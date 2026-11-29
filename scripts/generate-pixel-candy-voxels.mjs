@@ -2,7 +2,7 @@
 // model (one cube per pixel, mode 15, theme 3).
 // Run with `node scripts/generate-pixel-candy-voxels.mjs` after changing a grid below: it writes
 // public/cursors/pixel-candy/{arrow,pointer}.png, design/cursors/pixel-candy/source.png, and the
-// PIX_* tables of the three compositor shaders between their `<pixel-candy-voxels>` markers, then
+// PIX_* tables of the compositor shader between its `<pixel-candy-voxels>` markers, then
 // prints the hotspots for src/lib/cursor/cursorThemes.ts.
 //
 // `O` is the plum outline, `P` the pink body, `H` its pale highlight down the lit edge, `.`
@@ -18,7 +18,7 @@ import { deflateSync } from "node:zlib";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SHADERS = path.join(ROOT, "crates", "compositor", "src");
-// Mirrors SCULPT_VOX in the shaders and VOX in sculpt.rs: sixteen rows make a cursor one unit tall.
+// Mirrors SCULPT_VOX in the shader and VOX in sculpt.rs: sixteen rows make a cursor one unit tall.
 const VOX = 0.0625;
 // Sprite pixels per art pixel, in the 128px sprite: sixteen rows fill the 112px the other themes
 // use.
@@ -241,12 +241,8 @@ const num = (v) => {
 	return Number(s) === 0 ? "0.0" : s.replace(/0+$/, "").replace(/\.$/, ".0");
 };
 
-function block(lang) {
-	const t = {
-		wgsl: { i4: "vec4<i32>", f2: "vec2<f32>", f4: "vec4<f32>" },
-		hlsl: { i4: "int4", f2: "float2", f4: "float4" },
-		metal: { i4: "int4", f2: "float2", f4: "float4" },
-	}[lang];
+function block() {
+	const t = { i4: "vec4<i32>", f2: "vec2<f32>", f4: "vec4<f32>" };
 	const vec = (type, v) =>
 		`${type}(${v.map((x) => (type === t.i4 ? String(x) : num(x))).join(", ")})`;
 	const tables = [
@@ -262,39 +258,21 @@ function block(lang) {
 		["PIX_BOX", t.f4, bounds],
 		["PIX_RECT", t.f4, boxes.flat()],
 	];
-	if (lang === "wgsl") {
-		return [
-			...tables.map(([n, v]) => `const ${n} = array<i32, ${v.length}>(${v.join(", ")});`),
-			...vectors.map(
-				([n, ty, v]) =>
-					`const ${n} = array<${ty}, ${v.length}>(\n    ${v.map((x) => vec(ty, x)).join(",\n    ")}\n);`,
-			),
-		].join("\n");
-	}
-	const decl = lang === "hlsl" ? "static const" : "constant";
 	return [
-		...tables.map(([n, v]) => `${decl} int ${n}[${v.length}] = { ${v.join(", ")} };`),
+		...tables.map(([n, v]) => `const ${n} = array<i32, ${v.length}>(${v.join(", ")});`),
 		...vectors.map(
 			([n, ty, v]) =>
-				`${decl} ${ty} ${n}[${v.length}] = {\n    ${v.map((x) => vec(ty, x)).join(",\n    ")}\n};`,
+				`const ${n} = array<${ty}, ${v.length}>(\n    ${v.map((x) => vec(ty, x)).join(",\n    ")}\n);`,
 		),
 	].join("\n");
 }
 
-const targets = [
-	["vk_shaders/layer.wgsl", "wgsl"],
-	["shaders.hlsl", "hlsl"],
-	["shaders.metal", "metal"],
-];
+const SHADER = path.join(SHADERS, "vk_shaders", "layer.wgsl");
 const marked = /(\/\/ <pixel-candy-voxels>\n)[\s\S]*?(\/\/ <\/pixel-candy-voxels>)/;
-const sources = await Promise.all(
-	targets.map(([file]) => readFile(path.join(SHADERS, file), "utf8")),
+const source = await readFile(SHADER, "utf8");
+if (!marked.test(source)) throw new Error(`${SHADER}: no <pixel-candy-voxels> markers`);
+await writeFile(
+	SHADER,
+	source.replace(marked, (_, open, close) => `${open}${block()}\n${close}`),
 );
-targets.forEach(([file], i) => {
-	if (!marked.test(sources[i])) throw new Error(`${file}: no <pixel-candy-voxels> markers`);
-});
-for (const [i, [file, lang]] of targets.entries()) {
-	const src = sources[i].replace(marked, (_, open, close) => `${open}${block(lang)}\n${close}`);
-	await writeFile(path.join(SHADERS, file), src);
-}
 for (const [name, x, y] of hotspots) console.log(`${name}: hotspotX ${x}, hotspotY ${y}`);

@@ -42,7 +42,6 @@ function renderPanel(overrides: Partial<Parameters<typeof HudDeviceSettings>[0]>
 		// The close button's tooltip needs the provider the app mounts around every window.
 		<TooltipProvider>
 			<HudDeviceSettings
-				showMicrophone
 				micDevices={[]}
 				cameraDevices={[{ deviceId: "cam-1", label: "Logitech BRIO", groupId: "group-1" }]}
 				activeMicId={undefined}

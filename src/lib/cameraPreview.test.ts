@@ -5,14 +5,14 @@ const workArea = { x: 0, y: 25, width: 1512, height: 900 };
 const bar = { x: 300, y: 840, width: 900, height: 64 };
 
 describe("camera preview placement", () => {
-	it("starts just above the recording bar's right end", () => {
-		const preview = cameraPreviewBounds(workArea, bar);
-		expect(preview.x + preview.width).toBe(bar.x + bar.width);
-		expect(preview.y + preview.height).toBe(bar.y - 8);
+	it("starts right of centre, just above where the recording bar sits", () => {
+		const preview = cameraPreviewBounds(workArea);
+		expect(preview.x).toBe(workArea.x + workArea.width / 2 + 160);
+		expect(preview.y + preview.height).toBe(workArea.y + workArea.height - 84 - 8);
 	});
 
 	it("keeps the bottom centre fixed when resized near the bar", () => {
-		const before = cameraPreviewBounds(workArea, bar);
+		const before = cameraPreviewBounds(workArea);
 		const after = resizedCameraPreviewBounds(before, workArea, 320);
 		expect(after.width).toBe(336);
 		expect(after.height).toBe(196);

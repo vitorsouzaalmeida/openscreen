@@ -1,44 +1,21 @@
-//! La géométrie de composition, sans backend.
+//! La géométrie de composition, sans GPU.
 //!
 //! Tout ce qui décide OÙ va un calque et de quoi il a l'air — placements de preset,
 //! coupe source, cover-fit, rayons, ombres, timeline de la fixture, parsing des
-//! couleurs CSS — par opposition à ce qui l'envoie au GPU. Rien ici ne connaît
-//! D3D11 ni Metal, et le module est donc compilé sur les deux plateformes
-//! (`pub mod frame_geometry;` sans `cfg`, comme `regions.rs` juste à côté).
-//!
-//! # Pourquoi ce module existe
-//!
-//! Ce code vivait dans `compositor_windows.rs`. Le port macOS a besoin des mêmes
-//! placements au pixel près — c'est la propriété « iso-render » que le projet
-//! mesure — et la seule façon de garantir que deux backends s'accordent est qu'ils
-//! lisent la même fonction, pas qu'ils entretiennent deux copies qui doivent rester
-//! d'accord. C'est le même raisonnement que `timeline_walk.rs`.
-//!
-//! Effet de bord immédiat : cette géométrie et ses tests, qui n'avaient jamais été
-//! exécutés ailleurs que sur Windows, tournent maintenant aussi dans le job macOS.
-
-// Sur macOS, la moitié de ce module est encore sans consommateur : le moteur Metal
-// n'a pas de `compose_frame` en couches, donc rien n'appelle encore `screen_source_rect`,
-// `cover_uv_rect`, les fractions d'ombre ou `CursorPlacement`. Ce n'est PAS du code mort —
-// c'est du code que le port n'a pas encore atteint, et il est exercé par ses tests sur les
-// deux plateformes. Le `allow` saute quand le pilotage des couches arrive côté Metal.
-#![allow(dead_code)]
+//! couleurs CSS — par opposition à ce qui l'envoie au GPU (`compositor_linux.rs`).
+//! Rien ici ne connaît wgpu, donc tout se teste sans device.
 
 use crate::config::Cfg;
 use crate::scene::{Scene, SceneCrop};
 
 /// Constant buffer d'un calque : **176 octets**, un par draw.
 ///
-/// C'est le contrat partagé par les trois côtés — `cbuffer Layer` dans `shaders.hlsl`,
-/// `struct Layer` dans `shaders.metal` et `vk_shaders/layer.wgsl`, et ce struct. Ils doivent
+/// C'est le contrat partagé par `struct Layer` dans `vk_shaders/layer.wgsl` et ce struct. Ils doivent
 /// s'accorder champ pour champ ET octet pour octet : un décalage ne produit pas d'erreur, il
 /// produit un shader qui lit `color` là où on a écrit `fx`.
 ///
-/// `align(16)` vient de la version macOS ; sous `repr(C)` seul, les offsets sont déjà
-/// 0/16/32/40/44/48/64/80/96/112/128/144/160 des deux côtés — l'alignement Rust ne change que
-/// l'adresse du struct, pas son contenu, et Windows le `copy_nonoverlapping` dans un
-/// constant buffer mappé où l'alignement source est sans effet. Les deux formes étaient
-/// donc compatibles ; les unifier évite qu'elles cessent de l'être.
+/// Sous `repr(C)` les offsets sont 0/16/32/40/44/48/64/80/96/112/128/144/160 : `align(16)` ne
+/// change que l'adresse du struct, pas son contenu.
 ///
 /// (Le commentaire d'origine annonçait « 64 octets ». Il n'a jamais été juste : dix champs,
 /// trente-deux `f32`. Les trois derniers, le flou de mouvement de l'écran incliné, en font 176.)
@@ -69,7 +46,7 @@ impl LayerCB {
     /// (16), l'appareil et son ombre (17) — ou le verre à plat de Glass Lens (19), qui en reprend
     /// les formes : seule la variante « modèles » du shader de calque les compile. Dans le même
     /// shader que les autres, leurs branches fixaient l'occupation de TOUS les calques (168 VGPR
-    /// sur RADV) ; les trois backends décident donc du shader d'un calque par ce test, au moment de
+    /// sur RADV) ; le compositeur décide donc du shader d'un calque par ce test, au moment de
     /// le dessiner (cf. le haut de `vk_shaders/layer.wgsl`).
     pub fn needs_models(&self) -> bool {
         (self.mode > 14.5 && self.mode < 17.5) || self.mode > 18.5
@@ -225,7 +202,7 @@ fn normalized_crop(crop: Option<SceneCrop>) -> [f32; 4] {
     .unwrap_or([0.0, 0.0, 1.0, 1.0])
 }
 
-/// Rect source après crop puis zoom, dans les UV de la texture D3D. `u_max`/`v_max`
+/// Rect source après crop puis zoom, dans les UV de la texture. `u_max`/`v_max`
 /// excluent le padding NV12 ; le crop reste donc exprimé dans le frame visible (0..1),
 /// comme `VirtualPreview.cropVideoStyle`, puis le focus du zoom est remappé dans ce crop.
 pub(crate) fn screen_source_rect(
@@ -305,32 +282,6 @@ pub(crate) fn focus_in_cut(
     let local = |x: f32, a: f32, b: f32| if b - a > 1e-6 { ((x - a) / (b - a)).clamp(0.0, 1.0) } else { 0.5 };
     [local(u, cut[0], cut[2]), local(v, cut[1], cut[3])]
 }
-/// Sous-rect SOURCE (en UV de texture) qui remplit une boîte de ratio `box_ar` **sans
-/// déformer** l'image : le plus grand rect centré ayant ce ratio, tiré de la frame
-/// visible — l'équivalent de `object-fit: cover` côté web.
-///
-/// C'est LA primitive qui garantit qu'une couche vidéo n'est jamais étirée. Le
-/// contrat est déplacé de l'appelant (« donne-moi un dst au ratio de la source »,
-/// hypothèse qu'un preset pouvait violer en silence) vers le calcul lui-même
-/// (« quel que soit le dst, je choisis la coupe qui l'habille »).
-///
-/// * `visible` : dimensions RÉELLES de l'image dans la texture (`AVFrame::width/height`) ;
-///   elles peuvent être plus petites que la texture, qui est allouée avec du padding
-///   décodeur — d'où la division finale par `tex`.
-/// * `tex` : dimensions de la texture, pour normaliser en UV.
-/// * `box_ar` : ratio largeur/hauteur de la boîte de destination, en pixels de rendu.
-///
-/// Retourne `(u0, v0, u1, v1)`. Quand la boîte a déjà le ratio de la source, la coupe
-/// est la frame entière — donc aucun changement de pixel sur les placements qui étaient
-/// déjà corrects.
-pub(crate) fn cover_crop_uv(visible: [f32; 2], tex: [f32; 2], box_ar: f32) -> (f32, f32, f32, f32) {
-    let (cam_w, cam_h) = (visible[0].max(1.0), visible[1].max(1.0));
-    let (tex_w, tex_h) = (tex[0].max(1.0), tex[1].max(1.0));
-    let full = [0.0, 0.0, cam_w / tex_w, cam_h / tex_h];
-    let [u0, v0, u1, v1] = cover_uv_rect(full, tex, box_ar);
-    (u0, v0, u1, v1)
-}
-
 /// Camera equivalent of the screen crop pipeline: apply the user crop first, then a centred
 /// cover-crop inside that authored window so arbitrary layout slots never stretch the image.
 pub(crate) fn webcam_source_rect(
@@ -353,7 +304,7 @@ pub(crate) fn webcam_source_rect(
 /// garantit qu'une couche vidéo n'est jamais étirée.
 ///
 /// Deux appelants, deux points d'entrée dans le rect :
-///   - la **webcam** part de la frame visible entière (`cover_crop_uv`) ;
+///   - la **webcam** part de la frame visible, réduite par son crop (`webcam_source_rect`) ;
 ///   - l'**écran** part du rect déjà réduit par le crop utilisateur ET le zoom,
 ///     et n'applique ce cover que dans les layouts qui le demandent
 ///     (`Scene.layout.screen_cover` — les blocs side-by-side / top-bottom, où le
@@ -403,16 +354,17 @@ pub const HALF_W: u32 = OUT_W / 2;
 pub const HALF_H: u32 = OUT_H / 2;
 pub const FIXTURE_FRAMES: u32 = 360;
 pub(crate) const FPS: f32 = 60.0;
-/// La profondeur de champ tourne-t-elle sur le backend CPU (WARP, lavapipe) ? Le seul drapeau
+/// La profondeur de champ tourne-t-elle sur le backend CPU (lavapipe) ? Le seul drapeau
 /// partagé qui la coupe là-bas si son coût y devient prohibitif (seuil fixé par la spec :
-/// 10 ms/frame). Mesuré (`tests/tilted_depth_of_field.rs`, 1080p iso, trois passes) : WARP
-/// +3.8 / +6.3 / +12.2 ms/frame, soit +35 à +45 % ; le matériel +0.04 à +0.08 ms/frame. Médiane
+/// 10 ms/frame). Mesuré en 1080p iso, trois passes, sur le rastériseur logiciel de l'ancien
+/// backend D3D11 (WARP ; lavapipe n'a pas été mesuré) : +3.8 / +6.3 / +12.2 ms/frame, soit
+/// +35 à +45 % ; le matériel +0.04 à +0.08 ms/frame. Médiane
 /// sous le seuil : l'effet reste allumé partout, ce drapeau est le levier si ça change.
 pub const DOF_ON_CPU_BACKEND: bool = true;
 /// Niveaux de la pyramide de profondeur de champ (demi-résolution de la texture décodeur, donc
 /// son niveau 0 est le niveau 1 d'une pyramide pleine résolution). Le shader plafonne sa lecture
 /// à `DOF_MAX_LOD` (1.5) ; les niveaux au-delà laissent la marge de relever ce plafond sans
-/// toucher aux trois backends. Jamais plus que la chaîne complète d'une très petite source.
+/// toucher au compositeur. Jamais plus que la chaîne complète d'une très petite source.
 pub fn dof_pyramid_levels(w: u32, h: u32) -> u32 {
     const DOF_PYRAMID_LEVELS: u32 = 5;
     DOF_PYRAMID_LEVELS.min(32 - w.max(h).max(1).leading_zeros())
@@ -421,7 +373,7 @@ pub fn dof_pyramid_levels(w: u32, h: u32) -> u32 {
 /// à 0. Le rayon d'un dual-Kawase croît comme `2^niveaux × écart` : on vise un rayon
 /// proportionnel à la force et on prend le moins de niveaux qui l'atteint sans écarter les taps
 /// au point de dédoubler l'image. 0,5 retombe exactement sur l'ancien interrupteur « Blur BG »
-/// (3 niveaux, écart 2,2). Les trois backends lisent ceci, ils floutent donc pareil.
+/// (3 niveaux, écart 2,2).
 pub fn background_blur_steps(amount: f32) -> Option<(usize, f32)> {
     const RADIUS_AT_FULL: f32 = 2.0 * 8.0 * 2.2;
     if !(amount > 0.001) {
@@ -606,7 +558,7 @@ pub(crate) fn device_shell_radius(kind: crate::scene::SceneFrame) -> Option<[f32
 // ============ Appareils modelés (mode 17) : proportions ============
 //
 // Toutes les longueurs sont en UNITÉS DU CADRE (`frame_unit_px`), et sont le miroir exact des
-// constantes `DEV_*` des trois shaders : le repère du modèle a cette unité. Les maquettes de
+// constantes `DEV_*` du shader : le repère du modèle a cette unité. Les maquettes de
 // référence (`design-pr0/Frame*.dc.html`) donnent le style ; les proportions, elles, viennent des
 // appareils réels, rapportées au petit côté d'un écran 16:9 (portable, moniteur) — qui vaut
 // alors 1 — ou à la largeur d'un téléphone debout (1,78 fois moins : ses lunettes sont fines).
@@ -709,6 +661,7 @@ pub(crate) const DEV_HINGE_MAX_RAD: f32 = 2.356_194;
 /// Épaisseur à la charnière puis au bord avant. Presque une dalle : c'est la tranche avant, vue de
 /// face et grossie de ~15 % par la perspective, qui fait la barre d'argent sous l'écran.
 pub(crate) const DEV_DECK_THICK: f32 = 0.0446;
+#[cfg(test)]
 pub(crate) const DEV_DECK_THICK_FRONT: f32 = 0.0391;
 /// Jeu entre le bas de l'écran et le socle : le trait sombre qui sépare les deux pièces.
 pub(crate) const DEV_DECK_GAP: f32 = 0.0093;
@@ -753,12 +706,14 @@ pub(crate) const DEV_EYE_MIN: f32 = 9.6;
 /// change. Quand la caméra en orbite avance pour zoomer, le plan proche avance avec elle et le
 /// socle s'efface par son bord avant, doucement, sur `DEV_NEAR_BAND` de la distance — jamais
 /// une coupe franche qui montrerait sa section.
+#[cfg(test)]
 pub(crate) const DEV_NEAR: f32 = 0.16;
+#[cfg(test)]
 pub(crate) const DEV_NEAR_BAND: f32 = 0.1;
 
 /// La hauteur du plan proche devant l'écran, en unités du cadre, pour une caméra RÉELLE à
 /// `camera_dist` (unités du cadre) du point qu'elle vise sur le plan, et un écran de demi-taille
-/// `half`. Miroir de `dev_near_plane` dans les trois shaders.
+/// `half`. Miroir de `dev_near_plane` dans le shader.
 ///
 /// `g` rapporte cette distance à celle de l'objectif des présets pour la même boîte (1,6 petit
 /// côté) : 1 à plat, ≥ 1 sous un angle fixe (le plan y est réduit par son containment), et sous la
@@ -766,6 +721,7 @@ pub(crate) const DEV_NEAR_BAND: f32 = 0.1;
 /// réelle elle-même ne peut pas porter le plan proche : au repos, son œil est déjà DANS la
 /// profondeur du socle sur un clip large (1,22 u devant un 21:9, le socle en fait 1,30). C'est
 /// donc l'œil du modèle qui avance du même travelling qu'elle.
+#[cfg(test)]
 pub(crate) fn device_near_plane(camera_dist: f32, half: [f32; 2]) -> f32 {
     let rest = crate::regions::PERSPECTIVE_FACTOR * 2.0 * half[0].min(half[1]);
     DEV_NEAR * DEV_EYE_MIN * camera_dist / rest.max(1e-4)
@@ -785,7 +741,7 @@ pub(crate) fn device_kind_id(kind: crate::scene::SceneFrame) -> f32 {
 /// Le verre noir de la face avant, tel que le mode 17 le rend de face : l'albédo `DEV_GLASS_*`
 /// des shaders sous leur lampe (`MODEL_AMBIENT + MODEL_DIFFUSE · n·l`, n = +z au repos). Le verre
 /// posé sous le métrage d'un bloc (`FrameGeometry::window_frame_cb`) prolonge ainsi la lunette
-/// sans couture. Miroir des trois shaders : teintes et coefficients.
+/// sans couture. Miroir du shader : teintes et coefficients.
 pub(crate) fn device_glass_rgba(dark: bool) -> [f32; 4] {
     const GLASS_LIGHT: [f32; 3] = [0.031, 0.034, 0.040];
     const GLASS_GRAPHITE: [f32; 3] = [0.043, 0.047, 0.055];
@@ -859,7 +815,7 @@ impl DeviceView {
 
     /// L'ŒIL DU MODÈLE, dans le repère du plan (unités) : celui du plan, jamais plus bas que la
     /// ligne du centre de l'écran (`y ≤ 0`, y vers le bas), reculé sur sa droite à au moins
-    /// `DEV_EYE_MIN`. Miroir de `device_frame` dans les trois shaders.
+    /// `DEV_EYE_MIN`. Miroir de `device_frame` dans le shader.
     ///
     /// Pas plus bas : le socle d'un portable est réglé pour être vu par la TRANCHE depuis la
     /// caméra droite (`device_deck_angle`), son plan passe juste sous cet œil. Un œil plus bas le
@@ -877,6 +833,7 @@ impl DeviceView {
 
     /// La hauteur du plan proche devant l'écran (unités), cf. `device_near_plane` : la distance de
     /// la caméra réelle au point qu'elle vise, le long de son axe.
+    #[cfg(test)]
     pub(crate) fn near_plane(&self) -> f32 {
         let e = self.plane_eye();
         let axis = crate::regions::rotate_point_inv([0.0, 0.0, -1.0], self.rot);
@@ -911,7 +868,7 @@ impl DeviceView {
 
     /// Les boîtes alignées qui contiennent le modèle, en unités du modèle : le corps, plus le
     /// socle du portable (dans SON repère, charnière comprise) ou le pied du moniteur. Miroir
-    /// exact de `sd_device` dans les trois shaders — ce qui n'est pas ici sort de la boîte de
+    /// exact de `sd_device` dans le shader — ce qui n'est pas ici sort de la boîte de
     /// dessin et se fait couper.
     ///
     /// `deck_angle` est l'angle du socle du portable depuis le plan (`device_deck_angle`), tiré de
@@ -1146,7 +1103,7 @@ impl CursorPlacement {
     }
 }
 
-/// `LayerCB` du sprite de curseur, pour les trois backends : mode 7 sur écran droit, mode 13
+/// `LayerCB` du sprite de curseur : mode 7 sur écran droit, mode 13
 /// posé sur le plan incliné.
 ///
 /// `sprite_px` = taille du sprite en px de sortie (ratio de l'image déjà appliqué).
@@ -1232,8 +1189,8 @@ pub fn cursor_sprite_cb(
 //   color.a       opacité
 //   radius_px     rapport w/h du rect (`sprite_size` des shaders)
 //   trail_a.x     le curseur sculpté (`SpriteShape::sculpt`)
-// Texture : la copie de l'image composée, t5/texture(5) (`texDof`) sous Windows et macOS, au
-// binding 1 (`texY`) sous Linux, comme pour le cristal du mode 15.
+// Texture : la copie de l'image composée, au binding 1 (`texY`), comme pour le cristal du
+// mode 15.
 
 /// Le verre à plat du curseur sculpté `name` posé en `placement` : la boîte du modèle a pour plus
 /// grand côté `size_px`, comme au mode 15. `None` pour un nom qui n'est pas un modèle.
@@ -1285,7 +1242,7 @@ pub struct TiltTrail {
     pub mb: [f32; 2],
 }
 
-/// `LayerCB` de l'écran incliné (mode 8), pour les trois backends : le quad projeté est dessiné
+/// `LayerCB` de l'écran incliné (mode 8) : le quad projeté est dessiné
 /// dans sa BBOX et le fragment remonte au (s, t) du plan par le warp inverse.
 ///
 /// - `src` : la coupe source en UV texture ; `center_px` : le centre du rect `s_px` à l'écran ;
@@ -1391,67 +1348,6 @@ pub fn tilted_screen_cb(
     cb
 }
 
-/// `LayerCB` d'une ombre portée par un quadrilatère (mode 12). `corners` (TL, TR, BR, BL) en px
-/// de sortie ABSOLUS. Même boîte que `draw_quad_shadow` des backends : le quad élargi du
-/// `spread`, pour que la pénombre ne se coupe pas net.
-pub(crate) fn quad_shadow_cb(
-    corners: &[(f32, f32); 4],
-    radius: f32,
-    spread: f32,
-    opacity: f32,
-    render_px: [f32; 2],
-) -> LayerCB {
-    let (min_x, max_x) =
-        corners.iter().fold((f32::MAX, f32::MIN), |(mn, mx), &(x, _)| (mn.min(x), mx.max(x)));
-    let (min_y, max_y) =
-        corners.iter().fold((f32::MAX, f32::MIN), |(mn, mx), &(_, y)| (mn.min(y), mx.max(y)));
-    let box_w = (max_x - min_x) + 2.0 * spread;
-    let box_h = (max_y - min_y) + 2.0 * spread;
-    let local = |(x, y): (f32, f32)| -> [f32; 2] { [x - min_x + spread, y - min_y + spread] };
-    let [tl0, tl1] = local(corners[0]);
-    let [tr0, tr1] = local(corners[1]);
-    let [br0, br1] = local(corners[2]);
-    let [bl0, bl1] = local(corners[3]);
-    LayerCB {
-        dst: [
-            (min_x - spread) / render_px[0],
-            (min_y - spread) / render_px[1],
-            box_w / render_px[0],
-            box_h / render_px[1],
-        ],
-        quad_px: [box_w, box_h],
-        radius_px: radius,
-        mode: 12.0,
-        color: [0.0, 0.0, 0.0, opacity],
-        fx: [tl0, tl1, tr0, tr1],
-        src_prev: [br0, br1, bl0, bl1],
-        mb: [0.0, spread, 1.0, 0.0],
-        ..Default::default()
-    }
-}
-
-/// Le plus grand rayon que le mode 12 accepte sur ce quad sans se retourner.
-///
-/// Le shader rentre chaque arête de `r` (`line_cross`) : dès que `r` dépasse la demi-distance
-/// entre deux arêtes opposées, les arêtes rentrées se croisent et le quad « rentré » est retourné
-/// — la pénombre sort alors n'importe où. La demi-distance se mesure du milieu d'une arête à la
-/// droite de l'arête opposée (exact pour des arêtes parallèles, proche sous nos petits angles),
-/// et `0.8×` garde une marge pour l'écart au parallélisme.
-pub(crate) fn quad_shadow_max_radius(c: &[(f32, f32); 4]) -> f32 {
-    let dist_to_line = |p: (f32, f32), a: (f32, f32), b: (f32, f32)| {
-        let (ex, ey) = (b.0 - a.0, b.1 - a.1);
-        ((p.0 - a.0) * ey - (p.1 - a.1) * ex).abs() / ex.hypot(ey).max(1e-6)
-    };
-    let mid = |a: (f32, f32), b: (f32, f32)| ((a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5);
-    let half_min = (0..4)
-        .map(|k| {
-            let (a, b) = (c[k], c[(k + 1) % 4]);
-            let (o0, o1) = (c[(k + 2) % 4], c[(k + 3) % 4]);
-            dist_to_line(mid(o0, o1), a, b) * 0.5
-        })
-        .fold(f32::MAX, f32::min);
-    0.8 * half_min
-}
 pub(crate) fn ease_in_out_cubic(x: f32) -> f32 {
     let x = x.clamp(0.0, 1.0);
     if x < 0.5 {
@@ -1600,19 +1496,6 @@ pub(crate) fn preset_placements(preset: &str) -> FrameParams {
 
     FrameParams { zoom: 1.0, focus: [0.5, 0.5], screen, webcam }
 }
-
-// Les quatre items qui suivent existaient en DOUBLE, un exemplaire par backend, et les
-// commentaires macOS affirmaient « mêmes champs et même layout » puis « mêmes formules ».
-// Les deux affirmations étaient fausses sur trois valeurs :
-//
-//     bg_color défaut          windows [0.10, 0.11, 0.14, 1.0]   macos [0, 0, 0, 0]
-//     has_webcam défaut        windows true                       macos false
-//     webcam_shape_code(_)     windows 3 ("rounded")              macos 0 ("rectangle")
-//
-// La troisième est celle qui mord : `live_params_from_scene` l'appelle, et `webcam_shape`
-// vaut "rounded" par défaut côté app — donc la même scène décrivait une caméra arrondie
-// sur Windows et rectangulaire sur macOS. Les valeurs Windows font foi : c'est le backend
-// qui rend en production aujourd'hui.
 
 /// Valeurs continues pilotées par l'inspector (celles qui étaient codées en dur dans
 /// `compose_frame`). Le défaut reproduit le rendu actuel → bench/export inchangés.
@@ -1877,12 +1760,11 @@ pub fn live_params_from_scene(s: &crate::scene::Scene) -> LiveParams {
 /// Ce que `plan_frame` a besoin de savoir. Rien ici n'est un objet backend : ce sont des
 /// dimensions, la scène, et les réglages live. C'est ce qui rend la fonction partageable.
 pub struct FrameGeometryInput<'a> {
-    /// Taille de la cible de rendu en px (`Compositor::rw()`/`rh()` côté Windows,
-    /// `render_w`/`render_h` côté macOS).
+    /// Taille de la cible de rendu en px.
     pub render_px: [f32; 2],
-    /// Dimensions de la TEXTURE écran. Sur D3D11VA elles sont alignées macrobloc
-    /// (1080 → 1088) ; sur CoreVideo elles sont nominales. L'écart est voulu et c'est
-    /// exactement pourquoi `u_max`/`v_max` existent — ne jamais supposer texture == visible.
+    /// Dimensions de la TEXTURE écran. Elles peuvent dépasser l'image visible (arrondi au pair,
+    /// alignement d'un décodeur) : c'est exactement pourquoi `u_max`/`v_max` existent — ne
+    /// jamais supposer texture == visible.
     pub screen_tex_px: [f32; 2],
     pub screen_visible_px: [f32; 2],
     pub webcam_visible_px: [f32; 2],
@@ -2054,16 +1936,8 @@ fn reframe_warped(cb: &mut LayerCB, dst: [f32; 4], render_px: [f32; 2]) {
 /// zoom, `s_dst` grandit et emmène annotations et sous-titres avec lui, alors que le
 /// contrat de `SceneAnnotation` les veut « deliberately NOT affected by the zoom crop ».
 ///
-/// Version libre plutôt que méthode : Windows déstructure `FrameGeometry` dès l'entrée de
-/// `compose_frame`, donc il n'a plus de `&self` à offrir quand il dessine les annotations.
-/// Les trois backends partagent malgré tout CETTE arithmétique-ci — le bug est reparu sur
-/// Linux après avoir été corrigé sur Windows et macOS (issue #179) parce que chacun en
-/// gardait sa copie.
-///
-/// Attention : le choix du rect passé en `anchor` reste, lui, au call site des backends
-/// Metal et D3D (leur `draw_annotations` prend le rect en paramètre). Seul Linux part
-/// directement de `FrameGeometry`. Passer `s_dst` ici reste donc possible sur deux
-/// backends sur trois — d'où le nom du paramètre côté appelants, et les tests.
+/// `anchor` est `s_ann` ou le cadre de sortie (`SceneAnnotation::anchor_rect`), jamais `s_dst` :
+/// refaire cette arithmétique contre la boîte écran est le bug de l'issue #179.
 pub fn annotation_dst_in(anchor: [f32; 4], x: f32, y: f32, w: f32, h: f32) -> [f32; 4] {
     [anchor[0] + x * anchor[2], anchor[1] + y * anchor[3], w * anchor[2], h * anchor[3]]
 }
@@ -2157,14 +2031,13 @@ impl FrameGeometry {
 
     /// La profondeur de champ tourne-t-elle sur CETTE frame ? Réglage allumé, écran réellement
     /// incliné (à plat le mode 8 n'est pas dessiné), et backend qui en a les moyens (cf.
-    /// `DOF_ON_CPU_BACKEND`). Une seule réponse pour les trois backends : elle décide à la fois
+    /// `DOF_ON_CPU_BACKEND`). Une seule réponse : elle décide à la fois
     /// du remplissage de la pyramide et du `k` du mode 8, qui ne doivent jamais diverger.
     pub fn depth_of_field_on(&self, cpu_backend: bool) -> bool {
         self.depth_of_field && self.tilted() && (DOF_ON_CPU_BACKEND || !cpu_backend)
     }
 
-    /// `annotation_dst_in` appliqué à `s_ann`, pour les backends qui tiennent la géométrie
-    /// entière — c'est-à-dire ceux qui n'ont aucune raison de choisir un rect.
+    /// `annotation_dst_in` appliqué à `s_ann`.
     pub fn annotation_dst(&self, x: f32, y: f32, w: f32, h: f32) -> [f32; 4] {
         annotation_dst_in(self.s_ann, x, y, w, h)
     }
@@ -2495,7 +2368,7 @@ impl FrameGeometry {
     ///
     /// Une seule forme pour le cas droit et le cas incliné : le mode 14 fait toujours le warp
     /// inverse du mode 8, et sur un rect ce warp est l'identité exacte (le terme quadratique est
-    /// nul). Le calque se construit donc ici, une fois, pour les trois backends.
+    /// nul). Le calque se construit donc ici, une fois.
     ///
     /// Sous le masque d'un bloc, un APPAREIL y pose le verre de son écran (mode 1, le slot et ses
     /// coins) : là où le métrage incliné ne couvre plus l'ouverture, on voit l'écran éteint, pas
@@ -2599,7 +2472,7 @@ impl FrameGeometry {
     /// mord dessus. Le shader s'arrête là où le métrage l'occulte (le plan z = 0 restreint à
     /// l'ouverture), donc tout ce qui est derrière lui reste caché.
     ///
-    /// **Emplacements du cbuffer du mode 17** — les trois shaders en sont le miroir, et c'est
+    /// **Emplacements du cbuffer du mode 17** — le shader en est le miroir, et c'est
     /// cette liste qui fait foi. Toutes les longueurs du modèle sont en UNITÉS DU MODÈLE, c'est-
     /// à-dire en unités du cadre (`frame_unit_px`, cf. `DeviceView`).
     ///
@@ -3045,10 +2918,8 @@ fn pad_rect(r: [f32; 4], render_px: [f32; 2], pad_px: f32) -> [f32; 4] {
 
 /// Où va chaque calque, pour une frame — sans toucher au GPU.
 ///
-/// C'est la première moitié de `compose_frame`, mot pour mot : 353 lignes qui ne
-/// contenaient pas un seul appel D3D11. Les deux backends doivent produire ces
-/// placements au pixel près (la propriété « iso-render » que le projet mesure), et la
-/// seule façon fiable d'y arriver est qu'ils appellent la même fonction.
+/// C'est la première moitié de `compose_frame` : celle qui ne contient pas un seul appel GPU,
+/// et se teste donc sans device.
 pub fn plan_frame(input: &FrameGeometryInput) -> FrameGeometry {
     let (rw, rh) = (input.render_px[0], input.render_px[1]);
     let (stw, sth) = (input.screen_tex_px[0], input.screen_tex_px[1]);
@@ -3561,7 +3432,7 @@ pub fn plan_frame(input: &FrameGeometryInput) -> FrameGeometry {
         // Full Camera : la caméra PREND le cadre — parité `computeCameraFullscreenRect` (TS).
         // La cible est exactement [0,0,1,1] : pas de marge, pas de padding, pas d'arrondi, et
         // plus rien de la composition (fond, écran, ombre) derrière. Le rect change de ratio en
-        // chemin, mais `cover_crop_uv` (plus bas) dérive la coupe source du ratio RÉEL de la
+        // chemin, mais `webcam_source_rect` dérive la coupe source du ratio RÉEL de la
         // boîte à chaque frame : la caméra n'est donc jamais étirée pendant l'animation.
         let fullscreen_dst = |dst: [f32; 4], progress: f32| -> [f32; 4] {
             if progress <= 0.0 {
@@ -3580,7 +3451,7 @@ pub fn plan_frame(input: &FrameGeometryInput) -> FrameGeometry {
 
         // Aucun contre-étirement ici : le render target porte la géométrie de sortie, rien n'est
         // étiré après coup, donc aucun rect n'est rétréci pour compenser.
-        // Le dessin du coin (SDF, shaders.hlsl) compare le rayon à `quad_px`, exprimé en px du
+        // Le dessin du coin (SDF, `layer.wgsl`) compare le rayon à `quad_px`, exprimé en px du
         // RENDER TARGET : c'est donc dans cet espace-là qu'il faut le lui donner.
         //
         // Toutes les longueurs de la scène sont des FRACTIONS ; on les multiplie ici par ce
@@ -3757,9 +3628,8 @@ pub fn plan_frame(input: &FrameGeometryInput) -> FrameGeometry {
 /// Le curseur, prêt à dessiner : où, à quelle taille, avec quelle traînée.
 ///
 /// Extrait de la moitié « dessin » de `compose_frame` pour la même raison que
-/// `plan_frame` : deux backends qui doivent poser le curseur au pixel près ne peuvent pas
-/// entretenir deux copies de ce mapping. Le placement dépend de la coupe source, du zoom,
-/// du padding et de l'inclinaison — autant d'endroits où deux implémentations dérivent.
+/// `plan_frame` : le placement dépend de la coupe source, du zoom, du padding et de
+/// l'inclinaison, et se teste ici sans device.
 pub struct CursorPlan {
     pub placement: CursorPlacement,
     /// Placement à `t - trail_frames/FPS`, pour la traînée. `placement` quand il n'y en a pas.
@@ -3793,7 +3663,7 @@ pub struct CursorPlan {
 impl CursorPlan {
     /// Le plan tel qu'un backend le dessine. La traînée du curseur modélisé coûte une marche
     /// de rayons par copie : mesuré en 1080p (taille 10, 16 copies), +0,6 à +0,9 ms/frame sur GPU
-    /// mais +68 à +98 ms sur WARP. Le backend logiciel ne dessine donc que la tête ; le sprite
+    /// mais +68 à +98 ms sur un rastériseur logiciel. Le backend logiciel ne dessine donc que la tête ; le sprite
     /// plat, lui, garde sa traînée partout.
     pub fn for_backend(mut self, cpu_backend: bool) -> CursorPlan {
         if cpu_backend && self.model.is_some() {
@@ -4019,7 +3889,7 @@ pub fn plan_cursor(g: &FrameGeometry, input: &CursorPlanInput) -> Option<CursorP
     let (rw, rh) = (input.render_px[0], input.render_px[1]);
 
     // Caché par l'application (`visible: false`) : rien de ce plan n'est dessiné, ni le sprite,
-    // ni le modèle et son ombre, ni l'anneau d'un clic. Les trois backends passent tous par ici.
+    // ni le modèle et son ombre, ni l'anneau d'un clic.
     if !input.track.visible_at(input.t) {
         return None;
     }
@@ -4063,7 +3933,7 @@ pub fn plan_cursor(g: &FrameGeometry, input: &CursorPlanInput) -> Option<CursorP
     };
     // Taille nulle = rien à dessiner, et surtout rien à projeter : sur un plan incliné les quatre
     // coins du sprite se confondent, et le warp inverse du mode 13 résout alors 0/0. Son rejet
-    // ne tiendrait qu'à des comparaisons avec NaN, que Metal (fast-math) ne garantit pas.
+    // ne tiendrait qu'à des comparaisons avec NaN, qu'un shader ne garantit pas.
     // Couvre aussi la traînée : ses copies partagent `size_px`.
     if !(size_px > 0.0) {
         return None;
@@ -4176,7 +4046,7 @@ pub fn plan_cursor(g: &FrameGeometry, input: &CursorPlanInput) -> Option<CursorP
 // vraie ombre sur l'écran : la flèche ou la main d'un thème d'origine SCULPTÉE en volumes
 // (`sculpt.rs`), sinon le sprite de l'état courant extrudé, sa silhouette tirée de l'alpha
 // (`cursor_sdf`), son dessus portant l'art du sprite et ses flancs la couleur de son bord. Rust
-// calcule la pose, la caméra et la boîte de dessin ; les trois shaders font le reste avec les
+// calcule la pose, la caméra et la boîte de dessin ; le shader fait le reste avec les
 // MÊMES constantes.
 //
 // Repère du MODÈLE : unité = plus grand côté du sprite (`size_px`, la taille du curseur), origine
@@ -4206,9 +4076,7 @@ pub fn plan_cursor(g: &FrameGeometry, input: &CursorPlanInput) -> Option<CursorP
 // Textures : le sprite RGBA (alpha droit) et son champ R16F (`cursor_sdf`), sur le même rect ;
 // pour le cristal de Prism Glow (`CursorPlan::glass`), une copie de l'image composée, flous de
 // confidentialité compris, qu'il réfracte.
-//   Windows et macOS : sprite en t2/texture(2) (`texImg`), champ en t4/texture(4) (`texSdf`),
-//   copie en t5/texture(5) (`texDof`).
-//   Linux : sprite au binding 6 (`texDof`), champ au binding 4 (`texMask`), copie au binding 1
+//   Sprite au binding 6 (`texDof`), champ au binding 4 (`texMask`), copie au binding 1
 //   (`texY`).
 
 /// Épaisseur du sprite extrudé : son dessus est en z = 0, son dessous en z = -épaisseur.
@@ -4216,7 +4084,7 @@ pub const MODEL_THICK: f32 = 0.19;
 /// Rayon du chanfrein arrondi des arêtes du dessus et du dessous.
 pub const MODEL_BEVEL: f32 = 0.045;
 /// Direction VERS la lumière, repère caméra (x droite, y bas, z vers le spectateur) : en haut à
-/// gauche, devant. Unitaire. Miroir de `MODEL_LIGHT` dans les trois shaders.
+/// gauche, devant. Unitaire. Miroir de `MODEL_LIGHT` dans le shader.
 pub const MODEL_LIGHT: [f32; 3] = [-0.4194, -0.5792, 0.6990];
 
 /// Garde au sol au repos, en unités du modèle.
@@ -4433,7 +4301,7 @@ pub fn cursor_pose(
 
 /// La forme que le mode 15 donne à `sprite` : son curseur sculpté s'il en a un
 /// (`sculpt::sculpted_shape`), sinon le sprite extrudé (`sdf_shape`, du champ de son PNG) au
-/// hotspot de la scène. Commun aux trois backends.
+/// hotspot de la scène.
 pub fn model_shape(sprite: &crate::scene::SceneCursorSprite, sdf_shape: SpriteShape) -> SpriteShape {
     sprite
         .sculpt
@@ -4598,7 +4466,7 @@ impl ModelView {
     }
 }
 
-/// `LayerCB` du curseur modélisé (mode 15) posé en `placement`, pour les trois backends : le
+/// `LayerCB` du curseur modélisé (mode 15) posé en `placement` : le
 /// sprite `shape` extrudé. `None` quand il n'y a rien à dessiner (placement droit, caméra
 /// dégénérée). Voir l'en-tête de cette section pour l'emploi des emplacements.
 pub fn cursor_model_cb(
@@ -6597,15 +6465,13 @@ mod tests {
     /// une rotation 3D.
     ///
     /// `the_annotation_anchor_ignores_the_zoom` prouve que `plan_frame` **calcule** la
-    /// bonne ancre ; il ne dit rien de ce que le backend en fait. Linux, lui, refaisait
-    /// l'arithmétique contre `s_dst` — donc sous-titres qui grossissent et dérivent, sur
-    /// la seule plateforme qui n'avait pas été corrigée. Ce test porte sur les fonctions
-    /// que les backends appellent maintenant, pas sur le champ brut : la méthode côté
-    /// Linux ET `annotation_dst_in`, par où passent Metal et D3D.
+    /// bonne ancre ; il ne dit rien de ce que le compositeur en fait. Celui-ci refaisait
+    /// l'arithmétique contre `s_dst` — donc sous-titres qui grossissent et dérivent. Ce
+    /// test porte sur les fonctions qu'il appelle maintenant, pas sur le champ brut : la
+    /// méthode ET `annotation_dst_in`.
     ///
-    /// Ce qu'il ne couvre toujours PAS : le choix du rect au call site de Metal et D3D,
-    /// qui prennent leur ancre en paramètre. Ce niveau-là n'est vérifiable qu'en rendant
-    /// des pixels.
+    /// Ce qu'il ne couvre toujours PAS : le choix du rect au call site, qui prend son ancre
+    /// en paramètre. Ce niveau-là n'est vérifiable qu'en rendant des pixels.
     ///
     /// Le flou de confidentialité est l'exception, et elle a ses propres tests plus bas
     /// (`a_privacy_mask_*`) : lui DOIT suivre le contenu, sinon ce qu'il cache sort de dessous.
@@ -6649,13 +6515,12 @@ mod tests {
                 plain.annotation_anchor_h_px(rh),
                 "la taille de police a suivi le {name}"
             );
-            // Metal et D3D n'appellent pas la méthode : ils passent leur rect d'ancrage à
-            // `annotation_dst_in`. Les deux chemins doivent rendre le MÊME rect, sinon le
-            // « corrigé sur une plateforme seulement » recommence par le bas.
+            // Le compositeur n'appelle pas la méthode : il passe son rect d'ancrage à
+            // `annotation_dst_in`. Les deux chemins doivent rendre le MÊME rect.
             assert_eq!(
                 annotation_dst_in(g.s_ann, x, y, w, h),
                 got,
-                "le chemin des backends Metal/D3D diverge de la méthode sous le {name}"
+                "`annotation_dst_in` diverge de la méthode sous le {name}"
             );
             // Et le garde-fou qui donne un sens aux deux précédents : nourrie avec `s_dst`,
             // la même fonction rend un rect DIFFÉRENT. Sans ça, un `annotation_dst_in`
@@ -8105,19 +7970,10 @@ mod tests {
 
     /// **Le golden iso-render.**
     ///
-    /// Les deux backends ne peuvent pas tourner sur la même machine, donc « iso avec
-    /// D3D » ne peut pas être mesuré en comparant deux images rendues. Ce qui PEUT l'être,
-    /// et qui est la couche où la divergence s'est effectivement produite, c'est la
-    /// géométrie : `plan_frame` est le MÊME code des deux côtés, et ce test épingle ses 15
-    /// sorties au bit près. Il tourne dans le job macOS ET dans le job Windows, donc si un
-    /// jour les deux plateformes calculent des placements différents, l'un des deux vire au
-    /// rouge — ce qui est exactement la garantie qu'on cherche.
+    /// Ce test épingle les 15 sorties de `plan_frame` au bit près : un placement qui bouge
+    /// vire au rouge.
     ///
     /// Ce que ce test ne couvre PAS, et qu'il ne faut pas lui faire dire : la rastérisation.
-    /// D3D11 et Metal ne rendront jamais bit-à-bit identique (la PR #162 a mesuré 93-95 %
-    /// de canaux identiques, écart max 3/255, entre deux backends sur la MÊME machine).
-    /// La parité des shaders est tenue séparément, par le fait que `shaders.metal` et
-    /// `shaders.hlsl` ont été diffés ligne à ligne sur les 14 modes.
     #[test]
     fn plan_frame_is_pinned_bit_for_bit() {
         let scene = golden_scene();
@@ -8544,13 +8400,13 @@ mod tests {
         assert_rect(dst, [-0.5, -0.5, 2.0, 2.0]);
     }
 
-    // --- cover_crop_uv : la caméra n'est jamais étirée --------------------
+    // --- webcam_source_rect : la caméra n'est jamais étirée ---------------
     // Le ratio de la coupe source, ramené en pixels d'image, doit TOUJOURS égaler
     // celui de la boîte : c'est la définition de « pas de déformation ».
 
     /// Ratio largeur/hauteur de la coupe, exprimé en pixels de l'image source.
-    fn crop_aspect(uv: (f32, f32, f32, f32), tex: [f32; 2]) -> f32 {
-        ((uv.2 - uv.0) * tex[0]) / ((uv.3 - uv.1) * tex[1])
+    fn crop_aspect(uv: [f32; 4], tex: [f32; 2]) -> f32 {
+        ((uv[2] - uv[0]) * tex[0]) / ((uv[3] - uv[1]) * tex[1])
     }
 
     /// L'invariant, balayé sur des boîtes très diverses — dont le slot en colonne
@@ -8560,7 +8416,7 @@ mod tests {
         let tex = [1024.0, 1024.0];
         for &cam in &[[1280.0, 720.0], [960.0, 720.0], [640.0, 480.0]] {
             for &box_ar in &[0.35, 0.5, 0.75, 1.0, 16.0 / 9.0, 2.4] {
-                let uv = cover_crop_uv(cam, tex, box_ar);
+                let uv = webcam_source_rect(cam, tex, None, box_ar);
                 let got = crop_aspect(uv, tex);
                 assert!(
                     (got - box_ar).abs() < 1e-3,
@@ -8576,7 +8432,7 @@ mod tests {
     fn cover_crop_stays_inside_the_visible_frame_and_is_centred() {
         let (cam, tex) = ([1280.0, 720.0], [2048.0, 1024.0]);
         for &box_ar in &[0.35, 1.0, 2.4] {
-            let (u0, v0, u1, v1) = cover_crop_uv(cam, tex, box_ar);
+            let [u0, v0, u1, v1] = webcam_source_rect(cam, tex, None, box_ar);
             assert!(u0 >= 0.0 && v0 >= 0.0, "coupe hors image: {u0},{v0}");
             assert!(u1 <= cam[0] / tex[0] + 1e-6, "u1 {u1} deborde la largeur visible");
             assert!(v1 <= cam[1] / tex[1] + 1e-6, "v1 {v1} deborde la hauteur visible");
@@ -8619,13 +8475,13 @@ mod tests {
     #[test]
     fn cover_crop_is_the_whole_frame_when_the_box_already_matches() {
         let (cam, tex) = ([1280.0, 720.0], [2048.0, 1024.0]);
-        let uv = cover_crop_uv(cam, tex, cam[0] / cam[1]);
-        assert!((uv.0).abs() < 1e-6 && (uv.1).abs() < 1e-6);
-        assert!((uv.2 - cam[0] / tex[0]).abs() < 1e-6);
-        assert!((uv.3 - cam[1] / tex[1]).abs() < 1e-6);
+        let uv = webcam_source_rect(cam, tex, None, cam[0] / cam[1]);
+        assert!((uv[0]).abs() < 1e-6 && (uv[1]).abs() < 1e-6);
+        assert!((uv[2] - cam[0] / tex[0]).abs() < 1e-6);
+        assert!((uv[3] - cam[1] / tex[1]).abs() < 1e-6);
         // et une boîte carrée sur une source 4:3 redonne bien le center-crop carré
         // que l'ancien branchement `is_square_shape` codait à la main.
-        let (su0, _, su1, _) = cover_crop_uv([960.0, 720.0], tex, 1.0);
+        let [su0, _, su1, _] = webcam_source_rect([960.0, 720.0], tex, None, 1.0);
         assert!((su0 - (960.0 - 720.0) * 0.5 / tex[0]).abs() < 1e-6);
         assert!((su1 - (960.0 + 720.0) * 0.5 / tex[0]).abs() < 1e-6);
     }

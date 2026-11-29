@@ -1,10 +1,10 @@
 // How `openscreen mcp` reaches the running app, so the app stays the one writer of
 // its projects (#1174). The project open in the editor is then edited through the
-// editor, live and one Ctrl/Cmd+Z step per call, and every `openscreen mcp` session
+// editor, live and one Ctrl+Z step per call, and every `openscreen mcp` session
 // shares the app's one tool runner: its queue and its checkpoints.
 //
 // The channel is MCP itself. The app serves the same `createOpenScreenMcpServer` on
-// a named pipe (Windows) or a Unix socket, and `openscreen mcp` is its client: each
+// a Unix socket, and `openscreen mcp` is its client: each
 // document tool call is forwarded as a `tools/call` and its result handed back
 // untouched. No second protocol to keep in step with the tools, and the handshake
 // says which tools this app has, so a tool an older app lacks runs locally instead.
@@ -21,8 +21,8 @@
 // SYSTEM can read it, but they can do anything the user can already. Any process of
 // this user may connect, which grants nothing new: it could run `openscreen mcp`.
 
-import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { chmodSync, rmSync, writeFileSync } from "node:fs";
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { chmodSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import net from "node:net";
 import path from "node:path";
@@ -32,7 +32,6 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { isMutatingTool } from "../ai-edition/agent-tools";
 import { isProcessAlive } from "../ai-edition/document-service";
-import { renameSyncWithFallback } from "../atomic-rename";
 import {
 	FORWARDED_POINTER_TRACK_SCHEMA,
 	POINTER_TRACK_TOOL,
@@ -73,8 +72,6 @@ export function discoveryFilePath(userDataDir: string): string {
 }
 
 function newEndpoint(userDataDir: string): string {
-	// A fresh pipe name per launch: no other user can create it first to pose as the app.
-	if (process.platform === "win32") return `\\\\.\\pipe\\openscreen-mcp-${randomUUID()}`;
 	// ponytail: a socket path is capped near 104 bytes; a longer userData fails to listen
 	// and `openscreen mcp` keeps working on files. Move it to the runtime dir if that bites.
 	return path.join(userDataDir, "mcp.sock");
@@ -157,7 +154,7 @@ export async function serveAppChannel(options: {
 		socket.on("data", onData);
 	});
 
-	if (process.platform !== "win32") rmSync(endpoint, { force: true }); // a crashed app's
+	rmSync(endpoint, { force: true }); // a crashed app's
 	await new Promise<void>((resolve, reject) => {
 		server.once("error", reject);
 		server.listen(endpoint, () => {
@@ -165,7 +162,7 @@ export async function serveAppChannel(options: {
 			resolve();
 		});
 	});
-	if (process.platform !== "win32") chmodSync(endpoint, 0o600);
+	chmodSync(endpoint, 0o600);
 
 	const file = discoveryFilePath(options.userDataDir);
 	const temp = `${file}.tmp-${process.pid}`;
@@ -173,7 +170,7 @@ export async function serveAppChannel(options: {
 		encoding: "utf8",
 		mode: 0o600,
 	});
-	renameSyncWithFallback(temp, file);
+	renameSync(temp, file);
 
 	return {
 		endpoint,

@@ -2,10 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
 	DEFAULT_SHORTCUTS,
 	FIXED_SHORTCUTS,
-	type FixedShortcut,
 	findConflict,
+	formatBinding,
 	formatFirstFixedBinding,
-	formatFixedShortcut,
 	mergeWithDefaults,
 	SHORTCUT_ACTIONS,
 	SHORTCUT_LABELS,
@@ -50,40 +49,24 @@ describe("shortcut registry", () => {
 	});
 });
 
-describe("formatFixedShortcut", () => {
-	const fixed = (i18nKey: string): FixedShortcut => {
-		const shortcut = FIXED_SHORTCUTS.find((s) => s.i18nKey === i18nKey);
-		if (!shortcut) throw new Error(`no fixed shortcut ${i18nKey}`);
-		return shortcut;
-	};
-
-	// The platform is an argument, not read from the host, so both branches run on every OS.
-	it("shows ⌘ for undo/redo on macOS, like the configurable rows (#747)", () => {
-		expect(formatFixedShortcut(fixed("undo"), true)).toBe("⌘ + Z");
-		expect(formatFixedShortcut(fixed("redo"), true)).toBe("⌘ + ⇧ + Z / ⌘ + Y");
-	});
-
-	it("keeps Ctrl for undo/redo on Windows and Linux", () => {
-		expect(formatFixedShortcut(fixed("undo"), false)).toBe("Ctrl + Z");
-		expect(formatFixedShortcut(fixed("redo"), false)).toBe("Ctrl + Shift + Z / Ctrl + Y");
-	});
-
-	it("leaves rows without a primary modifier on their hand-written label", () => {
-		expect(formatFixedShortcut(fixed("deleteSelectedAlt"), true)).toBe("Del / ⌫");
-		expect(formatFixedShortcut(fixed("cycleAnnotationsBackward"), true)).toBe("Shift + Tab");
+describe("fixed shortcut labels", () => {
+	// A dialog row shows `display`: it has to say what the bindings are.
+	it("spell the bindings of the rows bound to Ctrl", () => {
+		for (const shortcut of FIXED_SHORTCUTS.filter((s) => s.bindings.some((b) => b.ctrl))) {
+			expect(shortcut.display).toBe(shortcut.bindings.map(formatBinding).join(" / "));
+		}
 	});
 });
 
 describe("formatFirstFixedBinding", () => {
 	// A tooltip shows one chip. Redo is bound twice, and the dialog row that lists both is too long.
-	it("names the first binding of undo and redo, with ⌘ on macOS", () => {
-		expect(formatFirstFixedBinding("undo", false)).toBe("Ctrl + Z");
-		expect(formatFirstFixedBinding("redo", false)).toBe("Ctrl + Shift + Z");
-		expect(formatFirstFixedBinding("redo", true)).toBe("⌘ + ⇧ + Z");
+	it("names the first binding of undo and redo", () => {
+		expect(formatFirstFixedBinding("undo")).toBe("Ctrl + Z");
+		expect(formatFirstFixedBinding("redo")).toBe("Ctrl + Shift + Z");
 	});
 
 	it("has nothing to show for a row without a binding, or an unknown row", () => {
-		expect(formatFirstFixedBinding("panTimeline", false)).toBeUndefined();
-		expect(formatFirstFixedBinding("nope", false)).toBeUndefined();
+		expect(formatFirstFixedBinding("panTimeline")).toBeUndefined();
+		expect(formatFirstFixedBinding("nope")).toBeUndefined();
 	});
 });

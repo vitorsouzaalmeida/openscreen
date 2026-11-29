@@ -5,8 +5,7 @@
 //! ni `SeekHead`, et `av_seek_frame` échoue alors pour tout timestamp non nul.
 //!
 //! Le test est AUTONOME — il ne dépend ni d'un binaire ffmpeg ni d'une fixture
-//! média (celles de `crates/fixture/` ne sont pas versionnées, cf.
-//! `export_timing.rs` qui doit être opt-in pour cette raison). Il fabrique son
+//! média (celles de `crates/fixture/` ne sont pas versionnées). Il fabrique son
 //! entrée avec le muxer matroska lui-même en mode `live=1`, qui est précisément
 //! le mode « je ne peux pas revenir en arrière » que subit `MediaRecorder` :
 //! aucun `Cues` n'est écrit. Une piste `rawvideo` porte quelques octets

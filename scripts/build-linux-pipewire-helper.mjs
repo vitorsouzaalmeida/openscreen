@@ -2,9 +2,6 @@
 // vendors it to electron/native/bin/linux-<arch>/, the folder
 // pipeWireCursorRecordingSession.ts resolves at runtime.
 //
-// The Linux counterpart of build-macos-screencapturekit-helper.mjs and
-// build-windows-wgc-helper.mjs.
-//
 // PIPEWIRE needs no pkg-config and no dev package: the C shim compiles against
 // headers vendored in the repo and resolves libpipewire with dlopen at runtime.
 // That is the point — libpipewire-0.3-dev is not installed on a stock Ubuntu,
@@ -26,11 +23,6 @@ import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-
-if (process.platform !== "linux") {
-	console.log("Skipping Linux PipeWire helper build: host platform is not Linux.");
-	process.exit(0);
-}
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "..");
@@ -122,7 +114,7 @@ stageFfmpegCli(outDir);
  *
  * AND THE NAME IS PART OF IT. This was `<dir>/ffmpeg/` until a third claimant
  * turned up on the same path: fetch-ffmpeg.mjs vendors the static ffmpeg
- * EXECUTABLE to `<dir>/ffmpeg` (PINNED["linux-x64"].exe), and audioPeaks.ts
+ * EXECUTABLE to `<dir>/ffmpeg`, and audioPeaks.ts
  * resolves that same path expecting a binary. Whoever ran last won, and the
  * loser failed obliquely — `EEXIST: mkdir .../ffmpeg` here, or `spawn …
  * EACCES` from audioPeaks when it found a directory where a binary belonged.
@@ -170,10 +162,9 @@ function stageFfmpeg(dir) {
  * WHY. Native STT audio extraction (electron/stt/extractAudio.ts), waveform peaks
  * and extension clips all spawn this CLI. Without it a Linux package transcribes
  * nothing over MCP or the CLI: extraction throws FfmpegUnavailableError and the
- * renderer fallback cannot read the file outside the editor. Windows ships
- * `ffmpeg-shared.exe` beside its DLLs and macOS stages the SDK's CLI beside its
- * dylibs; this is the same shape. It is the shared CLI (~0.5 MB) linking the
- * unrenamed set the helper already ships, not the 110 MB static build.
+ * renderer fallback cannot read the file outside the editor. It is the shared
+ * CLI (~0.5 MB) linking the unrenamed set the helper already ships, not the
+ * 110 MB static build.
  *
  * BtbN's binary carries a broken RPATH (`-Wl:../lib`), so it cannot find its
  * libraries anywhere; patchelf points it at `$ORIGIN/helper-ffmpeg`, the same

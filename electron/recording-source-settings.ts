@@ -10,47 +10,13 @@ export function recordingSourceKindFromId(id: string): RecordingSourceDescriptor
 	return id.startsWith("window:") ? "window" : "screen";
 }
 
-export function describeRecordingSource(
-	platform: NodeJS.Platform,
-	source: LiveRecordingSource,
-): RecordingSourceDescriptor {
+export function describeRecordingSource(source: LiveRecordingSource): RecordingSourceDescriptor {
 	return {
-		platform,
 		kind: recordingSourceKindFromId(source.id),
 		id: source.id,
 		name: source.name,
 		displayId: source.display_id || null,
 	};
-}
-
-/**
- * What Apple's picker returned, kept only to name it after a relaunch. It is not a
- * restorable descriptor: the filter behind the pick cannot leave the helper, and rebuilding
- * one needs the Screen Recording grant the picker exists to avoid.
- */
-export function describeMacPickerSource(
-	source: { id: string; name: string; display_id: string },
-	kind: "display" | "window",
-): RecordingSourceDescriptor {
-	return {
-		platform: "darwin",
-		kind: kind === "window" ? "window" : "screen",
-		id: source.id,
-		name: source.name,
-		displayId: source.display_id || null,
-	};
-}
-
-/**
- * The name to show for the last pick while nothing is live. Only where Apple's picker owns
- * the choice: everywhere else the descriptor restores a real source, so there is nothing to
- * show in its place.
- */
-export function rememberedPickerSourceName(
-	lastSource: RecordingSourceDescriptor | null | undefined,
-	pickerOwnsSources: boolean,
-): string | null {
-	return pickerOwnsSources && lastSource ? lastSource.name : null;
 }
 
 /**
@@ -96,7 +62,6 @@ export function sameRecordingSourceDescriptor(
 	if (left == null && right == null) return true;
 	if (left == null || right == null) return false;
 	return (
-		left.platform === right.platform &&
 		left.kind === right.kind &&
 		left.id === right.id &&
 		left.name === right.name &&
@@ -126,7 +91,6 @@ export function restoreRecordingSourceAfterEnumeration(options: {
 	selectedAfter: LiveRecordingSource | null | undefined;
 	lastSourceBefore: RecordingSourceDescriptor | null | undefined;
 	lastSourceAfter: RecordingSourceDescriptor | null | undefined;
-	platform: NodeJS.Platform;
 	sources: readonly LiveRecordingSource[];
 }): { apply: boolean; restored: LiveRecordingSource | null } {
 	if (
@@ -144,7 +108,6 @@ export function restoreRecordingSourceAfterEnumeration(options: {
 		restored: resolveCurrentRecordingSource(
 			options.selectedBefore,
 			options.lastSourceBefore,
-			options.platform,
 			options.sources,
 		),
 	};
@@ -173,24 +136,22 @@ export function resolveLiveRecordingSource(
 export function resolveCurrentRecordingSource(
 	selected: LiveRecordingSource | null | undefined,
 	lastSource: RecordingSourceDescriptor | null | undefined,
-	platform: NodeJS.Platform,
 	sources: readonly LiveRecordingSource[],
 	options: { waylandPortal?: boolean } = {},
 ): LiveRecordingSource | null {
 	if (selected?.id) {
 		return resolveLiveRecordingSource(selected, sources);
 	}
-	return resolveRecordingSource(lastSource ?? null, platform, sources, options);
+	return resolveRecordingSource(lastSource ?? null, sources, options);
 }
 
 /** Resolves a stored logical descriptor only to an item from a fresh enumeration. */
 export function resolveRecordingSource(
 	descriptor: RecordingSourceDescriptor | null,
-	platform: NodeJS.Platform,
 	sources: readonly LiveRecordingSource[],
 	options: { waylandPortal?: boolean } = {},
 ): LiveRecordingSource | null {
-	if (!descriptor || descriptor.platform !== platform || options.waylandPortal) return null;
+	if (!descriptor || options.waylandPortal) return null;
 	const kindMatches = sources.filter(
 		(source) => (source.id.startsWith("window:") ? "window" : "screen") === descriptor.kind,
 	);

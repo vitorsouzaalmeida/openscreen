@@ -1,14 +1,13 @@
 /**
  * The request the Linux capture helper takes as argv[1].
  *
- * Deliberately narrower than its Windows and macOS counterparts, because on
- * Wayland the app knows less:
+ * Deliberately narrow, because on Wayland the app knows little:
  *
  *   * On Wayland there is no `source`. The ScreenCast portal raises its own picker and the
  *     compositor decides what it hands over; `desktopCapturer` on Wayland
  *     returns a single placeholder entry and no usable id. Passing one would be
  *     passing a guess. The helper reports back what was actually picked.
- *   * There is no `webcam`. Like macOS, the camera stays with the renderer's
+ *   * There is no `webcam`. The camera stays with the renderer's
  *     MediaRecorder — V4L2 in the helper would buy nothing and cost a second
  *     exclusive claim on the device.
  *   * There is no `restoreToken`. One used to be replayed here so the portal
@@ -51,7 +50,6 @@ export type NativeLinuxCaptureSource =
 
 /** The slice of `window.electronAPI` the check below needs. */
 type SourceSelectionProbe = {
-	getPlatform: () => string;
 	isNativeLinuxCaptureAvailable: () => Promise<{
 		success: boolean;
 		available: boolean;
@@ -62,12 +60,12 @@ type SourceSelectionProbe = {
 /**
  * Whether the ScreenCast portal — not the app — chooses what gets recorded.
  *
- * True only on Linux with the helper's PipeWire backend. X11 keeps the app's
+ * True only with the helper's PipeWire backend. X11 keeps the app's
  * source selection. `SelectSources` has no parameter
  * naming a source, so there is nothing for the app to have selected and every
  * `selectedSource` gate must stand down. Everywhere else those gates are
- * load-bearing: both other native paths, and Linux's own browser fallback,
- * genuinely consume a source id.
+ * load-bearing: the X11 backend and the browser fallback genuinely consume a
+ * source id.
  *
  * Lives here rather than inline in `useScreenRecorder` because the recorder asks
  * this question in TWO places — once before the countdown and once before
@@ -75,9 +73,6 @@ type SourceSelectionProbe = {
  * all, with an alert about a source the HUD no longer offers any way to pick.
  */
 export async function portalOwnsSourceSelection(api: SourceSelectionProbe): Promise<boolean> {
-	if (api.getPlatform() !== "linux") {
-		return false;
-	}
 	try {
 		const availability = await api.isNativeLinuxCaptureAvailable();
 		return Boolean(

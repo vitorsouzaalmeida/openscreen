@@ -35,8 +35,8 @@ export function hasAnyClipWithCamera(assets: AxcutAsset[], clips: AxcutClip[]): 
  * it makes "no camera" indistinguishable from "the camera happens to be the
  * screen file", and it only ever worked because both fields were filled from
  * the same variable, so the two strings matched byte for byte. Any producer that
- * derived one of them differently (a separator, a case, a resolved vs. raw path
- * — all routine on Windows) would have re-opened issue #265, where the screen
+ * derived one of them differently (a separator, a case, a resolved vs. raw path)
+ * would have re-opened issue #265, where the screen
  * recording is drawn into the webcam slot.
  *
  * `visible: false` counts as no camera, matching what the preview and scene

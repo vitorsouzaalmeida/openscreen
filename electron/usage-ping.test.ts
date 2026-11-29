@@ -49,9 +49,9 @@ const fresh: UsagePingState = {
 };
 const facts: UsagePingFacts = {
 	version: "2.0.0",
-	os: "win32",
+	os: "linux",
 	arch: "x64",
-	channel: "store",
+	channel: "flatpak",
 	surface: "app",
 };
 // Wednesday 14 October 2026.
@@ -119,28 +119,28 @@ describe("periodKeys", () => {
 
 describe("planUsagePing", () => {
 	it("stays silent when turned off, in dev, under DO_NOT_TRACK or CI, and twice a day", () => {
-		expect(planUsagePing({ ...fresh, enabled: false }, "store", {}, wednesday)).toBeNull();
+		expect(planUsagePing({ ...fresh, enabled: false }, "flatpak", {}, wednesday)).toBeNull();
 		expect(planUsagePing(fresh, "dev", {}, wednesday)).toBeNull();
-		expect(planUsagePing(fresh, "store", { DO_NOT_TRACK: "1" }, wednesday)).toBeNull();
-		expect(planUsagePing(fresh, "store", { CI: "true" }, wednesday)).toBeNull();
+		expect(planUsagePing(fresh, "flatpak", { DO_NOT_TRACK: "1" }, wednesday)).toBeNull();
+		expect(planUsagePing(fresh, "flatpak", { CI: "true" }, wednesday)).toBeNull();
 		const today = { ...fresh, ...periodKeys(wednesday) };
-		expect(planUsagePing(today, "store", {}, wednesday)).toBeNull();
-		expect(planUsagePing(fresh, "store", { DO_NOT_TRACK: "0" }, wednesday)).not.toBeNull();
-		expect(planUsagePing(fresh, "store", { CI: "false" }, wednesday)).not.toBeNull();
+		expect(planUsagePing(today, "flatpak", {}, wednesday)).toBeNull();
+		expect(planUsagePing(fresh, "flatpak", { DO_NOT_TRACK: "0" }, wednesday)).not.toBeNull();
+		expect(planUsagePing(fresh, "flatpak", { CI: "false" }, wednesday)).not.toBeNull();
 	});
 
 	it("flags the first ping of each week and month, so actives count without an ID", () => {
-		expect(planUsagePing(fresh, "nsis", {}, wednesday)).toMatchObject({
+		expect(planUsagePing(fresh, "appimage", {}, wednesday)).toMatchObject({
 			firstThisWeek: true,
 			firstThisMonth: true,
 		});
 		const tuesday = { ...fresh, ...periodKeys(new Date("2026-10-13T09:00:00Z")) };
-		expect(planUsagePing(tuesday, "nsis", {}, wednesday)).toMatchObject({
+		expect(planUsagePing(tuesday, "appimage", {}, wednesday)).toMatchObject({
 			firstThisWeek: false,
 			firstThisMonth: false,
 		});
 		const lastSunday = { ...fresh, ...periodKeys(new Date("2026-10-11T09:00:00Z")) };
-		expect(planUsagePing(lastSunday, "nsis", {}, wednesday)).toMatchObject({
+		expect(planUsagePing(lastSunday, "appimage", {}, wednesday)).toMatchObject({
 			firstThisWeek: true,
 			firstThisMonth: false,
 		});
@@ -170,9 +170,9 @@ describe("sendUsagePing", () => {
 			$process_person_profile: false,
 			$geoip_disable: true,
 			version: "2.0.0",
-			os: "win32",
+			os: "linux",
 			arch: "x64",
-			channel: "store",
+			channel: "flatpak",
 			surface: "app",
 			first_this_week: true,
 			first_this_month: true,
@@ -196,7 +196,7 @@ describe("sendUsagePing", () => {
 
 	it("starts no request when the box is unticked between the claim and the request", async () => {
 		const dir = tmp();
-		countToolCall(dir, "store", "getFrames", {});
+		countToolCall(dir, "flatpak", "getFrames", {});
 		let requests = 0;
 		// Another process's tray, landing right after this ping claimed the counts.
 		await sendUsagePing(
@@ -217,7 +217,7 @@ describe("sendUsagePing", () => {
 
 	it("hands the request over in the state before it starts, so an opt-out after it finds it gone", async () => {
 		const dir = tmp();
-		countToolCall(dir, "store", "getFrames", {});
+		countToolCall(dir, "flatpak", "getFrames", {});
 		let handedOver: boolean | undefined;
 		await sendUsagePing(dir, facts, {}, wednesday, async () => {
 			// What another process unticking the box now would find: this request already gone.
@@ -248,14 +248,14 @@ while (!existsSync(go)) {
 	if (Date.now() > until) process.exit(2);
 	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1);
 }
-for (let i = 0; i < 30; i++) countToolCall(dir, "store", "getFrames", {});
+for (let i = 0; i < 30; i++) countToolCall(dir, "flatpak", "getFrames", {});
 `,
 		);
 		const counters = Array.from({ length: 3 }, () => runScript(script, dir, go));
 		try {
 			await Promise.all(counters.map((counter) => counter.ready));
 			writeFileSync(go, "");
-			for (let i = 0; i < 30; i++) countToolCall(dir, "store", "addZoom", {});
+			for (let i = 0; i < 30; i++) countToolCall(dir, "flatpak", "addZoom", {});
 			expect(await Promise.all(counters.map((counter) => counter.exited))).toEqual([0, 0, 0]);
 		} finally {
 			await Promise.all(counters.map((counter) => counter.stop()));
@@ -265,11 +265,11 @@ for (let i = 0; i < 30; i++) countToolCall(dir, "store", "getFrames", {});
 
 	it("start a change over on the newer state when another lands between its read and its write", () => {
 		const dir = tmp();
-		countToolCall(dir, "store", "getFrames", {});
+		countToolCall(dir, "flatpak", "getFrames", {});
 		let calls = 0;
 		updateUsagePingState(dir, (state) => {
 			// Another process counts after this change read the state, before it wrote.
-			if (calls++ === 0) countToolCall(dir, "store", "addZoom", {});
+			if (calls++ === 0) countToolCall(dir, "flatpak", "addZoom", {});
 			return oneMore(state, "getFrames");
 		});
 		// Read again on the newer state: neither count is lost, and this one landed once.
@@ -279,7 +279,7 @@ for (let i = 0; i < 30; i++) countToolCall(dir, "store", "getFrames", {});
 
 	it("never let a change land on an older state than the box's choice", () => {
 		const dir = tmp();
-		countToolCall(dir, "store", "getFrames", {});
+		countToolCall(dir, "flatpak", "getFrames", {});
 		let calls = 0;
 		updateUsagePingState(dir, (state) => {
 			// The tray unticks the box after this count read the state, before it wrote.
@@ -292,12 +292,12 @@ for (let i = 0; i < 30; i++) countToolCall(dir, "store", "getFrames", {});
 
 	it("do not let a change stand whose process stalled while its number was freed", () => {
 		const dir = tmp();
-		countToolCall(dir, "store", "getFrames", {});
+		countToolCall(dir, "flatpak", "getFrames", {});
 		let calls = 0;
 		updateUsagePingState(dir, (state) => {
 			// Stalled long enough for 25 changes to land and the number it is about to take
 			// to be freed by the collection of old versions.
-			if (calls++ === 0) for (let i = 0; i < 25; i++) countToolCall(dir, "store", "addZoom", {});
+			if (calls++ === 0) for (let i = 0; i < 25; i++) countToolCall(dir, "flatpak", "addZoom", {});
 			return oneMore(state, "getFrames");
 		});
 		// Its first write took a freed number below the newest ones: it did not stand, and it
@@ -308,7 +308,7 @@ for (let i = 0; i < 30; i++) countToolCall(dir, "store", "getFrames", {});
 
 	it("count a change once however many land on top of it before it checks", () => {
 		const dir = tmp();
-		countToolCall(dir, "store", "getFrames", {});
+		countToolCall(dir, "flatpak", "getFrames", {});
 		let calls = 0;
 		updateUsagePingState(
 			dir,
@@ -322,7 +322,7 @@ for (let i = 0; i < 30; i++) countToolCall(dir, "store", "getFrames", {});
 				// It wrote, then stalled: 129 changes landed on top of it, and the collection took
 				// every version between it and the newest.
 				afterWrite: () => {
-					for (let i = 0; i < 129; i++) countToolCall(dir, "store", "addZoom", {});
+					for (let i = 0; i < 129; i++) countToolCall(dir, "flatpak", "addZoom", {});
 				},
 			},
 		);
@@ -376,13 +376,13 @@ const stored = updateUsagePingState(
 process.stdout.write(JSON.stringify(stored));
 `,
 		);
-		countToolCall(dir, "store", "getFrames", {});
+		countToolCall(dir, "flatpak", "getFrames", {});
 		const optOut = runScript(script, dir, sync);
 		try {
 			await optOut.ready;
 			// It read version 1, and will write 2; another count takes 2 first.
 			wait("read");
-			countToolCall(dir, "store", "getFrames", {});
+			countToolCall(dir, "flatpak", "getFrames", {});
 			let listed = false;
 			updateUsagePingState(dir, (state) => oneMore(state, "addZoom"), 60_000, {
 				afterList: () => {
@@ -390,7 +390,7 @@ process.stdout.write(JSON.stringify(stored));
 					listed = true;
 					// This change listed 1 and 2, then stalled: 25 changes landed and the collection
 					// freed both numbers. The opt-out took 2, a version that is not the newest.
-					for (let i = 0; i < 25; i++) countToolCall(dir, "store", "getFrames", {});
+					for (let i = 0; i < 25; i++) countToolCall(dir, "flatpak", "getFrames", {});
 					say("write");
 					wait("wrote");
 				},
@@ -429,13 +429,13 @@ process.stdout.write(JSON.stringify(stored));
 
 	it("count and send nothing over a newest version that does not read, which may be an opt-out", async () => {
 		const dir = tmp();
-		countToolCall(dir, "store", "getFrames", {});
+		countToolCall(dir, "flatpak", "getFrames", {});
 		// The newest version is there but cannot be read: a folder stands in for a file that will
 		// not open.
 		const head = path.join(dir, "usage-ping", "2.json");
 		mkdirSync(head);
 		expect(loadUsagePingState(dir).enabled).toBe(false);
-		countToolCall(dir, "store", "getFrames", {});
+		countToolCall(dir, "flatpak", "getFrames", {});
 		let requests = 0;
 		await sendUsagePing(dir, facts, {}, wednesday, async () => {
 			requests++;
@@ -451,10 +451,10 @@ process.stdout.write(JSON.stringify(stored));
 
 	it("recover from a newest version that does not read when the box's choice is made again", () => {
 		const dir = tmp();
-		countToolCall(dir, "store", "getFrames", {});
+		countToolCall(dir, "flatpak", "getFrames", {});
 		writeFileSync(path.join(dir, "usage-ping", "2.json"), '{"enabled":');
 		expect(setUsagePingEnabled(dir, true)).toBe(true);
-		countToolCall(dir, "store", "getFrames", {});
+		countToolCall(dir, "flatpak", "getFrames", {});
 		expect(loadUsagePingState(dir)).toMatchObject({ enabled: true, tools: { getFrames: 1 } });
 	});
 
@@ -465,7 +465,7 @@ process.stdout.write(JSON.stringify(stored));
 
 	it("keep the newest versions only, and nothing beside them", () => {
 		const dir = tmp();
-		for (let i = 0; i < 30; i++) countToolCall(dir, "store", "getFrames", {});
+		for (let i = 0; i < 30; i++) countToolCall(dir, "flatpak", "getFrames", {});
 		const kept = versions(dir);
 		expect(kept.length).toBeLessThanOrEqual(20);
 		expect(kept.every((name) => /^\d+\.json$/.test(name))).toBe(true);
@@ -480,13 +480,13 @@ describe("the opt-out", () => {
 		const dir = tmp();
 		writeFileSync(legacyFile(dir), JSON.stringify({ ...fresh, enabled: false }));
 		expect(loadUsagePingState(dir).enabled).toBe(false);
-		countToolCall(dir, "store", "getFrames", {});
+		countToolCall(dir, "flatpak", "getFrames", {});
 		expect(loadUsagePingState(dir).tools).toEqual({});
 	});
 
 	it("holds when a released build, downgraded to, unticks the box in its own file", () => {
 		const dir = tmp();
-		countToolCall(dir, "store", "getFrames", {});
+		countToolCall(dir, "flatpak", "getFrames", {});
 		writeFileSync(legacyFile(dir), JSON.stringify({ ...fresh, enabled: false }));
 		const later = new Date(Date.now() + 5_000);
 		utimesSync(legacyFile(dir), later, later);
@@ -501,7 +501,7 @@ describe("the opt-out", () => {
 
 	it("lets the box ticked since outlast that opt-out, however that file is dated", () => {
 		const dir = tmp();
-		countToolCall(dir, "store", "getFrames", {});
+		countToolCall(dir, "flatpak", "getFrames", {});
 		writeFileSync(legacyFile(dir), JSON.stringify({ ...fresh, enabled: false }));
 		// Dated ahead of the clock: every version made since is older than it.
 		const ahead = new Date(Date.now() + 60_000);
@@ -528,17 +528,17 @@ describe("the opt-out", () => {
 		const first = tmp();
 		mkdirSync(legacyFile(first));
 		utimesSync(legacyFile(first), seen, seen);
-		countToolCall(first, "store", "getFrames", {});
+		countToolCall(first, "flatpak", "getFrames", {});
 		expect(versions(first)).toEqual([]);
 		readable(first);
 		expect(loadUsagePingState(first).enabled).toBe(false);
 
 		const later = tmp();
-		countToolCall(later, "store", "getFrames", {});
+		countToolCall(later, "flatpak", "getFrames", {});
 		mkdirSync(legacyFile(later));
 		utimesSync(legacyFile(later), seen, seen);
 		expect(loadUsagePingState(later).enabled).toBe(false);
-		countToolCall(later, "store", "getFrames", {});
+		countToolCall(later, "flatpak", "getFrames", {});
 		readable(later);
 		expect(loadUsagePingState(later)).toMatchObject({ enabled: false, tools: { getFrames: 1 } });
 	});
@@ -559,9 +559,9 @@ describe("tool call counts", () => {
 		const dir = tmp();
 		// Today's ping left before any tool was called: it carries no count at all.
 		expect(await sentBy(dir, wednesday)).not.toHaveProperty("mcp_tools");
-		countToolCall(dir, "store", "getFrames", {});
-		countToolCall(dir, "store", "getFrames", {});
-		countToolCall(dir, "store", "addZoom", {});
+		countToolCall(dir, "flatpak", "getFrames", {});
+		countToolCall(dir, "flatpak", "getFrames", {});
+		countToolCall(dir, "flatpak", "addZoom", {});
 		expect(loadUsagePingState(dir).tools).toEqual({ getFrames: 2, addZoom: 1 });
 		// Still today: no second ping, the counts wait.
 		expect(await sentBy(dir, wednesday)).toBeNull();
@@ -574,13 +574,13 @@ describe("tool call counts", () => {
 
 	it("keep a call made while the ping was in flight, and wait when the ping fails", async () => {
 		const dir = tmp();
-		countToolCall(dir, "store", "getFrames", {});
+		countToolCall(dir, "flatpak", "getFrames", {});
 		await sendUsagePing(dir, facts, {}, wednesday, async () => ({ ok: false }));
 		expect(loadUsagePingState(dir).tools).toEqual({ getFrames: 1 });
 
 		const sent = await sentBy(dir, wednesday, () => {
-			countToolCall(dir, "store", "getFrames", {});
-			countToolCall(dir, "store", "exportVideo", {});
+			countToolCall(dir, "flatpak", "getFrames", {});
+			countToolCall(dir, "flatpak", "exportVideo", {});
 		});
 		expect(sent?.mcp_tools).toEqual({ getFrames: 1 });
 		expect(loadUsagePingState(dir).tools).toEqual({ getFrames: 1, exportVideo: 1 });
@@ -588,11 +588,11 @@ describe("tool call counts", () => {
 
 	it("keep a call made after the box was unticked and ticked again while the ping was in flight", async () => {
 		const dir = tmp();
-		countToolCall(dir, "store", "getFrames", {});
+		countToolCall(dir, "flatpak", "getFrames", {});
 		const sent = await sentBy(dir, wednesday, () => {
 			setUsagePingEnabled(dir, false);
 			setUsagePingEnabled(dir, true);
-			countToolCall(dir, "store", "getFrames", {});
+			countToolCall(dir, "flatpak", "getFrames", {});
 		});
 		expect(sent?.mcp_tools).toEqual({ getFrames: 1 });
 		// The ping carried the call made before the change, not this one: it waits for the next.
@@ -601,7 +601,7 @@ describe("tool call counts", () => {
 
 	it("ride one ping only when two overlap, which counts the day once", async () => {
 		const dir = tmp();
-		countToolCall(dir, "store", "getFrames", {});
+		countToolCall(dir, "flatpak", "getFrames", {});
 		const sent: Array<Record<string, unknown>> = [];
 		let answer: (ok: boolean) => void = () => undefined;
 		const first = sendUsagePing(dir, facts, {}, wednesday, (_url, init) => {
@@ -615,7 +615,7 @@ describe("tool call counts", () => {
 			sent.push(JSON.parse(String(init.body)).properties);
 			return { ok: true };
 		});
-		countToolCall(dir, "store", "addZoom", {});
+		countToolCall(dir, "flatpak", "addZoom", {});
 		answer(true);
 		await first;
 		expect(sent).toHaveLength(1);
@@ -629,10 +629,10 @@ describe("tool call counts", () => {
 
 	it("go back when PostHog refuses them, beside the calls made meanwhile", async () => {
 		const dir = tmp();
-		countToolCall(dir, "store", "getFrames", {});
+		countToolCall(dir, "flatpak", "getFrames", {});
 		await sendUsagePing(dir, facts, {}, wednesday, async () => {
-			countToolCall(dir, "store", "getFrames", {});
-			countToolCall(dir, "store", "addZoom", {});
+			countToolCall(dir, "flatpak", "getFrames", {});
+			countToolCall(dir, "flatpak", "addZoom", {});
 			return { ok: false };
 		});
 		expect(loadUsagePingState(dir)).toMatchObject({
@@ -659,7 +659,7 @@ describe("tool call counts", () => {
 
 	it("are not sent again while the process that claimed them runs, held past a minute", async () => {
 		const dir = tmp();
-		countToolCall(dir, "store", "getFrames", {});
+		countToolCall(dir, "flatpak", "getFrames", {});
 		const sent: Array<Record<string, unknown>> = [];
 		let answer: (ok: boolean) => void = () => undefined;
 		const first = sendUsagePing(dir, facts, {}, wednesday, (_url, init) => {
@@ -718,14 +718,14 @@ describe("tool call counts", () => {
 	it("count nothing when turned off, in dev, under DO_NOT_TRACK or CI", () => {
 		const dir = tmp();
 		countToolCall(dir, "dev", "getFrames", {});
-		countToolCall(dir, "store", "getFrames", { DO_NOT_TRACK: "1" });
-		countToolCall(dir, "store", "getFrames", { CI: "true" });
+		countToolCall(dir, "flatpak", "getFrames", { DO_NOT_TRACK: "1" });
+		countToolCall(dir, "flatpak", "getFrames", { CI: "true" });
 		expect(loadUsagePingState(dir).tools).toEqual({});
 
-		countToolCall(dir, "store", "getFrames", {});
+		countToolCall(dir, "flatpak", "getFrames", {});
 		// Unticking the tray's checkbox drops what was counted, and stops the counting.
 		setUsagePingEnabled(dir, false);
-		countToolCall(dir, "store", "getFrames", {});
+		countToolCall(dir, "flatpak", "getFrames", {});
 		expect(loadUsagePingState(dir).tools).toEqual({});
 		setUsagePingEnabled(dir, true);
 		expect(loadUsagePingState(dir).tools).toEqual({});
@@ -735,7 +735,7 @@ describe("tool call counts", () => {
 		const dir = tmp();
 		// Not names a server registers: a path, a sentence, an empty string.
 		for (const name of ["C:\\Users\\me\\take.mp4", "my secret project", "", "a".repeat(65)]) {
-			countToolCall(dir, "store", name, {});
+			countToolCall(dir, "flatpak", name, {});
 		}
 		expect(loadUsagePingState(dir).tools).toEqual({});
 

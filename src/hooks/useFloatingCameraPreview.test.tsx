@@ -3,8 +3,6 @@ import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useFloatingCameraPreview } from "./useFloatingCameraPreview";
 
-vi.mock("../utils/platformUtils", () => ({ getPlatform: () => platform }));
-let platform = "darwin";
 let hidden: (() => void) | undefined;
 let availability: ((available: boolean) => void) | undefined;
 const configure = vi.fn().mockResolvedValue(undefined);
@@ -15,7 +13,6 @@ const stream = { getTracks: () => [{ stop }] } as unknown as MediaStream;
 
 beforeEach(() => {
 	vi.useFakeTimers();
-	platform = "darwin";
 	vi.clearAllMocks();
 	Object.defineProperty(window, "electronAPI", {
 		configurable: true,
@@ -95,43 +92,17 @@ describe("floating camera publisher", () => {
 		expect(send).toHaveBeenCalledTimes(2);
 	});
 
-	it("waits for the recorder stream and ignores unsupported platforms", () => {
-		const { rerender, unmount } = renderHook(
-			({ enabled }) => useFloatingCameraPreview(null, enabled),
-			{ initialProps: { enabled: true } },
-		);
+	it("waits for the recorder stream", () => {
+		const { rerender } = renderHook(({ enabled }) => useFloatingCameraPreview(null, enabled), {
+			initialProps: { enabled: true },
+		});
 		expect(configure).toHaveBeenLastCalledWith(true, false);
 		expect(send).not.toHaveBeenCalled();
 		rerender({ enabled: false });
 		expect(configure).toHaveBeenLastCalledWith(false, false);
-		unmount();
-		configure.mockClear();
-		platform = "unknown";
-		renderHook(() => useFloatingCameraPreview(stream, true));
-		expect(configure).not.toHaveBeenCalled();
-		expect(send).not.toHaveBeenCalled();
-	});
-	it.each(["darwin", "win32", "linux"])("publishes preview frames on %s", (value) => {
-		platform = value;
-		const { result } = renderHook(() => useFloatingCameraPreview(stream, true));
-		expect(result.current.supported).toBe(true);
-		expect(configure).toHaveBeenLastCalledWith(true, true);
-		expect(send).toHaveBeenCalledOnce();
 	});
 
-	it("keeps the window visible after Windows hands the camera to the native recorder", () => {
-		platform = "win32";
-		const { rerender } = renderHook(
-			({ camera, native }) => useFloatingCameraPreview(camera, true, native),
-			{ initialProps: { camera: stream as MediaStream | null, native: false } },
-		);
-		rerender({ camera: null, native: true });
-		expect(configure).toHaveBeenLastCalledWith(true, true);
-		expect(stop).not.toHaveBeenCalled();
-	});
-
-	it("suspends publishing for Linux monitor capture and restores the visibility preference", async () => {
-		platform = "linux";
+	it("suspends publishing for monitor capture and restores the visibility preference", async () => {
 		const { result } = renderHook(() => useFloatingCameraPreview(stream, true));
 		act(() => availability?.(false));
 		expect(result.current.available).toBe(false);

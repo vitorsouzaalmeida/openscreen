@@ -79,7 +79,7 @@ export function redo(): boolean {
  * A block marked `data-document-undo` is editable without being a text field: the
  * transcript is contentEditable only to carry a caret, and its edits are document
  * writes (Backspace is a trim) that the browser's text history never sees. Left to
- * that history, Ctrl/Cmd+Z there did nothing at all (#1012). The fields inside it
+ * that history, Ctrl+Z there did nothing at all (#1012). The fields inside it
  * (the word editor) are still fields.
  */
 function isTextEditingTarget(node: EventTarget | null): boolean {
@@ -93,10 +93,8 @@ export interface UndoRedoHandlers {
 	/**
 	 * Undo, applying the same text-field rule the keyboard path applies.
 	 *
-	 * Wired to the native Edit menu, which on macOS is the ONLY route Cmd+Z has:
-	 * AppKit matches the menu's key equivalent before the key event reaches the web
-	 * contents, so the keydown listener below never runs there. See
-	 * `electron/edit-menu.ts`.
+	 * Wired to the native Edit menu, whose Undo and Redo items forward here instead
+	 * of being roles. See `electron/edit-menu.ts`.
 	 */
 	runUndo: () => void;
 	runRedo: () => void;
@@ -112,7 +110,7 @@ export function useUndoRedoShortcuts(onAfter: () => void): UndoRedoHandlers {
 			// so its modal guard never runs for them: without this one, undo kept rewriting the
 			// document under every open modal, including the ones the shell does suppress.
 			if (isModalOpen()) return;
-			const ctrl = e.ctrlKey || e.metaKey;
+			const ctrl = e.ctrlKey;
 			if (ctrl && e.shiftKey && e.key.toLowerCase() === "z") {
 				e.preventDefault();
 				if (redo()) onAfterRef.current();
@@ -147,9 +145,8 @@ export function useUndoRedoShortcuts(onAfter: () => void): UndoRedoHandlers {
 		// AFTER the text-field check, so a rename dialog's input still gets the browser's
 		// own text undo. Before it, this route rewrote the DOCUMENT under an open modal:
 		// a modal's controls are buttons, so `isTextEditingTarget` waves them through, and
-		// on macOS the menu is the only path Cmd+Z has -- there is no keydown handler
-		// upstream of this one to stop it. See `../modalGuard`, and #434, which fixes the
-		// same hole on the keydown path.
+		// the menu path has no keydown handler upstream of this one to stop it. See
+		// `../modalGuard`, and #434, which fixes the same hole on the keydown path.
 		if (isModalOpen()) return;
 		if (undo()) onAfterRef.current();
 	}, []);

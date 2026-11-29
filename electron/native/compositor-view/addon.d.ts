@@ -45,24 +45,6 @@ export interface NativeFramePacket {
 	sourceTimeSec?: number;
 }
 
-/** A preview frame left in a shared GPU texture instead of copied into RAM (Windows, hardware
- *  backend — see `setSharedFrames`). `handle` is the texture's NT handle the way Electron's
- *  `sharedTexture.importSharedTexture` takes it: 8 bytes, little-endian, valid in this process
- *  only. Its `slot` stays reserved until `releaseSharedFrame(id, slot, gen)`. */
-export interface NativeSharedFramePacket {
-	gen: number;
-	slot: number;
-	handle: Buffer;
-	width: number;
-	height: number;
-	footage?: number[] | null;
-	footageProjective?: boolean;
-	/** Where the view was when it composed this frame: the active clip in `scene.clips` and the
-	 *  screen frame's time in its source file. Absent from an older `.node`. */
-	clipIndex?: number;
-	sourceTimeSec?: number;
-}
-
 /** What `checkShaderEffect` learns of an agent-written effect (`docs/shader-effects.md`, E.3). */
 export interface ShaderEffectCheck {
 	/** The error as the agent must read it (line, column, excerpt); absent when accepted. */
@@ -140,10 +122,10 @@ export interface ClipInput {
 	webcamOffsetSec: number;
 }
 
-/** Which backend the compositor will run on. `"cpu"` = WARP rasterisation + software
- *  decode/encode, used when no usable D3D11 GPU is present: correct output, but roughly
- *  8 fps preview with all effects and minutes-long exports. `"none"` = no D3D11 device at
- *  all, so the view will fail with its own, more specific message. */
+/** Which backend the compositor will run on. `"cpu"` = software rasterisation + software
+ *  decode/encode, used when no usable Vulkan GPU is present: correct output, but a slow
+ *  preview and minutes-long exports. `"none"` = no Vulkan adapter at all, not even a software
+ *  one, so the view will fail with its own, more specific message. */
 export type CompositorBackend = "hardware" | "cpu" | "none";
 
 /** Whether this machine can segment the camera, and if not, what is missing. Mirrored in
@@ -155,10 +137,10 @@ export interface CompositorViewAddon {
 	/** What this machine offers, asked without allocating a view — the export dialog
 	 *  needs the answer before any preview exists. Cached native-side. */
 	probeBackend(): CompositorBackend;
-	/** Checks an effect's WGSL: validation, literal loop bounds, the real compile for this machine's
-	 *  backend (FXC on Windows, Metal on macOS, SPIR-V on Linux), and the cost tier. `paramsJson`
+	/** Checks an effect's WGSL: validation, literal loop bounds, the real SPIR-V compile,
+	 *  and the cost tier. `paramsJson`
 	 *  is the declared parameters, `[{ "name": "strength", "type": "number" }, …]`. Runs on the
-	 *  libuv pool: a Metal compile takes 120 ms and more. Absent from older builds. `image`: the
+	 *  libuv pool: the compile is too slow for the main thread. Absent from older builds. `image`: the
 	 *  effect carries an image, so its code may call `image()`; a build older than effect images
 	 *  ignores it and answers that `image` is unknown. */
 	checkShaderEffect?(code: string, paramsJson: string, image?: boolean): Promise<ShaderEffectCheck>;
@@ -199,17 +181,6 @@ export interface CompositorViewAddon {
 	 *  still frame): `null` comes back WITHOUT cloning the buffer or crossing IPC.
 	 *  Pass `sinceGen = 0` to force delivery of the current frame. */
 	readFrame(id: number, sinceGen: number): NativeFramePacket | null;
-	/** Deliver this view's frames as shared GPU textures (`readSharedFrame`) rather than RAM
-	 *  pixels (`readFrame`). Returns `false` where that cannot work (not Windows, software
-	 *  backend): the view keeps reading back. Optional: an older `.node` predates it. */
-	setSharedFrames?(id: number, enabled: boolean): boolean;
-	/** The latest frame left in the view's shared texture ring, if newer than `sinceGen`.
-	 *  `null` too while the view reads back to RAM. Throws the render thread's fatal error,
-	 *  like `readFrame`. */
-	readSharedFrame?(id: number, sinceGen: number): NativeSharedFramePacket | null;
-	/** Chromium let go of frame `gen` in `slot`, in every process: the render thread may write
-	 *  that slot again. A no-op for a destroyed view. */
-	releaseSharedFrame?(id: number, slot: number, gen: number): void;
 	setParam(id: number, key: string, value: CompositorParamValue): void;
 	setPlaying(id: number, playing: boolean): void;
 	/** Seeks the view to source-media `seconds` for the active clip. */

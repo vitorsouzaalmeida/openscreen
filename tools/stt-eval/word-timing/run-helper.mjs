@@ -1,5 +1,5 @@
 // Runs whisper-stt-server over the corpus and saves its raw verbose_json.
-// Usage: node run-helper.mjs <tag> <whisper-stt-server.exe> [--cpu] [--condition clean|noisy|both]
+// Usage: node run-helper.mjs <tag> <whisper-stt-server> [--cpu] [--condition clean|noisy|both]
 //        [--language auto|fr|en] [--only <id substring>] [--env KEY=VAL]
 //   -> <data>/results/raw/<tag>/<clipId>.<condition>.json  (+ wallMs)
 // Clips already done are skipped, so an interrupted run resumes.
@@ -10,7 +10,7 @@ import { CLIPS, DATA, RESULTS, startHelper, transcribe } from "./lib.mjs";
 const [tag, exe, ...rest] = process.argv.slice(2);
 if (!tag || !exe)
 	throw new Error(
-		"usage: node run-helper.mjs <tag> <whisper-stt-server.exe> [--cpu] [--condition both] [--language auto] [--only <substr>] [--env K=V]",
+		"usage: node run-helper.mjs <tag> <whisper-stt-server> [--cpu] [--condition both] [--language auto] [--only <substr>] [--env K=V]",
 	);
 const flag = (name, dflt) => {
 	const i = rest.indexOf(name);

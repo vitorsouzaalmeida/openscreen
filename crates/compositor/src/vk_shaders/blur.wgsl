@@ -5,9 +5,9 @@
 // à demi-pas `hp` = 0.5 × 2.2 texels SOURCE. Soit un sigma d'environ 13 px en
 // 1080p, pour un coût constant de 3×5 + 3×8 = 39 taps.
 //
-// Les noyaux et la convention d'offset sont ceux de `shaders.hlsl`
-// (`ps_kawase_down` / `ps_kawase_up`) et de `shaders.metal`, à l'identique :
-// les trois backends doivent flouter pareil. Cf. HLSL `Compositor::blur_bg`.
+// Les noyaux et la convention d'offset sont ceux de `ps_kawase_down` /
+// `ps_kawase_up` de l'ancien shader D3D11 (`shaders.hlsl`, retiré avec les
+// backends Windows et macOS ; `git show 035f4fac:crates/compositor/src/shaders.hlsl`).
 //
 // Bindings : la passe de down lit d'une texture RGBA8 et écrit dans
 // une texture RGBA8 plus petite ; la passe d'up fait l'inverse. Toutes
@@ -101,9 +101,8 @@ fn fs_copy(i: VsOut) -> @location(0) vec4<f32> {
     return textureSample(tex, samp, i.uv);
 }
 
-// Port à l'identique de `ps_kawase_down` / `ps_kawase_up` (shaders.hlsl,
-// shaders.metal), pour la parité des trois backends. L'alpha échantillonné est
-// conservé, comme là-bas.
+// Port à l'identique de `ps_kawase_down` / `ps_kawase_up`. L'alpha échantillonné est
+// conservé.
 @fragment
 fn fs_kawase_down(i: VsOut) -> @location(0) vec4<f32> {
     let hp = layer.fx.xy * 0.5 * layer.fx.z;
@@ -116,8 +115,8 @@ fn fs_kawase_down(i: VsOut) -> @location(0) vec4<f32> {
     return s / 8.0;
 }
 
-// Poids 1,2,1,2,1,2,1,2 : somme 12 (cf. la cicatrice de shaders.metal, où des
-// prises verticales doublées rendaient l'image 1,59x trop claire).
+// Poids 1,2,1,2,1,2,1,2 : somme 12 (des prises verticales doublées rendraient
+// l'image 1,59x trop claire).
 @fragment
 fn fs_kawase_up(i: VsOut) -> @location(0) vec4<f32> {
     let hp = layer.fx.xy * 0.5 * layer.fx.z;

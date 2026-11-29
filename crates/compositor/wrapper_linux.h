@@ -1,8 +1,6 @@
-/* Linux ffmpeg wrapper for bindgen (PR #183).
+/* ffmpeg wrapper for bindgen.
  *
- * Software/VAAPI decode+encode only: no D3D11VA (Windows) nor VideoToolbox
- * (macOS) hwcontext headers, which pull platform-specific system headers
- * (d3d11.h / CoreVideo) that don't exist on Linux.
+ * Software/VAAPI decode+encode only.
  *
  * hwcontext_drm.h IS included: the export path needs AVDRMFrameDescriptor to
  * describe an exported dmabuf to av_hwframe_map, and that header pulls nothing

@@ -1,91 +1,66 @@
 # Native cursor diagnostics
 
-These diagnostics inspect native cursor capture without requiring a complete record, edit, and export cycle. They produce cursor sidecars, JSON reports, and preview artifacts for checking samples, assets, hotspots, interaction events, and platform fallback behavior. The [cursor pipeline](../architecture/cursor.md) describes how the recorded data is rendered; this document focuses on the tools.
+These diagnostics inspect native cursor capture without requiring a complete record, edit, and export cycle. They run the capture helper by hand and read the cursor sidecar a take leaves, for checking samples, assets, hotspots and interaction events. The [cursor pipeline](../architecture/cursor.md) describes how the recorded data is rendered; this document focuses on the tools.
 
-## Windows sampler diagnostic
+## Running the helper by hand
 
-Build the Windows native helper when needed:
-
-```powershell
-npm run build:native:win
-```
-
-Run the cursor sampler diagnostic on a Windows machine:
-
-```powershell
-npm run test:cursor-native:win
-```
-
-The script starts a `GetCursorInfo` sampler, moves the pointer with `SetCursorPos`, captures cursor handles, hotspots, assets, and standard `IDC_*` types, then writes normalized recording data and preview videos. It prints the output directory, which contains:
-
-- `report.json`: sample and asset counts, cursor handles, and generated artifact paths
-- `cursor-recording-data.json`: sidecar-compatible cursor data
-- `preview.webm`: abstract path, asset, and hotspot preview
-- `real-capture-preview.webm`: desktop screenshot background with the reconstructed cursor
-- `assets/*.png`: raw Windows cursor bitmaps
-
-Optional settings include:
-
-```powershell
-$env:CURSOR_TEST_DURATION_MS = "3000"
-$env:CURSOR_TEST_SAMPLE_INTERVAL_MS = "16"
-$env:CURSOR_TEST_SCREEN_FRAME_INTERVAL_MS = "80"
-$env:CURSOR_TEST_OUTPUT_DIR = "C:\temp\openscreen-cursor-test"
-npm run test:cursor-native:win
-```
-
-To inspect the real editor preview using the generated sidecar, run:
-
-```powershell
-npm run capture:openscreen-preview
-```
-
-Set `CURSOR_RECORDING_DATA_PATH` to select a particular sidecar. `capture-openscreen-preview.mjs` also accepts `OPENSCREEN_PREVIEW_SKIP_BUILD`, `OPENSCREEN_PREVIEW_FRAME_COUNT`, `OPENSCREEN_PREVIEW_FPS`, and `OPENSCREEN_PREVIEW_OUTPUT_DIR`.
-
-## macOS cursor helper
-
-Build the ScreenCaptureKit and cursor helpers:
+Build the capture helper when needed:
 
 ```bash
-npm run build:native:mac
+npm run build:native:linux
 ```
 
-The build copies development binaries to `electron/native/screencapturekit/build/` and packaged binaries to `electron/native/bin/darwin-arm64/` or `electron/native/bin/darwin-x64/`. It requires Xcode.
+The build writes `electron/native/bin/linux-x64/openscreen-pipewire-helper` (or `linux-arm64`) and ends by running the non-interactive probe below.
 
-Run the cursor helper directly after building it:
+Run it on a desktop session. **This raises the portal's source picker and streams until you stop it:**
 
 ```bash
-BIN=electron/native/screencapturekit/build/openscreen-macos-cursor-helper
-("$BIN" '{"sampleIntervalMs":100}' & PID=$!; sleep 2; kill $PID) | head -20
+OPENSCREEN_PIPEWIRE_DEBUG=1 electron/native/bin/linux-x64/openscreen-pipewire-helper '{"sampleIntervalMs":100}'
 ```
 
-The first JSON line should have `type: "ready"`, together with `mouseTapReady` and `accessibilityTrusted`. Subsequent `type: "sample"` lines contain an `assetId`, position and interaction fields; the first occurrence of an asset also contains its PNG data, dimensions, scale factor, and hotspot. `accessibilityTrusted: false` is a valid development fallback: bitmap capture continues, but text and pointer affordance detection is unavailable.
+Pick a monitor in the dialog and move the mouse: `cursor-sample` lines with real coordinates should stream out. Type `stop` and press Enter, or Ctrl-D, to end it.
+
+The helper prints newline-delimited JSON events on stdout: `ready`, `stream-started`, `cursor-sample`, `warning`, `error` and `debug`, each carrying `"schemaVersion": 1`. `ready` is emitted before the picker is raised, and `stream-started` marks the point where samples begin.
+
+`OPENSCREEN_PIPEWIRE_DEBUG=1` additionally reports stream state transitions, the negotiated SPA buffer data type, the full list of metadata blocks that survived negotiation, and whether `SPA_META_Cursor` carries a sprite bitmap. Every line carries `timestampMs`, so a log shows how long the stream actually lived.
+
+To exercise everything except the picker (dlopen, D-Bus, and the portal's cursor-mode check), run the probe:
+
+```bash
+electron/native/bin/linux-x64/openscreen-pipewire-helper '{"probeOnly":true}'
+```
 
 To run the app with a specific helper binary:
 
 ```bash
-export OPENSCREEN_MAC_CURSOR_HELPER_EXE=/path/to/openscreen-macos-cursor-helper
+export OPENSCREEN_LINUX_CURSOR_HELPER_EXE=/path/to/openscreen-pipewire-helper
 npm run dev
 ```
 
-macOS recording requires Screen Recording permission, except on macOS 15.2+ where sources are picked in Apple's system picker, which needs none. Accessibility permission is optional and enables text and pointer affordance detection. After changing either permission, fully quit and relaunch the development app so the process observes the new state. The app's permissions window (tray → *Permissions…*) shows both and opens the matching System Settings pane.
+## Clicks
 
-## Reading the JSON report
+Wayland has no portal for mouse buttons, so the helper reads left-button presses from evdev (`/dev/input/event*`). A user with neither a udev `uaccess` rule for pointer devices nor membership in the `input` group has no readable device, and every sample's `interactionType` stays `"move"`. When a device is readable, the sample that coincides with a press is tagged `"click"`. `OPENSCREEN_DISABLE_CLICK_CAPTURE=1` turns the reading off entirely. On a direct X11 take the buttons come from XInput2 and need no access to `/dev/input`.
 
-The generated cursor sidecar is stored beside the video as `<videoPath>.cursor.json`. A healthy native sidecar has `version: 2`, `provider: "native"`, a non-empty `assets` array, and `samples` with increasing `timeMs` values and normalized `cx`/`cy` positions. Native samples may reference an asset by `assetId`; the full bitmap is emitted once per unique asset. Click samples carry the interaction marker used by click-bounce rendering.
+To inspect the click-bounce timing a sidecar's clicks produce, without opening the editor:
 
-A position-only recording can legitimately report `provider: "none"` with an empty `assets` array. That means the native helper is unavailable or did not reach its ready state; telemetry still supplies cursor position.
+```bash
+npm run inspect:cursor-click-bounce -- <video-or-cursor-json-path>
+```
+
+## Reading the sidecar
+
+The cursor sidecar is stored beside the video as `<videoPath>.cursor.json`. A healthy native sidecar has `version: 2`, `provider: "native"`, a non-empty `assets` array, and `samples` with increasing `timeMs` values and normalized `cx`/`cy` positions. Native samples may reference an asset by `assetId`; the full bitmap is emitted once per unique asset. Click samples carry the interaction marker used by click-bounce rendering.
+
+A position-only recording can legitimately report `provider: "none"` with an empty `assets` array. That means the helper delivered no cursor bitmap, or was unavailable; telemetry still supplies cursor position.
 
 ## What a healthy recording looks like
 
-A report should show non-zero sample and asset counts, and its artifact paths should point to files that exist in the printed output directory. In the preview videos, the cursor should remain attached to its hotspot while moving, switch assets when the system cursor changes, and remain within the captured surface when clipping is enabled. On macOS Retina displays, the reported scale factor should be reflected in the dimensions and hotspot used by the renderer.
+A sidecar should show non-zero sample and asset counts. In the preview, the cursor should remain attached to its hotspot while moving, switch assets when the system cursor changes, and remain within the captured surface when clipping is enabled.
 
 For a full-path check, record a short clip, open it in the editor, and export it. Compare the preview and export around rapid cursor movement and clicks: both should use the same telemetry timing and cursor position, with click interaction visible when native click samples are present.
 
 ## Known limitations
 
-- macOS single-window capture can report a cursor offset relative to the captured surface; this is a known alignment issue.
-- macOS Accessibility permission may be reported unreliably by unsigned development builds. Treat the helper's `accessibilityTrusted` field in its `ready` message as authoritative.
-- Some app-defined CoreGraphics/CGS cursors are not exposed through `NSCursor.currentSystem`.
-- The Windows native cursor click-bounce path is not reliably visible in packaged-app manual testing; synthetic diagnostic metadata alone does not validate the complete record-to-export path.
-- Intel Macs may need a local `npm run build:native:mac` build when a packaged helper is not available for `darwin-x64`.
+- A window take in which the pointer never enters the window has no cursor data, and writes no sidecar: the compositor attaches the cursor to a window stream only while the window has the pointer. See [recording.md, Known gaps](../architecture/recording.md#known-gaps).
+- Without read access to a pointer device, a Wayland take records no clicks: every sample is a move.
+- A `no-cursor-metadata` warning means the stream negotiated without the cursor metadata block, so no cursor arrives in it.

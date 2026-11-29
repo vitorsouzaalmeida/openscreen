@@ -644,7 +644,7 @@ describe("an effect's code is checked off the main thread, before the executor r
 		code,
 		params: [LEVEL],
 	});
-	// The compositor's check takes a while (a Metal compile is 120 ms and more): a promise that
+	// The compositor's check takes a while (the real shader compile is slow): a promise that
 	// settles later, refusing `nope` and pricing the rest at 20 reads.
 	const slowChecker = (asked: Array<{ code: string; params: unknown }>) => ({
 		checkShaderEffect: async (

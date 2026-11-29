@@ -1,5 +1,5 @@
-// Per-region copy/paste clipboard. Backed by module-level state so Cmd+C in
-// one component can be picked up by Cmd+V in another. Mirrors the legacy
+// Per-region copy/paste clipboard. Backed by module-level state so Ctrl+C in
+// one component can be picked up by Ctrl+V in another. Mirrors the legacy
 // regionClipboard pattern but keeps it focused on zoom/annotation/speed
 // regions (skip is stored in the timeline directly, so it doesn't go through
 // this path).

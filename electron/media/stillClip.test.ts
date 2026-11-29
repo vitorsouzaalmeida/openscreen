@@ -12,7 +12,6 @@ import {
 	probeImageSize,
 	stillClipArgs,
 	stillClipPath,
-	stillEncoderArgs,
 	stillFrameSize,
 } from "./stillClip";
 
@@ -21,8 +20,6 @@ const SPEC = {
 	holdSec: 5,
 	width: 801,
 	height: 601,
-	platform: "win32" as const,
-	arch: "x64",
 };
 
 describe("stillClipArgs", () => {
@@ -71,9 +68,9 @@ describe("stillClipArgs", () => {
 		expect(args.at(-1)).toBe("C:/rec/stills/logo.still.mp4");
 	});
 
-	it("uses the encoder each platform's bundled ffmpeg has", () => {
-		// BtbN's LGPL builds (Windows, Linux) carry openh264; the macOS build has VideoToolbox only.
-		expect(stillEncoderArgs("win32", "x64")).toEqual([
+	it("uses the encoder the bundled ffmpeg has", () => {
+		// BtbN's LGPL build carries openh264, and no libx264.
+		expect(args.slice(args.indexOf("-c:v"), args.indexOf("-c:v") + 6)).toEqual([
 			"-c:v",
 			"libopenh264",
 			"-qmin",
@@ -81,18 +78,6 @@ describe("stillClipArgs", () => {
 			"-qmax",
 			"22",
 		]);
-		expect(stillEncoderArgs("linux", "arm64")).toContain("libopenh264");
-		expect(stillEncoderArgs("darwin", "arm64")).toEqual([
-			"-c:v",
-			"h264_videotoolbox",
-			"-q:v",
-			"75",
-		]);
-		// Constant quality is Apple Silicon only.
-		expect(stillEncoderArgs("darwin", "x64")).toEqual(["-c:v", "h264_videotoolbox", "-b:v", "20M"]);
-		expect(stillClipArgs({ ...SPEC, platform: "darwin", arch: "arm64" }, "o.mp4")).toContain(
-			"h264_videotoolbox",
-		);
 	});
 });
 
@@ -262,7 +247,7 @@ describe.skipIf(!ffmpeg)("ensureStillClip with the bundled ffmpeg", () => {
 		expect(listing((await ensureStillClip(jpeg, 0.5, recordings)).path)).toContain(
 			"Duration: 00:00:00.50",
 		);
-		// The macOS build has a WebP decoder but no encoder to make the fixture with.
+		// An ffmpeg build can have a WebP decoder but no encoder to make the fixture with.
 		const webp = make("card.webp", "testsrc2=s=640x360");
 		if (!webp) return ctx.skip();
 		expect((await ensureStillClip(webp, 2, recordings)).width).toBe(640);

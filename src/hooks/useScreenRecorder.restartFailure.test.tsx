@@ -43,20 +43,15 @@ const SOURCE = { id: "screen:0:0", name: "Screen 1", display_id: "1", thumbnail:
 
 let api: Record<string, ReturnType<typeof vi.fn>>;
 
-/** The platform is pinned through `getPlatform`, which is what the hook branches on. */
-function stubElectronAPI(platform: "win32" | "linux") {
+function stubElectronAPI() {
 	api = {
 		getRecordingPrefs: vi.fn(async () => null),
-		getPlatform: vi.fn(() => platform),
 		getSelectedSource: vi.fn(async () => SOURCE),
 		showCountdownOverlay: vi.fn(async () => true),
 		setCountdownOverlayValue: vi.fn(async () => true),
 		hideCountdownOverlay: vi.fn(async () => true),
 		setRecordingState: vi.fn(async () => ({ success: true })),
 		discardCursorTelemetry: vi.fn(),
-		isNativeWindowsCaptureAvailable: vi.fn(async () => ({ success: true, available: true })),
-		startNativeWindowsRecording: vi.fn(async () => ({ success: true, recordingId: 7 })),
-		stopNativeWindowsRecording: vi.fn(async () => ({ success: true, discarded: true })),
 		isNativeLinuxCaptureAvailable: vi.fn(async () => ({ success: true, available: true })),
 		prepareNativeLinuxRecording: vi.fn(async () => ({ success: false })),
 		cancelNativeLinuxPrepare: vi.fn(async () => ({ success: true })),
@@ -66,9 +61,9 @@ function stubElectronAPI(platform: "win32" | "linux") {
 	window.electronAPI = api as unknown as ElectronAPI;
 }
 
-/** A Linux machine without the PipeWire helper: the browser pipeline records. */
+/** A machine without the capture helper: the browser pipeline records. */
 function stubBrowserCapture() {
-	stubElectronAPI("linux");
+	stubElectronAPI();
 	api.isNativeLinuxCaptureAvailable.mockResolvedValue({
 		success: true,
 		available: false,
@@ -86,7 +81,7 @@ function stubBrowserCapture() {
 	}));
 	Object.defineProperty(navigator, "mediaDevices", {
 		configurable: true,
-		value: { getUserMedia, getDisplayMedia: getUserMedia },
+		value: { getUserMedia },
 	});
 	vi.stubGlobal(
 		"MediaStream",
@@ -147,17 +142,11 @@ afterEach(() => {
 // Restart discards the take before the next one is asked for. When that one does not
 // start, the take is gone and the user has to be told (#995).
 describe("browser take start reservation", () => {
-	it("does not construct a recorder when the main process refuses a queued Windows take", async () => {
+	it("does not construct a recorder when the main process refuses the take", async () => {
 		const capture = stubBrowserCapture();
-		api.getPlatform.mockReturnValue("win32");
-		api.isNativeWindowsCaptureAvailable.mockResolvedValue({
-			success: true,
-			available: false,
-			reason: "missing-helper",
-		});
 		api.setRecordingState.mockResolvedValue({
 			success: false,
-			error: "A Windows update is pending",
+			error: "An update is being installed",
 		});
 		const view = renderHook(() => useScreenRecorder());
 		await settle();
@@ -166,7 +155,7 @@ describe("browser take start reservation", () => {
 		});
 		expect(view.result.current.recording).toBe(false);
 		expect(createRecorderHandle).not.toHaveBeenCalled();
-		expect(toast.error).toHaveBeenCalledWith("A Windows update is pending");
+		expect(toast.error).toHaveBeenCalledWith("An update is being installed");
 		const stream = await capture.mock.results[0].value;
 		expect(stream.getTracks()[0].stop).toHaveBeenCalled();
 	});
@@ -231,36 +220,8 @@ describe("browser take start reservation", () => {
 });
 
 describe("useScreenRecorder Restart that does not start a new take", () => {
-	it("says the take was discarded on native Windows", async () => {
-		stubElectronAPI("win32");
-		const view = renderHook(() => useScreenRecorder());
-		await startTake(view);
-
-		api.startNativeWindowsRecording.mockResolvedValue({
-			success: false,
-			error: "Timed out waiting for native Windows capture to start",
-		});
-		await restart(view);
-
-		expect(api.stopNativeWindowsRecording).toHaveBeenCalledWith(true);
-		expect(api.startNativeWindowsRecording).toHaveBeenCalledTimes(2);
-		expect(view.result.current.recording).toBe(false);
-		expect(toast.error).toHaveBeenCalledWith("recording.restartFailed");
-	});
-
-	it("says nothing more on native Windows when the new take starts", async () => {
-		stubElectronAPI("win32");
-		const view = renderHook(() => useScreenRecorder());
-		await startTake(view);
-
-		await restart(view);
-
-		expect(view.result.current.recording).toBe(true);
-		expect(toast.error).not.toHaveBeenCalledWith("recording.restartFailed");
-	});
-
-	it("says the take was discarded on native Linux when the portal picker is dismissed", async () => {
-		stubElectronAPI("linux");
+	it("says the take was discarded on the native path when the portal picker is dismissed", async () => {
+		stubElectronAPI();
 		const view = renderHook(() => useScreenRecorder());
 		await startTake(view);
 
@@ -276,8 +237,8 @@ describe("useScreenRecorder Restart that does not start a new take", () => {
 		expect(toast.error).toHaveBeenCalledWith("recording.restartFailed");
 	});
 
-	it("says nothing more on native Linux when the new take starts", async () => {
-		stubElectronAPI("linux");
+	it("says nothing more on the native path when the new take starts", async () => {
+		stubElectronAPI();
 		const view = renderHook(() => useScreenRecorder());
 		await startTake(view);
 
@@ -314,83 +275,7 @@ describe("useScreenRecorder Restart that does not start a new take", () => {
 	});
 });
 
-function stubWindowsCamera() {
-	stubElectronAPI("win32");
-	api.getRecordingPrefs.mockResolvedValue({
-		camEnabled: true,
-		camQuality: "1080p",
-		micEnabled: false,
-		systemAudioEnabled: false,
-		cursorCaptureMode: "editable-overlay",
-	});
-	const track = { stop: vi.fn(), onended: null, getSettings: () => ({ deviceId: "camera-1" }) };
-	const getUserMedia = vi.fn(async () => ({
-		getTracks: () => [track],
-		getVideoTracks: () => [track],
-	}));
-	Object.defineProperty(navigator, "mediaDevices", {
-		configurable: true,
-		value: { getUserMedia },
-	});
-	return { getUserMedia, track };
-}
-
-describe("Windows camera handoff back to the idle preview", () => {
-	it("waits for Cancel to release the helper before reacquiring the enabled camera", async () => {
-		const { getUserMedia, track } = stubWindowsCamera();
-		const view = renderHook(() => useScreenRecorder());
-		await startTake(view);
-		expect(track.stop).toHaveBeenCalled();
-		expect(view.result.current.webcamPreviewStream).toBeNull();
-		const calls = getUserMedia.mock.calls.length;
-		let finishStop: ((result: { success: boolean; discarded: boolean }) => void) | undefined;
-		api.stopNativeWindowsRecording.mockImplementationOnce(
-			() =>
-				new Promise((resolve) => {
-					finishStop = resolve;
-				}),
-		);
-		await act(async () => view.result.current.cancelRecording());
-		expect(getUserMedia).toHaveBeenCalledTimes(calls);
-		await act(async () => finishStop?.({ success: true, discarded: true }));
-		await settle();
-		expect(view.result.current.recording).toBe(false);
-		expect(view.result.current.webcamEnabled).toBe(true);
-		expect(view.result.current.webcamPreviewStream).not.toBeNull();
-		expect(getUserMedia).toHaveBeenCalledTimes(calls + 1);
-	});
-
-	it("reacquires the enabled camera when the native start fails", async () => {
-		const { getUserMedia, track } = stubWindowsCamera();
-		api.startNativeWindowsRecording.mockResolvedValueOnce({ success: false, error: "no helper" });
-		const view = renderHook(() => useScreenRecorder());
-		await settle();
-		const calls = getUserMedia.mock.calls.length;
-		await act(async () => {
-			view.result.current.toggleRecording();
-		});
-		await settle(3_500);
-		expect(view.result.current.recording).toBe(false);
-		expect(track.stop).toHaveBeenCalled();
-		expect(view.result.current.webcamEnabled).toBe(true);
-		expect(view.result.current.webcamPreviewStream).not.toBeNull();
-		expect(getUserMedia).toHaveBeenCalledTimes(calls + 1);
-	});
-
-	it("does not open a competing renderer camera on Restart", async () => {
-		const { getUserMedia } = stubWindowsCamera();
-		const view = renderHook(() => useScreenRecorder());
-		await startTake(view);
-		const calls = getUserMedia.mock.calls.length;
-		await restart(view);
-		expect(view.result.current.recording).toBe(true);
-		expect(api.startNativeWindowsRecording).toHaveBeenCalledTimes(2);
-		expect(getUserMedia).toHaveBeenCalledTimes(calls);
-		expect(view.result.current.webcamPreviewStream).toBeNull();
-	});
-});
-
-describe("Linux fallback preview suspension", () => {
+describe("fallback preview suspension", () => {
 	it("restores availability when capture resolves after its countdown was cancelled", async () => {
 		const getUserMedia = stubBrowserCapture();
 		api.prepareCameraPreviewCapture = vi.fn(async () => 17);

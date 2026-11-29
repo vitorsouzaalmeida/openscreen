@@ -292,7 +292,7 @@ describe("what `openscreen mcp` tells its client", () => {
 		expect(restore).toContain("one undo step");
 	});
 
-	it("answers in its own terms when no app answers: no editor, no Ctrl/Cmd+Z, its own lifetime", async () => {
+	it("answers in its own terms when no app answers: no editor, no Ctrl+Z, its own lifetime", async () => {
 		const noProject = await call("getCurrentDocument");
 		expect(textOf(noProject)).toContain("OpenScreen is not running");
 		expect(textOf(noProject)).not.toContain("No project is open");

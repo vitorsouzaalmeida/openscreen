@@ -1,5 +1,11 @@
+// « HLSL » et « MSL », dans ce fichier, designent `shaders.hlsl` (D3D11) et `shaders.metal`
+// (Metal) : les shaders des backends Windows et macOS, dont celui-ci est le port et qui ont
+// ete retires avec eux. Plusieurs commentaires y renvoient pour le detail (« cf. HLSL »,
+// « dont les commentaires font foi ») ; ils se lisent dans l'historique git :
+//   git show 035f4fac:crates/compositor/src/shaders.hlsl
+//
 // Tranche verticale WP3 — port 1:1 des modes 0 (vidéo NV12) et 1 (couleur pleine)
-// du `ps_main` HLSL (`crates/compositor/src/shaders.hlsl`). Le mode 2 (ombre
+// du `ps_main` HLSL. Le mode 2 (ombre
 // portée) partage la même SDF et le même feather que les autres modes, donc on
 // l'inclut aussi pour parité.
 //

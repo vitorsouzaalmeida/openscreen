@@ -48,11 +48,11 @@ describe("hideCountdownOverlay", () => {
 		vi.restoreAllMocks();
 	});
 
-	describe("on Linux, where only ordering keeps the overlay out of the capture", () => {
+	describe("where only ordering keeps the overlay out of the capture", () => {
 		it("clears the digit and hides only once the renderer has painted the cleared frame", async () => {
 			const { overlay, calls, cleared } = fakeOverlay();
 			let done = false;
-			const hiding = hideCountdownOverlay(overlay, 7, { platform: "linux" }).then(() => {
+			const hiding = hideCountdownOverlay(overlay, 7).then(() => {
 				done = true;
 			});
 
@@ -75,14 +75,14 @@ describe("hideCountdownOverlay", () => {
 				overlay.webContents.ipc.emit(COUNTDOWN_OVERLAY_CLEARED_CHANNEL, {}, runId);
 			});
 
-			await hideCountdownOverlay(overlay, 3, { platform: "linux" });
+			await hideCountdownOverlay(overlay, 3);
 
 			expect(calls).toEqual(["send countdown-overlay-value null 3", "hide"]);
 		});
 
 		it("ignores a cleared report from another countdown run", async () => {
 			const { overlay, cleared } = fakeOverlay();
-			const hiding = hideCountdownOverlay(overlay, 8, { platform: "linux" });
+			const hiding = hideCountdownOverlay(overlay, 8);
 
 			cleared(7);
 			await settle();
@@ -95,7 +95,7 @@ describe("hideCountdownOverlay", () => {
 
 		it("hides anyway when the renderer never reports, so the take still starts", async () => {
 			const { overlay } = fakeOverlay();
-			const hiding = hideCountdownOverlay(overlay, 1, { platform: "linux" });
+			const hiding = hideCountdownOverlay(overlay, 1);
 
 			await vi.advanceTimersByTimeAsync(COUNTDOWN_OVERLAY_CLEAR_TIMEOUT_MS - 1);
 			expect(overlay.hide).not.toHaveBeenCalled();
@@ -109,10 +109,7 @@ describe("hideCountdownOverlay", () => {
 		it("leaves the overlay up when a newer countdown showed it during the wait", async () => {
 			const { overlay, cleared } = fakeOverlay();
 			let superseded = false;
-			const hiding = hideCountdownOverlay(overlay, 4, {
-				platform: "linux",
-				isSuperseded: () => superseded,
-			});
+			const hiding = hideCountdownOverlay(overlay, 4, { isSuperseded: () => superseded });
 
 			superseded = true;
 			cleared(4);
@@ -123,7 +120,7 @@ describe("hideCountdownOverlay", () => {
 
 		it("does not touch a window destroyed during the wait", async () => {
 			const { overlay, cleared, destroy } = fakeOverlay();
-			const hiding = hideCountdownOverlay(overlay, 5, { platform: "linux" });
+			const hiding = hideCountdownOverlay(overlay, 5);
 
 			destroy();
 			cleared(5);
@@ -135,23 +132,10 @@ describe("hideCountdownOverlay", () => {
 		it("hides at once when the overlay is not on screen, since nothing is left to paint", async () => {
 			const { overlay, calls } = fakeOverlay({ visible: false });
 
-			await hideCountdownOverlay(overlay, 2, { platform: "linux" });
+			await hideCountdownOverlay(overlay, 2);
 
 			expect(calls).toEqual(["send countdown-overlay-value null 2", "hide"]);
 			expect(overlay.webContents.ipc.listenerCount(COUNTDOWN_OVERLAY_CLEARED_CHANNEL)).toBe(0);
 		});
-	});
-
-	it.each([
-		"win32",
-		"darwin",
-	] as const)("keeps the immediate, synchronous hide on %s", (platform) => {
-		const { overlay, calls } = fakeOverlay();
-
-		// Not awaited: the hide must already have happened synchronously.
-		void hideCountdownOverlay(overlay, 6, { platform });
-
-		expect(calls).toEqual(["send countdown-overlay-value null 6", "hide"]);
-		expect(overlay.webContents.ipc.listenerCount(COUNTDOWN_OVERLAY_CLEARED_CHANNEL)).toBe(0);
 	});
 });

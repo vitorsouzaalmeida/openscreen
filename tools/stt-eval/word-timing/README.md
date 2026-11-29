@@ -6,8 +6,7 @@ transcript editor would leave audible or clip. Method, baseline and plan:
 issue #948. How the app times words:
 [transcription-and-captions.md § Word-level alignment](../../../technical-documentation/architecture/transcription-and-captions.md).
 
-Node 22+, no dependencies. The corpus is synthesized with Windows speech
-synthesis, so generating it needs Windows; scoring runs anywhere.
+Node 22+, no dependencies.
 
 ## Data
 
@@ -18,22 +17,20 @@ wherever `OSC_WORD_TIMING_DATA` points:
 - `corpus-manifest.json`
 - `results/raw/<tag>/`: the helper's raw responses; `results/<name>.{txt,json}`: scores
 
-## Generate the corpus (Windows, once, about 5 min)
+## Corpus
 
-```sh
-node make-corpus.mjs     # 48 TTS clips + a noisy copy of each + reference times
-node validate-ref.mjs    # checks the reference against the audio's energy
-```
+The synthetic TTS corpus the harness was first calibrated on (48 clips, clean and
+noisy) came from Windows speech synthesis, and its generator went with Windows
+support. A copy made back then still scores: put it under `data/`. Otherwise build
+the LibriSpeech corpus below.
 
-- Voices: OneCore Hortense, Paul and Julie (French), SAPI Zira (English).
-  Scripts are in `corpus-texts.mjs`, synthesis in `tts.ps1`.
-- ffmpeg: `electron/native/bin/win32-x64/ffmpeg.exe`, or set `FFMPEG`.
+ffmpeg: `electron/native/bin/linux-<arch>/ffmpeg`, or set `FFMPEG`.
 
 ## Run and score
 
 ```sh
-node run-helper.mjs <tag> <path/to/whisper-stt-server.exe> [--cpu]
-node run-align.mjs <tag> <tag>-ctc <path/to/whisper-stt-server.exe> \
+node run-helper.mjs <tag> <path/to/whisper-stt-server> [--cpu]
+node run-align.mjs <tag> <tag>-ctc <path/to/whisper-stt-server> \
   --model en=<w2v-en-base-q8_0.gguf> --model fr=<w2v-fr-large-q8_0.gguf> [--cpu]
 node evaluate.mjs <tag>-ctc [--snap <post-pass.ts>] [--ctc <ctcAlign.ts>] [--out <name>]
 node summarize.mjs "Before=<baseline>" "After=<name>"
@@ -41,7 +38,7 @@ node summarize.mjs "Before=<baseline>" "After=<name>"
 
 - `run-helper.mjs` starts its own helper on a port in 20500-20599 (or the
   100 ports from `OSC_WORD_TIMING_PORT`, to run beside another agent) with the
-  app's models (`%APPDATA%/openscreen/stt-models/whisper-ggml`: `ggml-small-q8_0.bin`
+  app's models (`~/.config/openscreen/stt-models/whisper-ggml`: `ggml-small-q8_0.bin`
   and `ggml-silero-v6.2.0.bin`), sends every clip like the app does, and stops
   it. Vulkan takes about 2 min for the 55 min of audio, CPU about 17.
 - `evaluate.mjs` parses the responses as `whisperServer.ts` does and runs the
@@ -69,15 +66,15 @@ Montreal Forced Aligner reference is itself 10 to 20 ms from a human's):
 # from https://zenodo.org/records/2619474 (both CC-BY-4.0, dev-time only)
 export OSC_WORD_TIMING_DATA=<another data dir>
 node make-librispeech.mjs <LibriSpeech/test-clean> <alignments/test-clean>   # 2 clips x 40 speakers, ~46 min
-node run-helper.mjs ls <exe> --condition clean
-node run-align.mjs ls ls-ctc <exe> --model en=<w2v-en-base-q8_0.gguf>
+node run-helper.mjs ls <whisper-stt-server> --condition clean
+node run-align.mjs ls ls-ctc <whisper-stt-server> --model en=<w2v-en-base-q8_0.gguf>
 node evaluate.mjs ls-ctc
 ```
 
 **A take of your own**, with no ground truth:
 
 ```sh
-node real-check.mjs <whisper-stt-server.exe> take.wav [--align <aligner.gguf>]   # 16 kHz mono s16
+node real-check.mjs <whisper-stt-server> take.wav [--align <aligner.gguf>]   # 16 kHz mono s16
 ```
 
 It prints how far each word's first-token time lies after its start, and where

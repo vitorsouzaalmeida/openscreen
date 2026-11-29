@@ -17,8 +17,3 @@
 # médias de fixture (provenance dans fixture/fixture.json, qui est suivi)
 fixture/*.mp4
 fixture/*.cursor.json
-
-# artefacts des spikes S0
-/spikes/*.exe
-/spikes/*.obj
-/spikes/*.log

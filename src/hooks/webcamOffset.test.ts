@@ -3,7 +3,7 @@ import { cameraTrackSchema } from "@/lib/ai-edition/schema";
 import type { RecorderHandle } from "./recorderHandle";
 import { webcamOffsetMsFrom } from "./useScreenRecorder";
 
-// The offset the native macOS/Linux paths measure lands in `cameraTrack.offsetMs`,
+// The offset the native path measures lands in `cameraTrack.offsetMs`,
 // which the document schema declares as an integer. Both ends are checked here,
 // because the failure was invisible in between: an unrounded offset made
 // `parseDocument` throw inside the camera auto-link, the throw was caught as a

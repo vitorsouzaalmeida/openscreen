@@ -16,7 +16,6 @@ import {
 	FIXED_SHORTCUTS,
 	findConflict,
 	formatBinding,
-	formatFixedShortcut,
 	SHORTCUT_ACTIONS,
 	type ShortcutAction,
 	type ShortcutBinding,
@@ -29,7 +28,6 @@ const MODIFIER_KEYS = new Set(["Control", "Shift", "Alt", "Meta"]);
 export function ShortcutsConfigDialog() {
 	const {
 		shortcuts,
-		isMac,
 		isConfigOpen,
 		openConfig,
 		closeConfig,
@@ -73,7 +71,7 @@ export function ShortcutsConfigDialog() {
 
 			const binding: ShortcutBinding = {
 				key: e.key.toLowerCase(),
-				...(e.ctrlKey || e.metaKey ? { ctrl: true } : {}),
+				...(e.ctrlKey ? { ctrl: true } : {}),
 				...(e.shiftKey ? { shift: true } : {}),
 				...(e.altKey ? { alt: true } : {}),
 			};
@@ -177,7 +175,7 @@ export function ShortcutsConfigDialog() {
 															: "bg-[var(--surface-2)] border-[var(--border)] text-[var(--fg-2)] hover:border-[var(--brand)] hover:text-[var(--brand)] cursor-pointer",
 												].join(" ")}
 											>
-												{isCapturing ? t("pressKey") : formatBinding(draft[action], isMac)}
+												{isCapturing ? t("pressKey") : formatBinding(draft[action])}
 											</button>
 										</div>
 										{hasConflict && conflict?.conflictWith.type === "configurable" && (
@@ -225,7 +223,7 @@ export function ShortcutsConfigDialog() {
 									{t(`fixedActions.${shortcut.i18nKey}`, { defaultValue: shortcut.label })}
 								</span>
 								<kbd className="px-2 py-1.5 bg-[var(--surface-2)] border border-[var(--border)] rounded-[8px] text-xs font-mono text-[var(--muted)] min-w-[90px] text-center">
-									{formatFixedShortcut(shortcut, isMac)}
+									{shortcut.display}
 								</kbd>
 							</div>
 						))}

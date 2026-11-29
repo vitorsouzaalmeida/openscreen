@@ -8,12 +8,12 @@
 //!
 //! `scope()` lit un `OnceLock<bool>` et, si la sonde est éteinte, ne prend AUCUNE horloge :
 //! le `Scope` rendu porte `None` et son `Drop` ne fait rien. Allumée, elle coûte deux
-//! `Instant::now()` (un `mach_absolute_time` chacun, ~20 ns sur Apple Silicon) et un
+//! `Instant::now()` et un
 //! `fetch_add` relaxé par étage et par frame.
 //!
 //! # Ce que les nombres veulent dire, et ne veulent pas dire
 //!
-//! Les étages sont mesurés là où le CPU les appelle, pas là où le GPU les exécute. Metal
+//! Les étages sont mesurés là où le CPU les appelle, pas là où le GPU les exécute. Le GPU
 //! est asynchrone : `compose_frame` ne fait que soumettre, et l'attente de TOUT le travail
 //! GPU de la frame tombe dans `gpu_wait`. Lire `compose` comme « le coût de la composition »
 //! est donc faux — c'est le coût de la CONSTRUIRE, pas de la rendre.

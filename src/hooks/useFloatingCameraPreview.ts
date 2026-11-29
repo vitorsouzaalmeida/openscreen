@@ -1,13 +1,7 @@
 import { useEffect, useState } from "react";
-import { getPlatform } from "../utils/platformUtils";
 
 /** A small self-view from the recorder's stream; never acquires or stops the camera. */
-export function useFloatingCameraPreview(
-	stream: MediaStream | null,
-	enabled: boolean,
-	nativeCameraActive = false,
-) {
-	const supported = ["darwin", "win32", "linux"].includes(getPlatform());
+export function useFloatingCameraPreview(stream: MediaStream | null, enabled: boolean) {
 	const [visible, setVisible] = useState(true);
 	const [available, setAvailable] = useState(true);
 	useEffect(() => window.electronAPI?.onCameraPreviewAvailability?.(setAvailable), []);
@@ -15,14 +9,13 @@ export function useFloatingCameraPreview(
 	useEffect(() => window.electronAPI?.onCameraPreviewHidden?.(() => setVisible(false)), []);
 
 	useEffect(() => {
-		if (!supported) return;
 		void window.electronAPI
-			?.configureCameraPreview?.(enabled, enabled && visible && (!!stream || nativeCameraActive))
+			?.configureCameraPreview?.(enabled, enabled && visible && !!stream)
 			.catch((error: unknown) => console.warn("Could not configure camera preview:", error));
-	}, [enabled, visible, stream, nativeCameraActive, supported]);
+	}, [enabled, visible, stream]);
 
 	useEffect(() => {
-		if (!supported || !enabled || !visible || !available || !stream) return;
+		if (!enabled || !visible || !available || !stream) return;
 		const video = document.createElement("video");
 		video.muted = true;
 		video.playsInline = true;
@@ -58,15 +51,14 @@ export function useFloatingCameraPreview(
 			video.pause();
 			video.srcObject = null;
 		};
-	}, [enabled, visible, available, stream, supported]);
+	}, [enabled, visible, available, stream]);
 
 	useEffect(
 		() => () => {
-			if (supported)
-				void window.electronAPI?.configureCameraPreview?.(false, false).catch(() => undefined);
+			void window.electronAPI?.configureCameraPreview?.(false, false).catch(() => undefined);
 		},
-		[supported],
+		[],
 	);
 
-	return { supported, available, visible, toggle: () => setVisible((value) => !value) };
+	return { available, visible, toggle: () => setVisible((value) => !value) };
 }

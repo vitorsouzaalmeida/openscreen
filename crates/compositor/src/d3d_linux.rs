@@ -1,18 +1,14 @@
-//! Backend GPU Linux -- wgpu (Vulkan).
+//! Backend GPU -- wgpu (Vulkan).
 //!
-//! Equivalent Linux de `d3d_windows.rs` / `d3d_macos.rs` : meme surface publique
-//! (`Backend`, `Gpu`, `create`, `create_backend`, `create_auto`, `probe`,
-//! `diagnose`) pour que `pipeline`, `live.rs` et `compositor-view-napi`
-//! l'utilisent sans connaitre la plateforme (cf. `lib.rs`, qui re-exporte
-//! `crate::d3d` vers `d3d_linux` sous `cfg(target_os = "linux")`).
+//! Surface publique (`Backend`, `Gpu`, `create`, `create_backend`, `create_auto`,
+//! `probe`, `diagnose`) que `pipeline`, `live.rs` et `compositor-view-napi`
+//! consomment via `crate::d3d` (cf. `lib.rs`, qui re-exporte ce module sous ce nom).
 //!
-//! # `Backend::Cpu` sur Linux
+//! # `Backend::Cpu`
 //!
-//! Contrairement a macOS (ou Metal n'a pas de rasteriseur logiciel), Linux EN A
-//! un : Mesa **lavapipe** (`llvmpipe`), le pendant Vulkan de WARP. `probe()` le
-//! classe donc en `Backend::Cpu` (le meme repli que WARP cote Windows : notice
-//! dans la preview, warning a l'export), et un vrai GPU (RADV, dzn, NVK...) en
-//! `Backend::Hardware`.
+//! Le rasteriseur logiciel est Mesa **lavapipe** (`llvmpipe`). `probe()` le
+//! classe en `Backend::Cpu` (notice dans la preview, warning a l'export), et un
+//! vrai GPU (RADV, dzn, NVK...) en `Backend::Hardware`.
 //!
 //! Ce repli a longtemps ete IMPLICITE : `create_backend` ignorait son parametre et
 //! wgpu rendait lavapipe de lui-meme quand c'etait le seul ICD. Ca marche, mais rien
@@ -23,7 +19,7 @@
 //!   - `create_backend` honore son parametre -- `Backend::Cpu` passe par
 //!     `force_fallback_adapter`, `Backend::Hardware` rejette explicitement le
 //!     logiciel. `create` est donc reellement materiel strict.
-//!   - l'adaptateur retenu est journalise, comme le repli l'est cote Windows.
+//!   - l'adaptateur retenu est journalise.
 //!   - `OPENSCREEN_COMPOSITOR_BACKEND=hardware|cpu` force le choix sans passer par
 //!     `VK_DRIVER_FILES`, qui priverait tout le processus -- Chromium compris -- de
 //!     son GPU (cf. `FORCE_VAR`).
@@ -31,7 +27,7 @@
 use anyhow::{anyhow, bail, Context, Result};
 use std::sync::OnceLock;
 
-/// Qui execute le pipeline (symetrie d'API avec `d3d_windows::Backend`).
+/// Qui execute le pipeline.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Backend {
     /// Vrai GPU (RADV / dzn / NVK / ...) via Vulkan.
@@ -51,19 +47,15 @@ impl Backend {
     }
 }
 
-/// Handle GPU Linux : `wgpu::Device` + `wgpu::Queue` (Arc internes cote wgpu,
-/// `.clone()` bon marche). Les champs `device`/`context`/`backend`/
-/// `feature_level` sont alignes sur `d3d_windows::Gpu` / `d3d_macos::Gpu` pour
-/// que `live.rs::Player` copie la struct champ par champ sans cfg-fendre le
-/// constructeur.
+/// Handle GPU : `wgpu::Device` + `wgpu::Queue` (Arc internes cote wgpu,
+/// `.clone()` bon marche). `live.rs::Player` copie la struct champ par champ.
 pub struct Gpu {
     pub device: wgpu::Device,
-    /// Pendant de `ID3D11DeviceContext` (D3D11) / `MTLCommandQueue` (Metal) :
-    /// la file de soumission wgpu.
+    /// La file de soumission wgpu.
     pub context: wgpu::Queue,
     pub backend: Backend,
-    /// Pas d'equivalent `D3D_FEATURE_LEVEL` en wgpu ; conserve a 0 pour la
-    /// symetrie d'API (les diagnostics futurs pourront le renseigner).
+    /// Toujours 0 : wgpu n'expose pas de niveau de fonctionnalites (les diagnostics
+    /// futurs pourront le renseigner).
     pub feature_level: u64,
 }
 
@@ -73,8 +65,7 @@ pub struct Gpu {
 static PROBE: OnceLock<Option<Backend>> = OnceLock::new();
 
 pub fn probe() -> Option<Backend> {
-    // Meme forme que `d3d_windows::Gpu::probe` : on essaie les deux dans l'ordre
-    // ou la production les prendra. Ne PAS se contenter de `Hardware` -- depuis
+    // On essaie les deux dans l'ordre ou la production les prendra. Ne PAS se contenter de `Hardware` -- depuis
     // que ce backend est strict (cf. `create_async`), il echoue sur un hote
     // lavapipe-seul, et `probe()` y rendrait `None` (= "pas d'addon", qui ne
     // declenche aucune notice) au lieu de `Cpu` (= machine degradee, notice).
@@ -106,8 +97,7 @@ pub fn probe() -> Option<Backend> {
 pub fn create_backend(backend: Backend) -> Result<Gpu> {
     pollster::block_on(create_async(backend)).map_err(|err| match backend {
         // `Backend::Cpu` ne diagnostique pas : si le rasteriseur logiciel lui-meme
-        // echoue, il n'y a plus rien derriere a proposer (meme raison que WARP
-        // cote Windows).
+        // echoue, il n'y a plus rien derriere a proposer.
         Backend::Cpu => err,
         Backend::Hardware => anyhow!("{}", diagnose(&err)),
     })
@@ -159,9 +149,8 @@ async fn create_async(want: Backend) -> Result<Gpu> {
             (d, q, false)
         }
     };
-    // Windows loggue son repli (`d3d_windows.rs`), Linux ne loggait rien : un hote
-    // tombe sur lavapipe rendait a quelques fps sans que rien -- ni log, ni rapport
-    // de bug -- ne permette de l'etablir a distance.
+    // Sans ce log, un hote tombe sur lavapipe rendait a quelques fps sans que rien -- ni
+    // log, ni rapport de bug -- ne permette de l'etablir a distance.
     eprintln!(
         "[d3d] adaptateur Vulkan : {} ({:?}, {:?}) -> backend {:?}, export dmabuf {}",
         info.name,
@@ -204,8 +193,7 @@ fn classify(info: &wgpu::AdapterInfo) -> Backend {
 /// variable-ci ne touche que notre compositeur, ce qui en fait le seul moyen praticable
 /// d'exercer le chemin CPU depuis une machine qui a un GPU.
 ///
-/// Meme motif que `OPENSCREEN_EXPORT_ENCODER` cote pipeline. Linux seulement : Windows
-/// a le meme besoin (WARP) mais son chemin n'est pas exerce ici.
+/// Meme motif que `OPENSCREEN_EXPORT_ENCODER` cote pipeline.
 pub const FORCE_VAR: &str = "OPENSCREEN_COMPOSITOR_BACKEND";
 
 fn forced_backend() -> Option<Backend> {
@@ -230,13 +218,11 @@ fn parse_forced_backend(raw: &str) -> Option<Backend> {
 impl Gpu {
     /// Le device de PRODUCTION : materiel si possible, rasteriseur logiciel sinon.
     ///
-    /// Symetrie d'API avec `d3d_windows::Gpu::create_auto` ; `_debug` est le pendant
-    /// de la couche de debug D3D11 (rien a faire ici, wgpu a `WGPU_VALIDATION` en
-    /// variable d'env).
+    /// `_debug` n'a rien a faire ici : wgpu a `WGPU_VALIDATION` en variable d'env.
     ///
     /// Le repli etait implicite jusqu'ici : wgpu rendait lavapipe de lui-meme quand
     /// c'etait le seul ICD, ce qui MARCHE mais ne se teste ni ne se loggue. Il est
-    /// desormais explicite, pour la meme raison que cote Windows.
+    /// desormais explicite.
     pub fn create_auto(_debug: bool) -> Result<Gpu> {
         // Un forcage ne retombe deliberement sur rien : un repli silencieux sur le
         // materiel ferait croire au test d'etre passe (meme politique que
@@ -295,8 +281,7 @@ impl Gpu {
     }
 }
 
-/// Message d'echec ACTIONNABLE (symetrie d'API avec `d3d_windows::diagnose`, qui
-/// separe "cet adaptateur n'a pas de decodeur video" de "aucun adaptateur FL 11_1").
+/// Message d'echec ACTIONNABLE.
 ///
 /// La seule panne de cette famille que l'utilisateur peut reparer lui-meme est
 /// "aucun ICD Vulkan installe" : ni pilote GPU, ni rasteriseur logiciel, donc meme le
@@ -448,7 +433,6 @@ mod tests {
 /// (lavapipe) n'expose pas `VK_EXT_image_drm_format_modifier`, et une machine
 /// sans pilote GPU utilisable non plus. Rendre `None` doit donc rester
 /// silencieux et sans consequence : l'appelant repart sur `request_device`.
-#[cfg(target_os = "linux")]
 fn open_device_with_dmabuf_export(
     adapter: &wgpu::Adapter,
     desc: &wgpu::DeviceDescriptor<'_>,

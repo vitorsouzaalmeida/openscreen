@@ -6,10 +6,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AiEditionProjectRecordingsResult } from "@/native/contracts";
 import { OpenProjectModal } from "./Modals";
 
-// The Trash is called the Recycle Bin on Windows: pin the platform rather than inherit the host's.
-const platform = vi.hoisted(() => ({ current: "darwin" as NodeJS.Platform }));
-vi.mock("@/utils/platformUtils", () => ({ getPlatform: () => platform.current }));
-
 function renderWithI18n(ui: ReactElement) {
 	return render(ui);
 }
@@ -65,7 +61,6 @@ describe("OpenProjectModal delete", () => {
 	afterEach(() => {
 		cleanup();
 		vi.clearAllMocks();
-		platform.current = "darwin";
 	});
 
 	it("asks before deleting instead of deleting on the first click", () => {
@@ -115,15 +110,6 @@ describe("OpenProjectModal delete", () => {
 		fireEvent.click(screen.getByRole("button", { name: /^delete$/i }));
 
 		expect(onDelete).toHaveBeenCalledWith("proj_one", "keep");
-	});
-
-	it("says Recycle Bin on Windows", async () => {
-		platform.current = "win32";
-		renderModal({ recordings: ownRecordings });
-
-		fireEvent.click(screen.getAllByRole("button", { name: /delete project/i })[0]);
-
-		expect(await screen.findByText(/recycle bin \(24 MB\)/i)).toBeInTheDocument();
 	});
 
 	it("names the projects whose recordings are kept", async () => {

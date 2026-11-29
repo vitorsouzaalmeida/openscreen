@@ -1,24 +1,17 @@
 //! Vue live : rend le compositing **hors-fenêtre** vers un `Vec<u8>` RGBA8
 //! (taille `set_rect`) destiné à être streamé dans un `<canvas>` Electron via
-//! `putImageData`. Option B (canvas) — l'ancienne option A (fenêtre D3D enfant
-//! `WS_POPUP` + swapchain) supprimée : la glue TS n'a plus de surface native à
-//! embarquer, elle draw chaque frame reçue comme une image bitmap.
+//! `putImageData` : la glue TS n'a pas de surface native à embarquer, elle dessine
+//! chaque frame reçue comme une image bitmap.
 //!
 //! Pipeline interne : `Player` (decodeur lockstep screen/webcam) +
-//! `Compositor::compose_frame` → RT RGBA rastérisé à la GÉOMÉTRIE DE RENDU (depuis la
-//! refonte ratio : géométrie de sortie ramenée à la taille du panneau, plus le canvas
-//! 16:9 figé d'avant). Le **post-traitement** :
-//!   - avant : blit du RT vers le backbuffer du swapchain, `Present`.
-//!   - maintenant : `comp.readback_direct()` copie le RT directement vers la staging
-//!     `D3D11_USAGE_STAGING` (déjà dimensionnée à la résolution de rendu), `Map`/
-//!     `D3D11_MAP_READ`, copie ligne par ligne qui respecte `RowPitch` (même idiome que
-//!     `dump_nv12`/`dump_raw`), et stocke le `Vec<u8>` dans `Shared::latest_frame` pour
-//!     le `read_frame` napi. Plus de resize intermédiaire (`blit_resized`) : le RT est
-//!     déjà à la taille voulue, CSS met à l'échelle vers la boîte du panneau côté JS.
+//! `Compositor::compose_frame` → RT RGBA rastérisé à la GÉOMÉTRIE DE RENDU (géométrie de
+//! sortie ramenée à la taille du panneau). `comp.readback_direct()` relit ensuite le RT à
+//! sa résolution de rendu et stocke le `Vec<u8>` dans `Shared::latest_frame` pour le
+//! `read_frame` napi. Pas de resize intermédiaire : le RT est déjà à la taille voulue, CSS
+//! met à l'échelle vers la boîte du panneau côté JS.
 //!
-//! Modèle de threads : la vue n'a plus de HWND/UI côté thread appelant. Le rendu vit
-//! sur un thread dédié — le thread JS/UI n'est jamais bloqué. Les objets COM et la
-//! staging restent sur ce thread de rendu ; la frame est publiée via un
+//! Modèle de threads : le rendu vit sur un thread dédié — le thread JS/UI n'est jamais
+//! bloqué. Les objets GPU restent sur ce thread de rendu ; la frame est publiée via un
 //! `Mutex<Option<(u64 gen, u32 w, u32 h, Vec<u8>)>>` pour la traversée de threads vers
 //! le napi — le `gen` est l'identité de la frame (cf. `LatestFrame`).
 
@@ -27,12 +20,9 @@ use crate::regions::{speed_at, ProgrammeClock};
 use crate::scene::{cursor_patches_fingerprint, Scene, SceneCursorPatch};
 use crate::config::{self, Cfg};
 use crate::cursor::{cursor_sidecar_path, CursorTrack};
-use crate::d3d::{Backend, Gpu};
+use crate::d3d::Gpu;
 use crate::frame_geometry::webcam_is_real;
 use crate::pipeline::Decoder;
-#[cfg(windows)]
-use crate::shared_frames::SharedRing;
-use crate::shared_frames::{SharedFrame, SlotBook};
 use crate::timeline_walk::{frame_step, FrameStep, NextFrameTime};
 use anyhow::Result;
 use std::cell::Cell;
@@ -127,7 +117,7 @@ struct PrefetchedClip {
 /// l'écran coûtait la moitié du débit de décodage, sans caméra, c'est-à-dire le cas courant :
 /// une source 4K lue à 2× plafonnait à ~46 frames/s pour 97 que le décodeur seul tient, et la
 /// preview prenait des secondes de retard dans les régions de vitesse. Reste à faire si la
-/// VRAM des pools D3D11VA ou l'ouverture par clip se mesurent.
+/// mémoire des décodeurs ou l'ouverture par clip se mesurent.
 unsafe fn open_webcam_or_stand_in(
     screen_path: &str,
     webcam_path: &str,
@@ -189,8 +179,8 @@ unsafe fn open_and_seek_clip(
 /// clé (~81 ms) — mesuré ~120 ms/franchissement, le plus gros à-coup du scrub. Les garder
 /// ouverts à leur dernière position transforme un RETOUR sur un clip (motif A→B→A ultra
 /// fréquent au scrub) en simple reseek, souvent par le chemin rapide `decode_forward`.
-/// ponytail: cap fixe. Chaque paire retient son pool de surfaces D3D11VA (VRAM) ; 3 couvre
-/// les timelines 2-4 clips, à baisser si la VRAM serre.
+/// ponytail: cap fixe. Chaque paire retient ses buffers de décodage ; 3 couvre
+/// les timelines 2-4 clips, à baisser si la mémoire serre.
 const DECODER_POOL_CAP: usize = 3;
 
 /// Une paire de décodeurs mise de côté, prête à être réactivée sans réouverture.
@@ -369,8 +359,8 @@ impl Player {
     /// changé. L'app raisonne en *segments* (`resolveVisibleClips` découpe les clips aux
     /// trims), et deux segments consécutifs d'un même clip pointent sur le même fichier
     /// source : seule la fenêtre temporelle diffère. Y répondre par un `set_active_clip`
-    /// complet, c'est refaire un `Decoder::open` + `avformat_find_stream_info` + une init
-    /// D3D11VA, deux fois, pour rien.
+    /// complet, c'est refaire un `Decoder::open` + `avformat_find_stream_info`, deux fois,
+    /// pour rien.
     ///
     /// Mesuré : un scrub traversant deux clips a produit 31 bascules — 21 à moins de 500 ms
     /// l'une de l'autre — pour deux changements de média réels.
@@ -381,8 +371,8 @@ impl Player {
     /// état : fin de piste atteinte, position hors de la fenêtre, EOF déjà envoyé.
     /// `open_and_seek_clip` ne peut pas rencontrer ça (ses décodeurs sont neufs). Une
     /// première version marquait la frame comme utilisable sans vérifier les DEUX seeks ;
-    /// `compose_frame` recevait alors un `AVFrame` vide, `nv12_srvs` échouait avec « frame
-    /// sans texture D3D11 », et le thread de rendu s'arrêtait définitivement — preview noire
+    /// `compose_frame` recevait alors un `AVFrame` vide, `nv12_srvs` échouait faute de
+    /// texture, et le thread de rendu s'arrêtait définitivement — preview noire
     /// jusqu'à recréation de la vue.
     pub unsafe fn seek_active(&mut self, source_time_sec: f64) -> Result<bool> {
         let source_time_sec = source_time_sec.max(0.0);
@@ -442,7 +432,7 @@ impl Player {
     }
 
     /// Ouvre une nouvelle paire de décodeurs positionnée à `source_time_sec`, SANS l'installer
-    /// (l'appelant l'échange via `swap_active`). Réutilise le device D3D11 du player.
+    /// (l'appelant l'échange via `swap_active`). Réutilise le device GPU du player.
     unsafe fn open_clip(
         &self,
         screen: &str,
@@ -474,8 +464,7 @@ impl Player {
 
     /// Temps source courant du décodeur écran — utilisé par `render_thread` pour détecter le
     /// franchissement de la fin de fenêtre du clip actif pendant la lecture libre, et pour
-    /// calculer la cible de `step` en lecture libre. `pub` (pas `pub(crate)`) : le harnais
-    /// `poc-d3d` (crate externe) en a besoin pour piloter sa propre boucle de lecture libre.
+    /// calculer la cible de `step` en lecture libre.
     pub unsafe fn screen_time_sec(&self) -> f64 {
         self.sdec.cur_time_sec()
     }
@@ -1010,9 +999,9 @@ pub struct FramePosition {
 /// État partagé thread appelant → thread de rendu (commandes sans blocage).
 struct Shared {
     /// Résolution cible du preview (largeur, hauteur) en pixels devices — ce que la
-    /// zone canvas Electron affiche. Plus de HWND/HWND-parent : la preview est une
-    /// image bitmap posée sur un `<canvas>`, la position CSS est gérée entièrement
-    /// côté web. Lecture/écriture exclusive via `Mutex`.
+    /// zone canvas Electron affiche. La preview est une image bitmap posée sur un
+    /// `<canvas>`, la position CSS est gérée entièrement côté web. Lecture/écriture
+    /// exclusive via `Mutex`.
     preview_size: Mutex<(u32, u32)>,
     inspector: Mutex<InspectorParams>,
     /// Temps source (secondes) demandé par l'app pour le clip actif (presentTime/seek), prioritaire
@@ -1041,16 +1030,7 @@ struct Shared {
     /// vide la ferait repartir à 1 — donc rejouer des générations déjà peintes. Monotone,
     /// jamais remise à zéro.
     frame_gen: AtomicU64,
-    /// La vue livre ses frames dans l'anneau de textures partagées (`take_shared_frame`) au
-    /// lieu de les relire en RAM (`latest_frame_since`). Posé par JS ; le thread de rendu le
-    /// rabat à `false` si l'anneau ne peut pas servir, et les frames repassent par la RAM.
-    shared_frames: AtomicBool,
-    /// Tenue des cases de l'anneau, entre le thread de rendu et le thread Node.
-    slot_book: Mutex<SlotBook>,
-    /// Republier la frame courante au prochain tour, même en pause : posé quand le transport
-    /// change, pour que le consommateur ait une image sans attendre que quelque chose bouge.
-    republish: AtomicBool,
-    /// Erreur fatale du thread de rendu (device D3D11 introuvable, décodeur qui refuse
+    /// Erreur fatale du thread de rendu (device GPU introuvable, décodeur qui refuse
     /// le fichier…). Le thread meurt sur la première erreur ; sans ce champ, elle
     /// finissait dans un `eprintln!` que personne ne lit et l'utilisateur n'avait
     /// qu'un canvas noir — exactement le « on dirait que l'app rame » de la PR #162.
@@ -1059,25 +1039,21 @@ struct Shared {
     fatal: Mutex<Option<String>>,
 }
 
-/// Handle d'une vue live. `Drop` arrête le rendu.
-///
-/// Plus de fenêtre/OS : le handle ne porte plus de `HWND`. Toute la machinerie Win32
-/// (CreateWindowEx / SetWindowPos / DestroyWindow / register_overlay_class) a été
-/// retirée — la preview est désormais purement hors-fenêtre, transportable via
-/// mémoire.
+/// Handle d'une vue live. `Drop` arrête le rendu. La preview est purement hors-fenêtre,
+/// transportable via mémoire : le handle ne porte aucune fenêtre.
 pub struct LiveView {
     shared: Arc<Shared>,
     thread: Option<JoinHandle<()>>,
 }
 
-// `LiveView` ne référence plus aucune ressource Win32 non-`Send`. `Shared` non plus
+// `LiveView` ne référence aucune ressource non-`Send`. `Shared` non plus
 // (`Mutex`, `AtomicBool`, `Option<Vec<u8>>`). Le `JoinHandle` est `Send`/`!Sync`
 // mais on n'en extrait rien côté napi. Tout ce qui vit dans le thread de rendu
 // (compositor, décodeurs, staging, GPU) y reste confiné.
 unsafe impl Send for LiveView {}
 
 impl LiveView {
-    /// Crée une vue offscreen : pas de HWND/UI côté thread appelant. Démarre juste
+    /// Crée une vue offscreen : pas de fenêtre côté thread appelant. Démarre juste
     /// le thread de rendu qui va composer chaque frame et publier le readback dans
     /// `Shared::latest_frame` pour le napi `read_frame`.
     ///
@@ -1103,9 +1079,6 @@ impl LiveView {
             stop: AtomicBool::new(false),
             latest_frame: Mutex::new(None),
             frame_gen: AtomicU64::new(0),
-            shared_frames: AtomicBool::new(false),
-            slot_book: Mutex::new(SlotBook::default()),
-            republish: AtomicBool::new(false),
             fatal: Mutex::new(None),
         });
         let sh = shared.clone();
@@ -1179,35 +1152,6 @@ impl LiveView {
             // redimensionnement provoque de toute façon une recomposition.
             Some((gen, ..)) if *gen > since_gen => guard.take(),
             _ => None,
-        }
-    }
-
-    /// Livrer les frames par textures partagées plutôt que par readback. Seul le backend
-    /// matériel de Windows sait le faire : ailleurs la demande est refusée et la vue continue
-    /// de relire en RAM. Rend l'état obtenu.
-    pub fn set_shared_frames(&self, enabled: bool) -> bool {
-        let on = enabled && cfg!(windows) && Gpu::probe() == Some(Backend::Hardware);
-        if self.shared.shared_frames.swap(on, Ordering::Relaxed) != on {
-            if !on {
-                if let Ok(mut book) = self.shared.slot_book.lock() {
-                    book.clear_ready();
-                }
-            }
-            self.shared.republish.store(true, Ordering::Relaxed);
-        }
-        on
-    }
-
-    /// La dernière frame posée dans l'anneau, si elle est plus récente que `since_gen`. Sa
-    /// case reste tenue jusqu'à `release_shared_frame`. `None` aussi quand la vue relit en RAM.
-    pub fn take_shared_frame(&self, since_gen: u64) -> Option<SharedFrame> {
-        self.shared.slot_book.lock().ok()?.take(since_gen, Instant::now())
-    }
-
-    /// Chromium a relâché la frame `gen` de la case `slot` : le thread de rendu peut y réécrire.
-    pub fn release_shared_frame(&self, slot: u32, gen: u64) {
-        if let Ok(mut book) = self.shared.slot_book.lock() {
-            book.release(slot, gen);
         }
     }
 
@@ -1333,14 +1277,13 @@ impl Drop for LiveView {
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
-        // Plus rien à détruire côté Win32 — pas de HWND.
     }
 }
 
 /// A preview's transport — free-run or paused — readable AND writable without touching the
 /// GPU. It is the only slice of `LiveView` an export needs: it pauses the previews to free
 /// the 3D engine, then hands the transport back. A trait rather than `LiveView` itself so
-/// that `PausedPreviews` can be tested with no D3D device (see this file's tests).
+/// that `PausedPreviews` can be tested with no GPU device (see this file's tests).
 pub trait PreviewTransport {
     fn playing(&self) -> bool;
     fn set_playing(&self, playing: bool);
@@ -1412,7 +1355,7 @@ type PendingPrefetch = (usize, std::sync::mpsc::Receiver<Result<PrefetchedClip>>
 
 /// Combien de secondes avant la fin du clip actif on lance le préchargement du suivant en
 /// tâche de fond. Assez large pour couvrir un `Decoder::open` typique (ouverture fichier +
-/// `avformat_find_stream_info` + init D3D11VA), assez court pour ne pas garder deux paires de
+/// `avformat_find_stream_info`), assez court pour ne pas garder deux paires de
 /// décodeurs ouvertes plus longtemps que nécessaire.
 const PREFETCH_LEAD_SEC: f64 = 0.75;
 
@@ -1733,7 +1676,7 @@ unsafe fn render_thread(
 
     // config de base = C8 (tous effets) ; le fond flouté est piloté par le param live.
     let mut cfg = config::all().pop().expect("au moins une config");
-    // Migration D3D : le layout et le zoom viennent de l'app (contrat de scène), pas du planning
+    // Le layout et le zoom viennent de l'app (contrat de scène), pas du planning
     // fixture. On désactive l'animation de layout A↔B et le zoom codés en dur de `timeline()` —
     // sinon la preview d'un vrai enregistrement joue la « scène fixture » (le bug d'animation vu).
     // Layout statique (PiP) par défaut ; les zoom regions / presets seront rebranchés via la scène.
@@ -1752,27 +1695,16 @@ unsafe fn render_thread(
     // personnalisé) démarre son worker au 1er compose, ne SOUMET la frame qu'au 2e et ne
     // téléverse le masque qu'au 3e — d'où l'effet qui n'apparaissait qu'au scrub suivant, le
     // scrub étant la seule chose qui recomposait encore.
-    // ponytail: fenêtre fixe plutôt qu'un vrai signal « masque en attente » exposé par les
-    // trois compositeurs ; à remplacer si une machine met plus que ça à inférer.
+    // ponytail: fenêtre fixe plutôt qu'un vrai signal « masque en attente » exposé par le
+    // compositeur ; à remplacer si une machine met plus que ça à inférer.
     let mut settle_until: Option<Instant> = None;
     let mut last_settle = Instant::now();
     // La vue live est TOUJOURS pilotée par la scène de l'app. Tant qu'aucune scène n'a été
     // appliquée, on refuse de jouer le layout fixture (POC) : un fallback fixture ne ferait que
     // MASQUER un scene-push cassé. On attend la scène avant de produire le 1er frame.
     let mut scene_applied = false;
-    // Textures partagées de la preview, créées au premier besoin (voir `publish_shared`).
-    let mut ring = Ring::default();
-    // Une frame composée qui n'a trouvé aucune case libre dans l'anneau : le RT la garde, elle
-    // repart dès qu'une case se libère. Sans ça, une frame composée en pause (seek, réglage)
-    // restait invisible jusqu'au changement suivant — en lecture, la suivante la remplace.
-    let mut publish_pending = false;
 
     while !shared.stop.load(Ordering::SeqCst) {
-        // Le transport vient de changer : le consommateur doit recevoir la frame courante
-        // sans attendre qu'une autre soit composée (en pause, il n'y en aurait pas).
-        if shared.republish.swap(false, Ordering::Relaxed) {
-            first = true;
-        }
         // params inspector : booléens/taps → cfg ; valeurs continues → live_params
         let ip = *shared.inspector.lock().unwrap();
         let mut clip_changed = false;
@@ -2181,56 +2113,41 @@ unsafe fn render_thread(
             stepped = true;
         }
 
-        if stepped || first || publish_pending {
+        if stepped || first {
             if pw > 0 && ph > 0 {
                 let position = FramePosition {
                     clip_index: active_clip_index as u32,
                     source_time_sec: player.composed_time_sec(),
                 };
-                match publish_shared(&shared, &gpu, &comp, &mut ring, position) {
-                    SharedPublish::Published => {
+                // Step complet : `compose_frame` (déjà appelé par `step`/`present_frame`/
+                // `recompose`) a rastérisé le RT à la géométrie de sortie ramenée au panneau.
+                // On lit ce RT DIRECTEMENT à sa résolution de rendu (`readback_direct`).
+                match comp.readback_direct() {
+                    Ok((rw, rh, rgba)) => {
+                        // Publie dans `latest_frame` : on remplace le buffer précédent
+                        // (le canvas ne montre que la dernière frame, peu importe combien
+                        // le renderer en a raté entre deux lectures napi). On incrémente
+                        // la génération sous le MÊME lock que l'écriture du buffer, pour
+                        // qu'un lecteur ne puisse jamais voir un `gen` neuf appairé à un
+                        // buffer périmé (ou l'inverse). `+ 1` depuis la précédente, `1` au
+                        // premier publish. Les dims publiées sont celles du RENDU (`rw`×`rh`) :
+                        // le canvas JS s'y dimensionne (packet auto-descriptif) puis CSS met à
+                        // l'échelle vers la boîte du panneau — plus de resize GPU intermédiaire.
+                        // La génération vient d'un compteur atomique et non du slot : la
+                        // livraison sans copie VIDE le slot en le lisant, et un
+                        // `unwrap_or(1)` repartirait alors de 1 — le consommateur recevrait
+                        // des générations déjà peintes et boucherait. Séquence identique à
+                        // l'ancienne dérivation tant que le slot n'est pas vidé.
+                        let next_gen = shared.frame_gen.fetch_add(1, Ordering::Relaxed) + 1;
+                        if let Ok(mut slot) = shared.latest_frame.lock() {
+                            *slot = Some((next_gen, rw, rh, rgba, comp.footage_quad(), position));
+                        }
                         first = false;
-                        publish_pending = false;
                     }
-                    // Chromium tient toutes les cases : la frame attend dans le RT, et la boucle
-                    // ne tourne pas à vide le temps qu'il en relâche une.
-                    SharedPublish::NoFreeSlot => {
-                        publish_pending = true;
-                        std::thread::sleep(Duration::from_millis(2));
+                    Err(e) => {
+                        eprintln!("[live] readback_direct: {e:#}");
+                        std::thread::sleep(Duration::from_millis(8));
                     }
-                    // Step complet : `compose_frame` (déjà appelé par `step`/`present_frame`/
-                    // `recompose`) a rastérisé le RT à la géométrie de sortie ramenée au panneau.
-                    // On lit ce RT DIRECTEMENT à sa résolution de rendu (`readback_direct` : copy
-                    // rt → staging → Map/Unmap), sans le resize `blit_resized` qui, depuis la
-                    // refonte ratio, n'était plus qu'une copie identité + une alloc NV12 inutile.
-                    SharedPublish::Off => match comp.readback_direct() {
-                        Ok((rw, rh, rgba)) => {
-                            // Publie dans `latest_frame` : on remplace le buffer précédent
-                            // (le canvas ne montre que la dernière frame, peu importe combien
-                            // le renderer en a raté entre deux lectures napi). On incrémente
-                            // la génération sous le MÊME lock que l'écriture du buffer, pour
-                            // qu'un lecteur ne puisse jamais voir un `gen` neuf appairé à un
-                            // buffer périmé (ou l'inverse). `+ 1` depuis la précédente, `1` au
-                            // premier publish. Les dims publiées sont celles du RENDU (`rw`×`rh`) :
-                            // le canvas JS s'y dimensionne (packet auto-descriptif) puis CSS met à
-                            // l'échelle vers la boîte du panneau — plus de resize GPU intermédiaire.
-                            // La génération vient d'un compteur atomique et non du slot : la
-                            // livraison sans copie VIDE le slot en le lisant, et un
-                            // `unwrap_or(1)` repartirait alors de 1 — le consommateur recevrait
-                            // des générations déjà peintes et boucherait. Séquence identique à
-                            // l'ancienne dérivation tant que le slot n'est pas vidé.
-                            let next_gen = shared.frame_gen.fetch_add(1, Ordering::Relaxed) + 1;
-                            if let Ok(mut slot) = shared.latest_frame.lock() {
-                                *slot = Some((next_gen, rw, rh, rgba, comp.footage_quad(), position));
-                            }
-                            first = false;
-                            publish_pending = false;
-                        }
-                        Err(e) => {
-                            eprintln!("[live] readback_direct: {e:#}");
-                            std::thread::sleep(Duration::from_millis(8));
-                        }
-                    },
                 }
             }
         } else {
@@ -2238,273 +2155,6 @@ unsafe fn render_thread(
         }
     }
     Ok(())
-}
-
-/// Ce que la publication dans l'anneau partagé a fait de la frame composée.
-// Hors Windows il n'y a pas d'anneau : `publish_shared` ne rend que `Off`.
-#[cfg_attr(not(windows), allow(dead_code))]
-enum SharedPublish {
-    /// Posée dans une case de l'anneau.
-    Published,
-    /// Chromium tient toutes les cases : la frame attend dans le RT qu'il en relâche une.
-    NoFreeSlot,
-    /// Transport partagé coupé ou indisponible : la frame repasse par le readback.
-    Off,
-}
-
-#[cfg(windows)]
-type Ring = Option<SharedRing>;
-#[cfg(not(windows))]
-type Ring = ();
-
-/// Pose la frame composée dans l'anneau de textures partagées, si la vue livre ainsi.
-///
-/// Toute panne coupe le transport (`shared_frames` à `false`) et rend `Off` : la frame part
-/// par le readback, et le service, qui lit les deux, n'a rien à décider.
-#[cfg(windows)]
-unsafe fn publish_shared(
-    shared: &Shared,
-    gpu: &Gpu,
-    comp: &Compositor,
-    ring: &mut Ring,
-    position: FramePosition,
-) -> SharedPublish {
-    if !shared.shared_frames.load(Ordering::Relaxed) {
-        return SharedPublish::Off;
-    }
-    let turn_off = |why: String| {
-        eprintln!("[live] textures partagées coupées ({why}) — retour au readback");
-        shared.shared_frames.store(false, Ordering::Relaxed);
-        SharedPublish::Off
-    };
-    // WARP ne partage rien avec le device de Chromium.
-    if gpu.backend != Backend::Hardware {
-        return turn_off("backend logiciel".into());
-    }
-    if ring.is_none() {
-        match SharedRing::new(gpu) {
-            Ok(created) => *ring = Some(created),
-            Err(e) => return turn_off(format!("{e:#}")),
-        }
-    }
-    let Some(ring) = ring.as_mut() else {
-        return SharedPublish::Off;
-    };
-    let (claimed, lost) = match shared.slot_book.lock() {
-        Ok(mut book) => (book.claim(crate::shared_frames::RING_SLOTS), book.lost(Instant::now())),
-        Err(_) => (None, false),
-    };
-    let Some(slot) = claimed else {
-        // Chromium relâche d'ordinaire une case dans la milliseconde. Une case perdue ne
-        // reviendra plus : la réécrire déchirerait peut-être une image qu'il lit encore, et
-        // l'attendre figerait la preview.
-        if lost {
-            return turn_off("une case jamais relâchée par Chromium".into());
-        }
-        return SharedPublish::NoFreeSlot;
-    };
-    let (width, height) = comp.render_size();
-    match ring.write(slot, comp.render_target(), width, height) {
-        Ok(handle) => {
-            if let Ok(mut book) = shared.slot_book.lock() {
-                // Le compteur du readback : une seule suite de générations quel que soit le
-                // transport, incrémentée sous le lock de la publication comme là-bas.
-                let gen = shared.frame_gen.fetch_add(1, Ordering::Relaxed) + 1;
-                book.publish(SharedFrame {
-                    gen,
-                    slot,
-                    handle,
-                    width,
-                    height,
-                    footage: comp.footage_quad(),
-                    position,
-                });
-            }
-            SharedPublish::Published
-        }
-        Err(e) => turn_off(format!("{e:#}")),
-    }
-}
-
-#[cfg(not(windows))]
-unsafe fn publish_shared(
-    _: &Shared,
-    _: &Gpu,
-    _: &Compositor,
-    _: &mut Ring,
-    _: FramePosition,
-) -> SharedPublish {
-    SharedPublish::Off
-}
-
-// ---------- harnais standalone (poc-d3d.exe --live) ----------
-//
-// Le harnais crée une fenêtre Win32 simple qui héberge la preview live ; c'est un
-// outil de dev, pas un chemin de production (le production est 100 % offscreen et
-// passe par `LiveView::create`, cf. plus haut). Sur macOS le harnais n'a pas
-// d'équivalent — `poc-d3d` ne tourne que sur Windows — et l'intégralité de cette
-// section est cfg-gatée pour que le crate compile sur les deux plateformes.
-//
-// `run_standalone` reste à portée du module `live` (poc-d3d l'appelle via
-// `live::run_standalone`); les helpers internes (`host_proc`, `wide`,
-// `client_size`) sont mis dans un sous-module privé pour que les types Win32 ne
-// polluent pas le scope module-level.
-
-#[cfg(windows)]
-pub mod standalone_harness {
-
-use crate::live::LiveView;
-use anyhow::Result;
-use std::time::Duration;
-use windows::core::PCWSTR;
-use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::WindowsAndMessaging::*;
-
-extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    unsafe {
-        if msg == WM_DESTROY {
-            PostQuitMessage(0);
-            return LRESULT(0);
-        }
-        DefWindowProcW(hwnd, msg, wp, lp)
-    }
-}
-
-/// Test hors Electron : fenêtre hôte top-level (juste pour drainer les messages Windows
-/// du main thread) + une `LiveView` offscreen qui produit des frames RGBA8 dans un
-/// `<canvas>` HTML via le harnais d'affichage standalone. Valide le rendu threadé
-/// + le readback CPU sans dépendre d'Electron.
-pub fn run_standalone(screen: &str, webcam: &str, cursor_json: &str) -> Result<()> {
-    unsafe {
-        let hinst = HINSTANCE(GetModuleHandleW(None)?.0);
-        let cls = wide("PocD3DLiveHost");
-        let wc = WNDCLASSW {
-            style: CS_HREDRAW | CS_VREDRAW,
-            lpfnWndProc: Some(host_proc),
-            hInstance: hinst,
-            lpszClassName: PCWSTR(cls.as_ptr()),
-            hbrBackground: windows::Win32::Graphics::Gdi::HBRUSH(std::ptr::null_mut()),
-            ..Default::default()
-        };
-        RegisterClassW(&wc);
-
-        let title = wide("poc-d3d — live embed test (offscreen RGBA8 readback)");
-        let host = CreateWindowExW(
-            WINDOW_EX_STYLE(0),
-            PCWSTR(cls.as_ptr()),
-            PCWSTR(title.as_ptr()),
-            WS_OVERLAPPEDWINDOW,
-            CW_USEDEFAULT,
-            CW_USEDEFAULT,
-            1280,
-            760,
-            HWND::default(),
-            HMENU::default(),
-            hinst,
-            None,
-        )?;
-
-        // Résolution preview = client de la fenêtre host. Ajustable au resize du host.
-        let mut last = (0u32, 0u32);
-        let (mut w, mut h) = client_size(host);
-        last = (w, h);
-        let view = LiveView::create(w, h, screen, webcam, cursor_json)?;
-        let _ = ShowWindow(host, SW_SHOW);
-        println!("live embed: vue offscreen créée, thread de rendu démarré");
-        println!("  touches : [B] flou de fond (param → D3D)   [Espace] pause/lecture");
-
-        // état des paramètres pilotés au clavier (le MÊME set_param que l'addon napi appelle)
-        let mut blur = false;
-        let mut playing = true;
-        let set_title = |b: bool, p: bool| unsafe {
-            let t = wide(&format!(
-                "poc-d3d — live embed  ·  flou: {}  ·  {}   (B / Espace)",
-                if b { "ON" } else { "off" },
-                if p { "lecture" } else { "PAUSE" }
-            ));
-            let _ = SetWindowTextW(host, PCWSTR(t.as_ptr()));
-        };
-        set_title(blur, playing);
-
-        let mut msg = MSG::default();
-        let mut running = true;
-        while running {
-            while PeekMessageW(&mut msg, HWND::default(), 0, 0, PM_REMOVE).as_bool() {
-                if msg.message == WM_QUIT {
-                    running = false;
-                    break;
-                }
-                if msg.message == WM_KEYDOWN {
-                    match msg.wParam.0 as u32 {
-                        0x42 => {
-                            // 'B' : bascule le fond flouté via set_param — chemin param → D3D
-                            blur = !blur;
-                            view.set_param_num("backgroundBlur", if blur { 0.5 } else { 0.0 });
-                            set_title(blur, playing);
-                        }
-                        0x20 => {
-                            // Espace : pause/lecture
-                            playing = !playing;
-                            view.set_playing(playing);
-                            set_title(blur, playing);
-                        }
-                        _ => {}
-                    }
-                }
-                let _ = TranslateMessage(&msg);
-                DispatchMessageW(&msg);
-            }
-            if !running {
-                break;
-            }
-            let (cw, ch) = client_size(host);
-            if (cw, ch) != last {
-                view.set_rect(cw, ch);
-                last = (cw, ch);
-                w = cw;
-                h = ch;
-            }
-            // Force `first=false` côté render thread : si la preview était en pause
-            // totale, on n'a pas publié de frame. On laisse le canvas vide ; le harnais
-            // standalone n'affiche pas réellement les pixels ici (l'embed Electron est
-            // le consumer réel). On imprime juste une frame de temps en temps pour
-            // confirmer que la chaîne fonctionne.
-            if let Some((_gen, fw, fh, _pixels, _, _)) = view.latest_frame() {
-                if (fw, fh) != (w, h) {
-                    // garde-fou : la staging de readback suit `set_rect` côté thread
-                    // de rendu, donc ce serait une désynchro transitoire — acceptable.
-                }
-            }
-            std::thread::sleep(Duration::from_millis(8));
-        }
-        drop(view);
-        Ok(())
-    }
-}
-
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
-
-unsafe fn client_size(hwnd: HWND) -> (u32, u32) {
-    let mut rc = RECT::default();
-    let _ = GetClientRect(hwnd, &mut rc);
-    ((rc.right - rc.left).max(0) as u32, (rc.bottom - rc.top).max(0) as u32)
-}
-
-} // fin du mod standalone_harness — pas d'équivalent macOS, c'est un harnais dev Windows.
-
-// Ré-export pour que `live::run_standalone` reste l'API stable appelée par `poc-d3d`.
-#[cfg(windows)]
-pub use standalone_harness::run_standalone;
-
-/// Stub no-op pour que le crate compile sur macOS sans laisser de chemin mort
-/// derrière le cfg(windows) ci-dessus. À supprimer si un harnais AppKit/Carbon
-/// est ajouté dans un commit ultérieur.
-#[cfg(target_os = "macos")]
-pub fn run_standalone(_screen: &str, _webcam: &str, _cursor_json: &str) -> anyhow::Result<()> {
-    anyhow::bail!("run_standalone: pas d'équivalent macOS — `poc-d3d` est un outil dev Windows")
 }
 
 #[cfg(test)]
@@ -2755,7 +2405,7 @@ mod tests {
     }
 
     // --- transport handed to an export and back -------------------------------
-    // A real `LiveView` needs a D3D device and a decoder; the transport is the only
+    // A real `LiveView` needs a GPU device and a decoder; the transport is the only
     // part an export touches, so these exercise it through `PreviewTransport` alone.
 
     /// A preview reduced to its transport flag — no GPU, no render thread.

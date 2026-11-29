@@ -170,7 +170,7 @@ describe("Tooltip", () => {
 
 	// v2.3.0-rc.1 e2e: the tooltip of the control just left stayed over the next one, and the next
 	// one showed none. Radix kept it open while the pointer sat in the triangle towards it, and
-	// blocked every other trigger meanwhile; on the click-through HUD no later move ever came.
+	// blocked every other trigger meanwhile.
 	it("closes as the pointer leaves, and the neighbour's opens at once", () => {
 		vi.useFakeTimers();
 		render(

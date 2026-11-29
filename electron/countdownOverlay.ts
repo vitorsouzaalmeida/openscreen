@@ -1,7 +1,7 @@
 // Hiding the countdown overlay before a take starts.
 //
-// On Linux nothing keeps the overlay out of a capture: `setContentProtection` does nothing
-// there, so the one protection is ordering — the overlay has to be gone from the compositor's
+// Nothing keeps the overlay out of a capture: `setContentProtection` does nothing on
+// Linux, so the one protection is ordering — the overlay has to be gone from the compositor's
 // output before the first frame is taken. `hide()` alone does not get there. The renderer was
 // told to clear the digit in the same tick the window was hidden, so it never painted the empty
 // state, and the last buffer the compositor held still showed the "1". GNOME Shell then animates
@@ -9,9 +9,9 @@
 // after `hide()` returned recorded it: the first frames of a full-screen take carried a "1"
 // fading out (GNOME 46, Wayland).
 //
-// So on Linux the overlay is cleared first, and hidden only once its renderer reports that a
-// frame without the digit has been painted. Whatever the compositor animates after that is
-// transparent, for however long its animation runs. Windows and macOS keep the immediate hide.
+// So the overlay is cleared first, and hidden only once its renderer reports that a frame
+// without the digit has been painted. Whatever the compositor animates after that is
+// transparent, for however long its animation runs.
 
 /** Sent by the overlay's renderer once a frame without the digit has been painted. */
 export const COUNTDOWN_OVERLAY_CLEARED_CHANNEL = "countdown-overlay-cleared";
@@ -41,7 +41,6 @@ export type CountdownOverlayWindow = {
 };
 
 export type HideCountdownOverlayOptions = {
-	platform: NodeJS.Platform;
 	/**
 	 * True once a newer countdown has shown the overlay while this hide waited for the clear.
 	 * Hiding then would take the new countdown off the screen.
@@ -54,16 +53,14 @@ export async function hideCountdownOverlay(
 	overlay: CountdownOverlayWindow,
 	runId: number,
 	{
-		platform,
 		isSuperseded = () => false,
 		timeoutMs = COUNTDOWN_OVERLAY_CLEAR_TIMEOUT_MS,
-	}: HideCountdownOverlayOptions,
+	}: HideCountdownOverlayOptions = {},
 ): Promise<void> {
 	// Listening before the clear is sent, so a fast renderer cannot answer into nothing.
-	const cleared =
-		platform === "linux" && overlay.isVisible()
-			? waitForCleared(overlay.webContents.ipc, runId, timeoutMs)
-			: null;
+	const cleared = overlay.isVisible()
+		? waitForCleared(overlay.webContents.ipc, runId, timeoutMs)
+		: null;
 
 	overlay.webContents.send("countdown-overlay-value", null, runId);
 

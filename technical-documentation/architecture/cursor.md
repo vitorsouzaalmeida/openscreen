@@ -4,7 +4,7 @@ The cursor feature records system-cursor position and, where the native provider
 
 ## Capture
 
-Native capture keeps cursor data separate from the video frame. On Windows, the WGC cursor sampler in `electron/native/wgc-capture/src/cursor-sampler.cpp` samples the system cursor during desktop duplication and records its position, hotspot, bitmap, and cursor type. On macOS, the ScreenCaptureKit cursor helper at `electron/native/screencapturekit/Sources/OpenScreenMacOSCursorHelper/main.swift` samples the current system cursor, emits unique bitmap assets, and records cursor samples plus left-button interaction events. The recording sessions under `electron/native-bridge/cursor/recording/` select and wrap the platform provider; `telemetryCursorAdapter.ts` provides the position-only fallback when native assets are unavailable. The resulting contracts are `CursorRecordingData` and `CursorRecordingSample` in `src/native/contracts.ts`.
+Native capture keeps cursor data separate from the video frame. The capture helper (`electron/native/pipewire-capture/`) is the cursor source. Through the ScreenCast portal it asks for the METADATA cursor mode: the compositor keeps the pointer out of the captured pixels and attaches its position and shape to each frame as `SPA_META_Cursor`. That is the only source of a real pointer position on Wayland, where `screen.getCursorScreenPoint()` answers `{0,0}`. Wayland has no portal for mouse buttons, so clicks are read from evdev: the left button only, and only when the user can read a pointer device. On a direct X11 take the shape comes from XFixes and the buttons from XInput2. `pipeWireCursorRecordingSession.ts`, under `electron/native-bridge/cursor/recording/`, turns the helper's samples into the recording; `telemetryCursorAdapter.ts` provides the position-only fallback when the helper is unavailable. The resulting contracts are `CursorRecordingData` and `CursorRecordingSample` in `src/native/contracts.ts`.
 
 ## Telemetry
 
@@ -22,7 +22,7 @@ flowchart LR
     N --> E["Export"]
 ```
 
-Glass cursors read the picture under them. When the cursor is the Prism Glow crystal or Glass Lens (`CursorPlan::glass`), each backend copies the frame as composed so far, footage and privacy blurs included, just before drawing the cursor, and the shader refracts that copy. Glass Lens does this with the 3D option off as well: its sprite names a glass model (`glass` in `cursorSprites`), and mode 19 (`cursor_glass_cb`) draws that model face on instead of the PNG, which only serves the theme picker.
+Glass cursors read the picture under them. When the cursor is the Prism Glow crystal or Glass Lens (`CursorPlan::glass`), the compositor copies the frame as composed so far, footage and privacy blurs included, just before drawing the cursor, and the shader refracts that copy. Glass Lens does this with the 3D option off as well: its sprite names a glass model (`glass` in `cursorSprites`), and mode 19 (`cursor_glass_cb`) draws that model face on instead of the PNG, which only serves the theme picker.
 
 ## Cursor overrides
 
@@ -68,7 +68,3 @@ The same built-in art also exists as PNGs under `public/cursors/default/`, gener
 `resolveCursorSprites` (`cursorThemes.ts`) resolves one sprite per `NativeCursorType`: the selected theme's art where it has any, the built-in art everywhere else. A pack may ship only an arrow and a pointer while a recording walks through a dozen OS states, so this fallback is what keeps a text caret from rendering as an arrow. `resolveSceneAssetPaths` (`compositorViewService.ts`) turns that table into absolute on-disk paths and puts it in the scene as `cursor.cursorSprites`; the compositor picks by the state in the track and falls back to the arrow.
 
 Each sprite carries its hotspot as a **fraction of its own image**, not in pixels. The compositor scales the sprite to the cursor-size setting, so a pixel offset would need rescaling at draw time; a fraction survives any scale. Both renderers anchor on it (`cursor_sprite_dst` in `compositor.rs`, and `renderAsset.hotspot* × scale` in the web paths) — drawing from the sprite's centre instead made an enlarged cursor point further and further from its target.
-
-## Known gaps
-
-macOS single-window capture can report a cursor offset relative to the captured surface. This remains an open platform-specific alignment issue; display capture does not exhibit the same verified gap.

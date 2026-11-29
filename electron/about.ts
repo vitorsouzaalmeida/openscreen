@@ -1,6 +1,6 @@
 // What the About box says, kept out of the dialog that shows it. Every fact is passed in
-// rather than read from `app`/`process`, so the string can be pinned in a test from any
-// platform — the same reason install-channel.ts takes an `InstallProbe`.
+// rather than read from `app`/`process`, so the string can be pinned in a test — the same
+// reason install-channel.ts takes an `InstallProbe`.
 //
 // The install channel is in there deliberately: it is the single fact that explains why a
 // copy does or does not offer "Check for Updates" (see install-channel.ts), and the first
@@ -22,18 +22,10 @@ export const PRODUCT_NAME = "OpenScreen";
  *  entity, and copyright cannot vest in something that does not exist. Each author keeps their
  *  own; this is shorthand for all of them.
  *
- *  Must stay byte-identical to `copyright` in electron-builder.json5, which feeds Info.plist's
- *  NSHumanReadableCopyright and the Windows LegalCopyright. That key is declared explicitly
- *  BECAUSE electron-builder otherwise derives those from package.json's `author` — a single
- *  name, which put a second attribution on the same binary this string appears in. */
+ *  Must stay byte-identical to `copyright` in electron-builder.json5. That key is declared
+ *  explicitly BECAUSE electron-builder otherwise derives it from package.json's `author` — a
+ *  single name, which put a second attribution on the same binary this string appears in. */
 export const COPYRIGHT = "© 2025-2026 OpenScreen contributors — MIT License";
-
-/** macOS opens its own About panel (the app menu's `role: "about"`), so it is the one platform
- *  that must not be shown the message box we build, and the only one whose panel needs
- *  populating up front. Pure so both branches can be pinned from a Linux-only CI. */
-export function usesNativeAboutPanel(platform: NodeJS.Platform): boolean {
-	return platform === "darwin";
-}
 
 export interface AboutFacts {
 	version: string;
@@ -46,11 +38,7 @@ export interface AboutFacts {
 }
 
 /** The block under "Openscreen <version>": every line is a version number, a platform
- *  identifier or a URL.
- *
- *  `COPYRIGHT` is deliberately NOT part of it: the macOS About panel has its own field for
- *  that line, and putting it here too would print it twice on the one platform that asked
- *  for it separately. The surface that shows the box adds it. */
+ *  identifier or a URL. `COPYRIGHT` is not part of it: the surface that shows the box adds it. */
 export function formatAboutDetail(facts: AboutFacts): string {
 	return [
 		`Electron ${facts.electron} · Chromium ${facts.chrome} · Node ${facts.node}`,

@@ -17,7 +17,6 @@ import { type CSSProperties, useEffect, useRef, useState } from "react";
 import logoMark from "@/assets/openscreen-mark.png";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useScopedT } from "@/contexts/I18nContext";
-import { useShortcuts } from "@/contexts/ShortcutsContext";
 import { useUpdateBadge } from "@/hooks/useUpdateBadge";
 import { moveMenuFocus } from "@/lib/menuKeyboard";
 import { formatFirstFixedBinding } from "@/lib/shortcuts";
@@ -77,7 +76,6 @@ export function EditorTopBar({
 	const t = useScopedT("editor");
 	const tShortcuts = useScopedT("shortcuts");
 	const tCommon = useScopedT("common");
-	const { isMac } = useShortcuts();
 	const savedLabel = dirty ? t("topbar.unsaved") : t("topbar.saved");
 	const updateBadge = useUpdateBadge();
 
@@ -130,10 +128,7 @@ export function EditorTopBar({
 			    and the pair reads as the history it is. Same handlers as Ctrl+Z / Ctrl+Shift+Z. */}
 			{/* `aria-disabled`, not `disabled`: a natively disabled button takes no pointer events,
 			    so the tooltip could never open on it. The click does nothing while it is set. */}
-			<Tooltip
-				content={tShortcuts("fixedActions.undo")}
-				shortcut={formatFirstFixedBinding("undo", isMac)}
-			>
+			<Tooltip content={tShortcuts("fixedActions.undo")} shortcut={formatFirstFixedBinding("undo")}>
 				<button
 					type="button"
 					className={styles.iconBtn}
@@ -144,10 +139,7 @@ export function EditorTopBar({
 					<Undo2 size={16} />
 				</button>
 			</Tooltip>
-			<Tooltip
-				content={tShortcuts("fixedActions.redo")}
-				shortcut={formatFirstFixedBinding("redo", isMac)}
-			>
+			<Tooltip content={tShortcuts("fixedActions.redo")} shortcut={formatFirstFixedBinding("redo")}>
 				<button
 					type="button"
 					className={styles.iconBtn}
@@ -247,7 +239,7 @@ function ProjectNameField({
 
 /** The brand doubles as the application menu.
  *
- *  Windows and Linux have no visible menu bar to put About, the update check and Save
+ *  There is no visible menu bar to put About, the update check and Save
  *  Diagnostics in: this bar
  *  IS the titlebar (createEditorWindow passes titleBarStyle:"hidden"), and the native menu is
  *  behind setAutoHideMenuBar(true) — so those items were reachable only from the tray, or

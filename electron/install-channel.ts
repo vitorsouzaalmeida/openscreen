@@ -1,10 +1,10 @@
 // How this copy of OpenScreen was installed, and therefore WHO is allowed to update it.
 //
-// On the Microsoft Store, Flathub, Snap and Nix the package manager already updates the app.
-// A second updater there is not merely redundant: inside an MSIX container the install
-// directory is read-only, and on the Store a "download the .exe" prompt walks the user into a
-// SECOND, parallel installation that then drifts from the Store copy forever. So the rule is
-// not "try and fail gracefully", it is "do not offer it at all".
+// On Flathub, Snap and Nix the package manager already updates the app. A second updater
+// there is not merely redundant: the install directory is read-only, and a "download the
+// new version" prompt walks the user into a SECOND, parallel installation that then drifts
+// from the packaged copy forever. So the rule is not "try and fail gracefully", it is "do
+// not offer it at all".
 //
 // One definition, so "may we update ourselves?" can never be asked two different ways.
 
@@ -14,15 +14,12 @@ import { app } from "electron";
 
 /** Where the running binary came from. */
 export type InstallChannel =
-	/** We own the update: an installer/bundle we built and can replace in place. */
-	| "nsis"
-	| "dmg"
+	/** We own the update: a package we built and can replace in place. */
 	| "appimage"
 	| "deb"
 	| "rpm"
 	| "pacman"
 	/** A package manager owns the update; we must stay out of its way. */
-	| "store"
 	| "flatpak"
 	| "snap"
 	| "nix"
@@ -31,15 +28,11 @@ export type InstallChannel =
 	| "unknown";
 
 /** The facts the classification needs. Passed in rather than read from globals so the
- *  decision table can be tested on every platform from any platform — CI is Linux-only,
- *  and an unpinned `process.platform` branch is green there and wrong everywhere else. */
+ *  decision table can be tested without the install it describes. */
 export interface InstallProbe {
-	platform: NodeJS.Platform;
 	/** `false` for `npm run dev` — but NOT sufficient on its own: Flatpak and Snap are packaged. */
 	isPackaged: boolean;
 	execPath: string;
-	/** `process.windowsStore` is `true` or **undefined**, never `false`. Normalise before passing. */
-	windowsStore: boolean;
 	/** `FLATPAK_ID`, `SNAP`, `SNAP_REVISION`, `APPIMAGE`. Deliberately not `NodeJS.ProcessEnv`:
 	 *  this repo augments that type with required app variables, which a test fixture has no
 	 *  business supplying just to name one marker. */
@@ -53,8 +46,6 @@ export interface InstallProbe {
 }
 
 const SELF_UPDATING: ReadonlySet<InstallChannel> = new Set<InstallChannel>([
-	"nsis",
-	"dmg",
 	"appimage",
 	"deb",
 	"rpm",
@@ -62,7 +53,6 @@ const SELF_UPDATING: ReadonlySet<InstallChannel> = new Set<InstallChannel>([
 ]);
 
 const PLATFORM_OWNED: ReadonlySet<InstallChannel> = new Set<InstallChannel>([
-	"store",
 	"flatpak",
 	"snap",
 	"nix",
@@ -75,7 +65,6 @@ export function classifyInstall(probe: InstallProbe): InstallChannel {
 	if (!probe.isPackaged) return "dev";
 
 	// --- platform-owned ---
-	if (probe.windowsStore) return "store";
 	if (probe.env.FLATPAK_ID || probe.hasFlatpakInfo) return "flatpak";
 	// Two markers, not one: a bare `SNAP` is a plausible collision with an unrelated variable.
 	if (probe.env.SNAP && probe.env.SNAP_REVISION) return "snap";
@@ -92,10 +81,8 @@ export function classifyInstall(probe: InstallProbe): InstallChannel {
 	) {
 		return probe.packageType;
 	}
-	if (probe.platform === "win32") return "nsis";
-	if (probe.platform === "darwin") return "dmg";
 
-	// A packaged Linux build with no APPIMAGE and no package-type. Most likely `package-type`
+	// A packaged build with no APPIMAGE and no package-type. Most likely `package-type`
 	// went missing (it is only written when a publish config resolves), and guessing wrong
 	// means handing a .deb to the AppImage updater, which then fails on the absent env var.
 	return "unknown";
@@ -109,19 +96,16 @@ export function ownsItsUpdates(channel: InstallChannel): boolean {
 /** Does a package manager already keep this copy up to date? When true the app must show no
  *  update affordance at all — not a disabled one, not a "go download it" link. Distinct from
  *  `!ownsItsUpdates`: a `dev` or `unknown` build cannot self-update either, but pointing its
- *  user at the release page is still useful, whereas doing so on the Store walks them into a
+ *  user at the release page is still useful, whereas doing so on Flathub walks them into a
  *  second parallel install. */
 export function platformOwnsUpdates(channel: InstallChannel): boolean {
 	return PLATFORM_OWNED.has(channel);
 }
 
-/** Read the real environment. `process.windowsStore` is typed as an optional `true`, so it is
- *  normalised to a boolean here rather than at each call site. */
 /** The single rule every update affordance keys off — app menu, Help menu, tray, HUD and the
  *  IPC handler — so it cannot be asked two different ways. `platformOwnsUpdates` is the
- *  permanent veto (a Store/Flathub/Snap/Nix copy is offered nothing at all, not even a disabled
- *  item); `recording` is the transient one. Pure, so the whole matrix can be pinned in a test
- *  from a Linux-only CI. */
+ *  permanent veto (a Flathub/Snap/Nix copy is offered nothing at all, not even a disabled
+ *  item); `recording` is the transient one. Pure, so the whole matrix can be pinned in a test. */
 export function offersUpdateCheck(
 	channel: InstallChannel,
 	state: { readonly recording: boolean },
@@ -138,14 +122,13 @@ export function getInstallChannel(): InstallChannel {
 	return cachedChannel;
 }
 
+/** Read the real environment. */
 export function probeInstall(): InstallProbe {
 	return {
-		platform: process.platform,
 		isPackaged: app.isPackaged,
 		execPath: process.execPath,
-		windowsStore: process.windowsStore === true,
 		env: process.env,
-		hasFlatpakInfo: process.platform === "linux" && existsSync("/.flatpak-info"),
+		hasFlatpakInfo: existsSync("/.flatpak-info"),
 		packageType: readPackageType(),
 	};
 }
@@ -154,7 +137,7 @@ function readPackageType(): string | null {
 	try {
 		return readFileSync(path.join(process.resourcesPath, "package-type"), "utf8").trim();
 	} catch {
-		// Absent on every platform except a deb/rpm/pacman install. Not an error.
+		// Absent everywhere except a deb/rpm/pacman install. Not an error.
 		return null;
 	}
 }

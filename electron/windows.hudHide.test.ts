@@ -1,12 +1,8 @@
-import { afterAll, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 const electron = vi.hoisted(() => {
 	class FakeWindow {
 		webContents = { on: vi.fn(), send: vi.fn() };
-		setContentProtection = vi.fn();
-		setVisibleOnAllWorkspaces = vi.fn();
-		setAlwaysOnTop = vi.fn();
-		isAlwaysOnTop = () => true;
 		hide = vi.fn();
 		minimize = vi.fn();
 		once = vi.fn();
@@ -22,7 +18,8 @@ const electron = vi.hoisted(() => {
 });
 
 vi.mock("electron", () => ({
-	app: {},
+	// The backend is read at window creation: X11 whatever session the test runs in.
+	app: { commandLine: { getSwitchValue: () => "x11" } },
 	BrowserWindow: electron.FakeWindow,
 	ipcMain: {
 		on: (channel: string, handler: () => void) => electron.handlers.set(channel, handler),
@@ -33,20 +30,8 @@ vi.mock("electron", () => ({
 	},
 }));
 
-const REAL_PLATFORM = process.platform;
-
-afterAll(() => {
-	Object.defineProperty(process, "platform", { value: REAL_PLATFORM, configurable: true });
-	Reflect.deleteProperty(process, "getSystemVersion");
-});
-
-/** Opens a HUD on `platform` (windows.ts decides at import) and presses "Hide recording bar". */
-async function hideHudOn(platform: NodeJS.Platform) {
-	Object.defineProperty(process, "platform", { value: platform, configurable: true });
-	Object.defineProperty(process, "getSystemVersion", {
-		value: () => (platform === "darwin" ? "15.5.0" : "10.0.26100"),
-		configurable: true,
-	});
+/** Opens a HUD and presses "Hide recording bar". */
+async function hideHud() {
 	vi.resetModules();
 	electron.handlers.clear();
 	const { createHudOverlayWindow } = await import("./windows");
@@ -56,15 +41,9 @@ async function hideHudOn(platform: NodeJS.Platform) {
 }
 
 describe("Hide recording bar", () => {
-	it("hides the HUD on Linux, where a Wayland client cannot un-minimize itself", async () => {
-		const win = await hideHudOn("linux");
+	it("hides the HUD, since a Wayland client cannot un-minimize itself", async () => {
+		const win = await hideHud();
 		expect(win.hide).toHaveBeenCalledOnce();
 		expect(win.minimize).not.toHaveBeenCalled();
-	});
-
-	it.each(["win32", "darwin"] as const)("still minimizes the HUD on %s", async (platform) => {
-		const win = await hideHudOn(platform);
-		expect(win.minimize).toHaveBeenCalledOnce();
-		expect(win.hide).not.toHaveBeenCalled();
 	});
 });

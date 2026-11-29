@@ -63,11 +63,6 @@
 #include <nlohmann/json.hpp>
 #include <ggml.h>
 
-#ifdef _WIN32
-#include <windows.h>
-#include <shellapi.h>
-#endif
-
 namespace {
 
 void log(const std::string& msg) {
@@ -75,40 +70,14 @@ void log(const std::string& msg) {
 	std::cerr.flush();
 }
 
-// whisper.cpp and ggml read every path as UTF-8, but Windows hands a console
-// program its argv and getenv() in the ANSI code page: a model under a
-// non-ASCII profile folder aborted the boot (issue #1405). On Windows the arguments and
-// the environment are read wide and converted, elsewhere they already are UTF-8.
-#ifdef _WIN32
-std::string utf8(const wchar_t* w) {
-	const int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, nullptr, 0, nullptr, nullptr);
-	if (n <= 1) return {};
-	std::string s(static_cast<size_t>(n - 1), '\0');
-	WideCharToMultiByte(CP_UTF8, 0, w, -1, s.data(), n, nullptr, nullptr);
-	return s;
-}
-#endif
-
+// whisper.cpp and ggml read every path as UTF-8, which is what the arguments and
+// the environment already are.
 std::vector<std::string> utf8_args(int argc, char** argv) {
-#ifdef _WIN32
-	int wargc = 0;
-	if (wchar_t** wargv = CommandLineToArgvW(GetCommandLineW(), &wargc)) {
-		std::vector<std::string> args;
-		for (int i = 0; i < wargc; ++i) args.push_back(utf8(wargv[i]));
-		LocalFree(wargv);
-		return args;
-	}
-#endif
 	return {argv, argv + argc};
 }
 
 std::optional<std::string> utf8_env(const char* name) {
-#ifdef _WIN32
-	const std::wstring wname(name, name + std::strlen(name));
-	if (const wchar_t* p = _wgetenv(wname.c_str())) return utf8(p);
-#else
 	if (const char* p = std::getenv(name)) return p;
-#endif
 	return std::nullopt;
 }
 
@@ -233,7 +202,7 @@ std::string detect_active_backend() {
 		ggml_backend_dev_t dev = ggml_backend_dev_get(i);
 		if (!dev) continue;
 		// Only compute devices are candidates. This drops ggml-cpu (type CPU)
-		// and ggml-blas (type ACCEL — Accelerate on macOS), neither of which is
+		// and ggml-blas (type ACCEL), neither of which is
 		// the GPU offload this field is meant to report. IGPU is accepted
 		// because that is how an integrated adapter enumerates.
 		// `auto`: ggml_backend_dev_type names both a C enum and the accessor
@@ -246,17 +215,9 @@ std::string detect_active_backend() {
 		if (!name) continue;
 		std::string s = name;
 		// These are ggml *device* names, which carry a device index:
-		// "Vulkan0", "CUDA0", "MTL0". Matching the bare backend title is why
-		// Metal never matched — ggml-metal's device name is built from
-		// GGML_METAL_NAME ("MTL"), and the string "Metal" appears nowhere in
-		// it, so every Apple Silicon run reported `whispercpp-cpu` while the
-		// Metal backend was in fact bound. `backend` is documented as the
-		// source of truth for which device ran, so this was the one number a
-		// consumer could not get right on macOS.
+		// "Vulkan0", "CUDA0".
 		if (s.find("Vulkan")  != std::string::npos) return "whispercpp-vulkan";
 		if (s.find("CUDA")    != std::string::npos) return "whispercpp-cuda";
-		if (s.find("MTL")     != std::string::npos) return "whispercpp-metal";
-		if (s.find("Metal")   != std::string::npos) return "whispercpp-metal";
 	}
 	// Last resort: the CPU device, or a hard "cpu" if ggml has nothing
 	// registered (shouldn't happen — whisper.cpp's loader registers at
@@ -391,7 +352,7 @@ int main(int argc, char** argv) {
 	cparams.dtw_aheads_preset    = WHISPER_AHEADS_SMALL;
 	whisper_context* ctx = whisper_init_from_file_with_params(model_path.c_str(), cparams);
 	if (!ctx && cparams.use_gpu) {
-		// Metal/Vulkan allocation can fail transiently when the editor or another
+		// Vulkan allocation can fail transiently when the editor or another
 		// creative app is already using most GPU memory. Captions should degrade to
 		// a slower CPU run instead of leaving the HTTP readiness probe to time out.
 		log("GPU model initialization failed; retrying with CPU inference");
@@ -455,14 +416,11 @@ int main(int argc, char** argv) {
 		// whisper.cpp needs float PCM in memory; parsing the multipart bytes
 		// directly would just duplicate the WAV reader. tmpfile() is fine —
 		// /inference is single-flight, so concurrent temp files aren't a risk.
-		// Portable unique-ish name: no PID API (GetCurrentProcessId is
-		// Windows-only) — a monotonic counter plus a high-res clock reading
+		// Unique-ish name: a monotonic counter plus a high-res clock reading
 		// is enough to avoid collisions on one host.
 		static std::atomic<uint64_t> tmp_wav_counter{0};
 		const auto tmp_wav_id = tmp_wav_counter.fetch_add(1, std::memory_order_relaxed);
 		const auto tmp_wav_ts = std::chrono::high_resolution_clock::now().time_since_epoch().count();
-		// Kept a path, not .string(): that converts to the ANSI code page and
-		// throws on a temp folder under a non-ASCII profile (issue #1405).
 		const std::filesystem::path tmp_wav = std::filesystem::temp_directory_path() /
 		                                      ("openscreen-stt-" + std::to_string(tmp_wav_ts) +
 		                                       "-" + std::to_string(tmp_wav_id) + ".wav");

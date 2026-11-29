@@ -1,11 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-	MS_STORE_PRODUCT_ID,
-	offersStarPrompt,
-	STAR_PROMPT_AT_EXPORT,
-	type StarPromptState,
-	storeReviewUrl,
-} from "./star-prompt";
+import { offersStarPrompt, STAR_PROMPT_AT_EXPORT, type StarPromptState } from "./star-prompt";
 
 const state = (patch: Partial<StarPromptState> = {}): StarPromptState => ({
 	successfulExports: STAR_PROMPT_AT_EXPORT,
@@ -43,12 +37,5 @@ describe("star prompt policy", () => {
 			expect(offersStarPrompt(state({ successfulExports: count, recording: true }))).toBe(false);
 			expect(offersStarPrompt(state({ successfulExports: count, headless: true }))).toBe(false);
 		}
-	});
-
-	it("builds the Store review deep link from the shipped product id", () => {
-		// Same id as the winget command the README recommends; a typo here sends the user
-		// to a Store page that does not exist, and nothing else in the app would notice.
-		expect(MS_STORE_PRODUCT_ID).toBe("9MXQ1HQJL5G5");
-		expect(storeReviewUrl()).toBe("ms-windows-store://review/?ProductId=9MXQ1HQJL5G5");
 	});
 });

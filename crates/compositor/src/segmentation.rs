@@ -11,7 +11,7 @@
 //!
 //! Le vrai gain n'est pas la marge, il est architectural : pas de DirectML ⇒ pas de device
 //! D3D12, pas de handle partagé, pas d'appariement de LUID d'adaptateur, pas de fence
-//! inter-queue, et un seul chemin sur les trois plateformes au lieu de trois.
+//! inter-queue.
 //!
 //! # Le piège du nombre de threads
 //!
@@ -212,7 +212,7 @@ mod tests {
     }
 
     /// Les tests qui font tourner une vraie inférence n'ont de sens que là où la bibliothèque
-    /// est installée. La CI macOS et Linux ne la stage pas encore, et un test rouge pour ça
+    /// est installée. Rien ne la stage pour les tests, et un test rouge pour ça
     /// dirait quelque chose de faux sur le code.
     #[cfg(feature = "segmentation")]
     fn skip_without_runtime() -> bool {

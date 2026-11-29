@@ -223,10 +223,10 @@ export function dropVideoTrack(element: HTMLMediaElement): boolean {
 /**
  * Where an audio element should sit to track the video, and whether it should be playing.
  *
- * The audio elements mirror the video's own time — there is no offset to apply, because the
- * only per-track difference that survives is length: the supplemental track is extracted
- * separately and can end before the video does. Past its end the element is parked at its
- * duration and paused rather than left seeking into nothing.
+ * The audio element mirrors the video's own time — there is no offset to apply, because the
+ * only difference that survives is length: the audio can end before the video does. Past
+ * its end the element is parked at its duration and paused rather than left seeking into
+ * nothing.
  *
  * Only an unusable duration falls back to Infinity — `NaN` before the element has its
  * metadata, or a negative value. Zero is a real length, and the shortest track that is
@@ -355,7 +355,7 @@ export interface PreviewAudioGraph {
 	context: AudioContext;
 	/** Output trim: everything the preview plays goes through it. */
 	gain: GainNode;
-	/** The recording's own audio (primary + supplemental elements), on its way to `gain`. */
+	/** The recording's own audio, on its way to `gain`. */
 	voice: GainNode;
 	/** Listens to the voice — the recording and every voiceover — to duck the music. */
 	analyser: AnalyserNode;
@@ -563,14 +563,10 @@ export function VirtualPreview({
 			};
 	const videoRef = useRef<HTMLVideoElement | null>(null);
 	const primaryAudioRef = useRef<HTMLAudioElement | null>(null);
-	const supplementalAudioRef = useRef<HTMLAudioElement | null>(null);
 	// The audio elements that have not yet followed the last explicit move of the picture (see
 	// `applySourceTime` and `steerAudio`).
 	const audioJumpedRef = useRef(new WeakSet<HTMLAudioElement>());
 	const [primaryAudioEl, setPrimaryAudioEl] = useState<HTMLAudioElement | null>(null);
-	const [supplementalAudioEl, setSupplementalAudioEl] = useState<HTMLAudioElement | null>(null);
-	const [supplementalAudioSrc, setSupplementalAudioSrc] = useState<string | null>(null);
-	const [audioProbeComplete, setAudioProbeComplete] = useState(false);
 	const audioGainDbRef = useRef(settings.audioGainDb);
 	useEffect(() => {
 		audioGainDbRef.current = settings.audioGainDb;
@@ -580,7 +576,7 @@ export function VirtualPreview({
 	const audioSourceNodesRef = useRef(new WeakMap<HTMLAudioElement, MediaElementAudioSourceNode>());
 	// Per-track gain nodes for imported audio (issue #350). Keyed by track id so the rAF
 	// can set each track's level live (a boost past 0 dB, which `element.volume` can't do —
-	// same reason the primary/supplemental sum through a gain node). The graph effect owns
+	// same reason the recording's audio goes through a gain node). The graph effect owns
 	// their lifecycle; the map is cleared and rebuilt whenever the routing is torn down.
 	const audioTrackGainNodesRef = useRef<Map<string, GainNode>>(new Map());
 	const audioGraphRef = useRef<PreviewAudioGraph | null>(null);
@@ -640,33 +636,6 @@ export function VirtualPreview({
 
 	const virtualDurationSec = useMemo(() => totalVirtualDuration(clips), [clips]);
 	const activeSource = videoSources[sourceIndex] ?? null;
-
-	useEffect(() => {
-		let cancelled = false;
-		setSupplementalAudioSrc(null);
-		setAudioProbeComplete(false);
-		if (!activeSource?.filePath || !window.electronAPI?.preparePreviewAudioTrack) {
-			setAudioProbeComplete(true);
-			return () => {
-				cancelled = true;
-			};
-		}
-		void window.electronAPI.preparePreviewAudioTrack(activeSource.filePath).then(
-			(result) => {
-				if (cancelled) return;
-				setSupplementalAudioSrc(result.success ? (result.path ?? null) : null);
-				setAudioProbeComplete(true);
-			},
-			() => {
-				if (cancelled) return;
-				setSupplementalAudioSrc(null);
-				setAudioProbeComplete(true);
-			},
-		);
-		return () => {
-			cancelled = true;
-		};
-	}, [activeSource?.filePath]);
 
 	// Loudness normalisation of every voice file the preview plays: the recording mounted now
 	// and each voiceover take. The export levels them to −16 LUFS with a gain the compositor
@@ -738,17 +707,12 @@ export function VirtualPreview({
 		.join(",");
 
 	// Sum the audio elements into one gain node so the output trim can boost past 0 dB,
-	// which `element.volume` cannot do. The primary media element carries track 1; on macOS
-	// the existing IPC helper extracts track 2 (normally the microphone) so both are audible
-	// instead of Chromium silently choosing one. Imported tracks (issue #350) join the same
+	// which `element.volume` cannot do. Imported tracks (issue #350) join the same
 	// graph through a per-track gain node so their boost survives the preview too.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: mountedAudioTrackKey is the trigger for re-routing tracks; the elements are read from the ref.
 	useEffect(() => {
-		if (!primaryAudioEl || !audioProbeComplete) return;
-		if (supplementalAudioSrc && !supplementalAudioEl) return;
-		const elements = [primaryAudioEl, supplementalAudioEl].filter(
-			(value): value is HTMLAudioElement => Boolean(value),
-		);
+		if (!primaryAudioEl) return;
+		const elements = [primaryAudioEl];
 		const graph = ((): PreviewAudioGraph | null => {
 			try {
 				let context = audioContextRef.current;
@@ -826,7 +790,7 @@ export function VirtualPreview({
 				connectedSources.push(source);
 				trackGainNodes.push(trackGain);
 			} catch {
-				// Same rationale as the primary/supplemental loop: routing THIS track failed, so
+				// Same rationale as the loop above: routing THIS track failed, so
 				// leave the rest connected. The rAF falls back to `element.volume` for a track
 				// with no gain node (capped at 0 dB, but audible).
 			}
@@ -844,13 +808,7 @@ export function VirtualPreview({
 			graph.headroom.disconnect();
 			graph.ceiling.disconnect();
 		};
-	}, [
-		primaryAudioEl,
-		supplementalAudioEl,
-		supplementalAudioSrc,
-		audioProbeComplete,
-		mountedAudioTrackKey,
-	]);
+	}, [primaryAudioEl, mountedAudioTrackKey]);
 
 	// Keep one AudioContext for the component. Closing and recreating it on an effect rerun
 	// permanently silences an HTMLAudioElement because createMediaElementSource may only be
@@ -882,23 +840,18 @@ export function VirtualPreview({
 	useEffect(() => {
 		applyPreviewAudioSettings(
 			audioGraphRef.current,
-			[primaryAudioRef.current, supplementalAudioRef.current],
+			[primaryAudioRef.current],
 			settings.audioGainDb,
 			voiceGainDb,
 		);
 	}, [settings.audioGainDb, voiceGainDb]);
 
-	// A new element plays straight to the output until the graph takes it over, which waits
-	// on the audio probe: give it the current levels first, so a muted recording stays silent.
+	// A new element plays straight to the output until the graph takes it over: give it the
+	// current levels first, so a muted recording stays silent.
 	const setPrimaryAudioElement = useCallback((element: HTMLAudioElement | null) => {
 		applyPreviewAudioSettings(null, [element], audioGainDbRef.current, voiceGainDbRef.current);
 		primaryAudioRef.current = element;
 		setPrimaryAudioEl(element);
-	}, []);
-	const setSupplementalAudioElement = useCallback((element: HTMLAudioElement | null) => {
-		applyPreviewAudioSettings(null, [element], audioGainDbRef.current, voiceGainDbRef.current);
-		supplementalAudioRef.current = element;
-		setSupplementalAudioEl(element);
 	}, []);
 
 	// ponytail: the cursor overlay wants source-media time (the recorded
@@ -1029,8 +982,8 @@ export function VirtualPreview({
 			if (!v || !Number.isFinite(v.currentTime)) {
 				return;
 			}
-			for (const audio of [primaryAudioRef.current, supplementalAudioRef.current]) {
-				if (!audio) continue;
+			const audio = primaryAudioRef.current;
+			if (audio) {
 				const target = resolveAudioTrackPlayback(v.currentTime, audio.duration);
 				// A paused video is not a clock to free-run against: the audio is about to be
 				// paused with it, and is placed exactly where the picture stopped.
@@ -1474,9 +1427,7 @@ export function VirtualPreview({
 					// breath. Left to the next tick it plays one whole frame gap at the old one,
 					// 150 ms under load: the audio that far behind entering a 2x region, and
 					// that far ahead leaving it.
-					for (const audio of [primaryAudioRef.current, supplementalAudioRef.current]) {
-						if (audio) audio.playbackRate = rate;
-					}
+					if (primaryAudioRef.current) primaryAudioRef.current.playbackRate = rate;
 				}
 			}
 		},
@@ -1538,9 +1489,7 @@ export function VirtualPreview({
 		// junction moves the picture out from under them. The rAF tick cannot tell that from
 		// clock drift by its size (a cut can be 50 ms), so it is told: each element follows
 		// once it is not seeking, whatever the drift.
-		for (const audio of [primaryAudioRef.current, supplementalAudioRef.current]) {
-			if (audio) audioJumpedRef.current.add(audio);
-		}
+		if (primaryAudioRef.current) audioJumpedRef.current.add(primaryAudioRef.current);
 	}, []);
 
 	const seekToVirtualTime = useCallback(
@@ -2003,17 +1952,6 @@ export function VirtualPreview({
 							// The recording's own mp4: without this its picture is decoded too.
 							onLoadedMetadata={(e) => dropVideoTrack(e.currentTarget)}
 						/>
-						{supplementalAudioSrc ? (
-							<audio
-								key={`${activeSource.id}:supplemental-audio`}
-								ref={setSupplementalAudioElement}
-								src={supplementalAudioSrc}
-								preload="metadata"
-								aria-hidden="true"
-								onLoadedMetadata={(e) => dropVideoTrack(e.currentTarget)}
-								data-testid="preview-audio-supplemental"
-							/>
-						) : null}
 						{/* Imported audio tracks (issue #350). One element per track, kept in
 						    sync by the rAF loop above via audioTrackElsRef. A track whose asset
 						    URL isn't resolved yet is skipped rather than mounted src-less. */}

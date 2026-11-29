@@ -1076,8 +1076,8 @@ describe("V4Timeline audio lane drag", () => {
 			.filter((k) => !k.closest('[data-testid="timeline-add-hints"]'))
 			.map((k) => k.textContent);
 		expect(keys).toEqual([
-			formatBinding(DEFAULT_SHORTCUTS.addVoiceover, false),
-			formatBinding(DEFAULT_SHORTCUTS.addAudio, false),
+			formatBinding(DEFAULT_SHORTCUTS.addVoiceover),
+			formatBinding(DEFAULT_SHORTCUTS.addAudio),
 		]);
 	});
 

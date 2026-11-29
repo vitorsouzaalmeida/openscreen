@@ -10,9 +10,8 @@ include!(concat!(env!("OUT_DIR"), "/ffi.rs"));
 // Ce que bindgen ne peut PAS générer
 // ---------------------------------------------------------------------------
 //
-// Deux catégories, et elles vivent ici parce qu'elles ne dépendent d'aucune
-// plateforme — `pipeline_windows.rs`, `pipeline_macos.rs` et `audio.rs` en ont
-// tous besoin :
+// Deux catégories, et elles vivent ici parce que le pipeline, le décodage et
+// `audio.rs` en ont tous besoin :
 //
 //   1. Les macros. `AVERROR(EAGAIN)`, `AVERROR_EOF` et `AVSEEK_FLAG_BACKWARD` sont
 //      des `#define`, donc invisibles à bindgen ; leurs valeurs sont figées par
@@ -23,15 +22,8 @@ include!(concat!(env!("OUT_DIR"), "/ffi.rs"));
 
 /// `AVERROR(EAGAIN)` — « pas encore de sortie, redonne-moi une entrée ».
 ///
-/// **Cette valeur dépend de la plateforme.** `AVERROR(e)` vaut `-e`, et `EAGAIN` vaut
-/// 11 sur Windows et Linux mais **35** sur macOS et les BSD. Une constante écrite en dur
-/// à -11 ne fait pas planter macOS : elle fait juste que `avcodec_receive_frame` ne
-/// reconnaît jamais son « redonne-moi un paquet », traite -35 comme fatal, et ne décode
-/// pas une seule frame. `sn_averror_eagain()` (shim.c) est la valeur de référence, et le
-/// test plus bas confronte les deux à chaque `cargo test`.
-#[cfg(any(target_os = "macos", target_os = "ios"))]
-pub const AVERROR_EAGAIN: i32 = -35;
-#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+/// `AVERROR(e)` vaut `-e`, et `EAGAIN` vaut 11 sous Linux. `sn_averror_eagain()` (shim.c)
+/// est la valeur de référence, et le test plus bas confronte les deux à chaque `cargo test`.
 pub const AVERROR_EAGAIN: i32 = -11;
 /// `AVERROR_EOF` = `-MKTAG('E','O','F',' ')`.
 pub const AVERROR_EOF: i32 = -541478725;
@@ -77,7 +69,7 @@ pub fn averr(ret: i32, ctx: &str) -> anyhow::Result<()> {
 /// `matrix` est celle de la conversion RGB → YUV de la plateforme, en plage limitée.
 ///
 /// Sans elle le fichier ne dit rien et chaque lecteur devine : ffmpeg suppose BT.601 et
-/// décalait jusqu'à 22 niveaux les couleurs saturées d'un export macOS en BT.709.
+/// décale jusqu'à 22 niveaux les couleurs saturées d'un export en BT.709.
 pub unsafe fn tag_export_color(ctx: *mut AVCodecContext, matrix: AVColorSpace::Type) {
     (*ctx).color_primaries = AVColorPrimaries::AVCOL_PRI_BT709;
     (*ctx).color_trc = AVColorTransferCharacteristic::AVCOL_TRC_BT709;
@@ -88,8 +80,7 @@ pub unsafe fn tag_export_color(ctx: *mut AVCodecContext, matrix: AVColorSpace::T
 #[cfg(test)]
 mod tests {
     /// Les constantes Rust doivent valoir EXACTEMENT ce que les macros ffmpeg valent
-    /// sur cette cible. C'est le test qui aurait attrapé le -11 en dur sur macOS avant
-    /// qu'il ne se manifeste comme « la preview reste noire ».
+    /// sur cette cible.
     #[test]
     fn averror_constants_match_the_ffmpeg_macros() {
         assert_eq!(super::AVERROR_EAGAIN, unsafe { super::sn_averror_eagain() });
