@@ -2,7 +2,7 @@
 // switch to mean anything, so each kind keeps one row. Enforced at the single placement
 // door every writer goes through, and repaired — never refused — after a structural edit.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import type { AxcutAudioTrack, AxcutClip, AxcutDocument } from "../schema";
 import {
 	audioLanePills,

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, render } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { CLEARED_AFTER_FRAMES, CountdownOverlay } from "./CountdownOverlay";
 
 type ValueListener = (value: number | null, runId: number) => void;

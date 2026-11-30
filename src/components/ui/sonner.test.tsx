@@ -10,13 +10,18 @@
 import "@testing-library/jest-dom";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import { toast } from "sonner";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vite-plus/test";
 import { Toaster } from "./sonner";
 
-afterEach(() => {
+// Sonner removes a dismissed toast 200 ms later, on a timer. The test waits for it: fired
+// after the file's DOM is gone, it throws `window is not defined` out of React.
+afterEach(async () => {
 	toast.dismiss();
+	await waitFor(() => {
+		expect(document.querySelector("[data-sonner-toast]")).toBeNull();
+	});
 });
 
 describe("Toaster", () => {

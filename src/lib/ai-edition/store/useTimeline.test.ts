@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { DEFAULT_TEXT_PLATE } from "../annotations/background";
 import { layoutRuns } from "../document/layout";
 import { type RegionKind, readSpeedRegions } from "../document/timeline";
@@ -1865,7 +1865,7 @@ describe("useTimeline.clearTimeline", () => {
 		expect(after?.transcripts).toEqual(before?.transcripts);
 		expect(after?.timeline.captionRanges).toEqual(before?.timeline.captionRanges);
 		expect(after?.timeline.muteRanges).toEqual(before?.timeline.muteRanges);
-		expect((after?.legacyEditor as { aspectRatio?: string }).aspectRatio).toBe("16:9");
+		expect((after?.legacyEditor as { aspectRatio?: string } | undefined)?.aspectRatio).toBe("16:9");
 	});
 
 	it("is one undo step: a single Ctrl+Z restores every region, redo clears them again", async () => {

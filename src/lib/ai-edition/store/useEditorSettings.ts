@@ -91,7 +91,7 @@ export function useEditorSettings(): UseEditorSettingsResult {
 	// What this effect is NOT is the reason a snapshot of the project the user left
 	// cannot reach the undo stack: `commit` below decides that, and decides it for a
 	// project that never changed too.
-	// biome-ignore lint/correctness/useExhaustiveDependencies: projectId is the trigger, not a read — the body only clears refs.
+	// projectId is the trigger, not a read — the body only clears refs.
 	useEffect(() => {
 		liveDocRef.current = null;
 		liveBaseRef.current = null;

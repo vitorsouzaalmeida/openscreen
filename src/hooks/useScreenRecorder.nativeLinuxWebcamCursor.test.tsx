@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 vi.mock("@/contexts/I18nContext", () => {
 	const translate = (key: string) => key;
@@ -101,32 +101,32 @@ afterEach(() => {
 describe("useScreenRecorder native Linux webcam attachment", () => {
 	// "system" asked for; main stores what the portal granted. "editable-overlay" is the
 	// METADATA fallback of #1357, "system" a portal that did honour EMBEDDED.
-	it.each([
-		"editable-overlay",
-		"system",
-	] as const)("attaches the webcam with the stored cursor mode %s", async (stored) => {
-		api.stopNativeLinuxRecording.mockResolvedValue({
-			success: true,
-			path: "/rec/a.mp4",
-			session: { screenVideoPath: "/rec/a.mp4", createdAt: 7, cursorCaptureMode: stored },
-		});
-		const view = renderHook(() => useScreenRecorder());
-		await settle();
-		await act(async () => {
-			view.result.current.toggleRecording();
-		});
-		await settle(3_500);
-		expect(view.result.current.recording).toBe(true);
+	it.each(["editable-overlay", "system"] as const)(
+		"attaches the webcam with the stored cursor mode %s",
+		async (stored) => {
+			api.stopNativeLinuxRecording.mockResolvedValue({
+				success: true,
+				path: "/rec/a.mp4",
+				session: { screenVideoPath: "/rec/a.mp4", createdAt: 7, cursorCaptureMode: stored },
+			});
+			const view = renderHook(() => useScreenRecorder());
+			await settle();
+			await act(async () => {
+				view.result.current.toggleRecording();
+			});
+			await settle(3_500);
+			expect(view.result.current.recording).toBe(true);
 
-		await act(async () => {
-			view.result.current.toggleRecording();
-		});
-		await settle();
+			await act(async () => {
+				view.result.current.toggleRecording();
+			});
+			await settle();
 
-		expect(api.attachNativeLinuxWebcamRecording).toHaveBeenCalledWith(
-			expect.objectContaining({ cursorCaptureMode: stored }),
-		);
-	});
+			expect(api.attachNativeLinuxWebcamRecording).toHaveBeenCalledWith(
+				expect.objectContaining({ cursorCaptureMode: stored }),
+			);
+		},
+	);
 });
 
 describe("useScreenRecorder native Linux prepare", () => {

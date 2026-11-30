@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { parseCssGradient } from "@/lib/exporter/gradientParser";
 import { gradientSeedColor, oneColorGradient } from "./gradientBuilder";
 

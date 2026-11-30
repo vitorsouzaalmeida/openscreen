@@ -6,7 +6,7 @@
 // `subtractRemoved` exactly, because that is what the export and the preview already do and
 // their answers must not move.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import type { AxcutAudioTrack, AxcutClip, AxcutTrimRange } from "../schema";
 import { removedRawSpans, subtractRemoved } from "./programme-time";
 import { takePlaybackAt, takeProgramme } from "./take-programme";

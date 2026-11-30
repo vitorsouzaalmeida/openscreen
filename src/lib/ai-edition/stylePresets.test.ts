@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { CURSOR_KIND_IDS } from "../cursor/cursorThemes";
 import { DEFAULT_PROJECT_APPEARANCE } from "../projectDefaults";
 import {

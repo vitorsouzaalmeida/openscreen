@@ -3,7 +3,7 @@
 // parity work — same operations, same summary shape, same document mutation
 // rules.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { type AxcutClip, type AxcutDocument, createEmptyDocument } from "../schema";
 import { applyTimelineOperation } from "./operations";
 

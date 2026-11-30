@@ -5,12 +5,13 @@
 		"module": "ESNext",
 		"moduleResolution": "bundler",
 		"allowSyntheticDefaultImports": true,
-		"strict": true
+		"strict": true,
+		"types": ["node"]
 	},
 	"include": [
 		"vite.config.ts",
+		"vite.v4preview.config.ts",
 		"electron-builder.json5",
-		"playwright.config.ts",
-		"vitest.config.ts"
+		"playwright.config.ts"
 	]
 }

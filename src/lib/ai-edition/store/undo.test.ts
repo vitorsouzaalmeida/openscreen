@@ -7,7 +7,7 @@
 // through `saveDocument`.
 
 import { act, renderHook } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { createEmptyDocument } from "../schema";
 import { useProjectStore } from "./projectStore";
 import { clearHistory, redo, undo, useUndoRedoShortcuts } from "./undo";

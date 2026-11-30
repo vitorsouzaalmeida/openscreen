@@ -2,6 +2,7 @@ import { CircleArrowDown, Eye, EyeOff, Keyboard, NotepadText, Settings } from "l
 import { createContext, memo, type ReactElement, useContext, useRef, useState } from "react";
 import { formatTimePadded } from "../../utils/timeUtils";
 import { TOOLTIP_GAP_PX, Tooltip } from "../ui/tooltip";
+import { computeHudTooltipClearance } from "./hudGeometry";
 import {
 	CameraIcon,
 	CursorIcon,
@@ -14,7 +15,6 @@ import {
 	SourceIcon,
 	VolumeIcon,
 } from "./HudIcons";
-import { computeHudTooltipClearance } from "./hudGeometry";
 import styles from "./LaunchWindow.module.css";
 
 // Every control below is a `memo` boundary on purpose. The HUD's root re-renders

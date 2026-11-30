@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { audioRenderPath, type CliRequest } from "../../src/lib/cliContracts";
 import { createRunnerHost, type RunnerIpc } from "./runnerHost";
 

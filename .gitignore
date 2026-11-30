@@ -104,3 +104,4 @@ poc/out/
 .cc-delegate/
 
 tmp_handoff.md
+.vitest/

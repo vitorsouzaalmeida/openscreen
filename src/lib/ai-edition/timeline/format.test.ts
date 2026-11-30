@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { formatMs, formatSec, formatSeconds, splitRoundedTime } from "./format";
 
 // These three replaced six private copies; the cases that differed between

@@ -11,7 +11,7 @@
 // "the waveform shows what you will hear" checkable rather than asserted.
 import "@testing-library/jest-dom";
 import { render } from "@testing-library/react";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vite-plus/test";
 
 const VIEWPORT_PX = 900;
 const CLIP_SEC = 10;

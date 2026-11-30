@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { migrateProjectDataToAxcutDocument } from "@/lib/ai-edition/document/migrate";
 import { getEditorSettings } from "@/lib/ai-edition/store/editorSettings";
 import { DEFAULT_CURSOR_THEME_ID } from "@/lib/cursor/cursorThemes";

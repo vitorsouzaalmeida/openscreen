@@ -70,7 +70,7 @@ buildNpmPackage {
       );
     };
 
-  npmDepsHash = "sha256-IZVbw2AvB8WVJJhlplruRIzLe4QmNDDZ5mYXctOEdxc=";
+  npmDepsHash = "sha256-XqmJxsiAEfst96qqeEBVQy6jFUhQUXlKqizAwrUSivI=";
 
   env.ELECTRON_SKIP_BINARY_DOWNLOAD = "1";
 
@@ -78,11 +78,12 @@ buildNpmPackage {
   npmFlags = [ "--ignore-scripts" ];
   makeCacheWritable = true;
 
-  # vite-plugin-electron compiles electron/ sources into dist-electron/
-  # tsconfig has noEmit — tsc is type-check only
+  # vite-plugin-electron compiles electron/ sources into dist-electron/.
+  # `vp build` is the Vite build alone (Vite+, a dev dependency): no type check,
+  # no electron-builder.
   buildPhase = ''
     runHook preBuild
-    npx vite build
+    npx vp build
     runHook postBuild
   '';
 
@@ -100,7 +101,7 @@ buildNpmPackage {
     # Package manifest (electron reads "main" field to find entry point)
     cp package.json "$out/lib/openscreen/"
 
-    # Strip devDependencies (electron, vitest, biome, playwright, etc.)
+    # Strip devDependencies (electron, vite-plus, playwright, etc.)
     npm prune --omit=dev --no-save
     cp -r node_modules "$out/lib/openscreen/"
 

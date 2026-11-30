@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import {
 	autoFormatAspect,
 	autoFrameAspect,
@@ -342,85 +342,85 @@ describe("computeCompositeLayout", () => {
 
 	// ─── block layouts: padding & fallback ─────────────────────────────────────
 
-	it.each([
-		"vertical-stack",
-		"dual-frame",
-	] as const)("insets the whole %s block by the padding, keeping it centered", (layoutPreset) => {
-		const args = {
-			canvasSize: { width: 1920, height: 1080 },
-			screenSize: { width: 1920, height: 1080 },
-			webcamSize: { width: 960, height: 720 },
-			layoutPreset,
-		};
-		const flush = computeCompositeLayout({
-			...args,
-			maxContentSize: { width: 1920, height: 1080 },
-		})!;
-		// maxContentSize = canvasSize × paddingFit(=0.8) — i.e. padding 50%.
-		const padded = computeCompositeLayout({
-			...args,
-			maxContentSize: { width: 1536, height: 864 },
-		})!;
+	it.each(["vertical-stack", "dual-frame"] as const)(
+		"insets the whole %s block by the padding, keeping it centered",
+		(layoutPreset) => {
+			const args = {
+				canvasSize: { width: 1920, height: 1080 },
+				screenSize: { width: 1920, height: 1080 },
+				webcamSize: { width: 960, height: 720 },
+				layoutPreset,
+			};
+			const flush = computeCompositeLayout({
+				...args,
+				maxContentSize: { width: 1920, height: 1080 },
+			})!;
+			// maxContentSize = canvasSize × paddingFit(=0.8) — i.e. padding 50%.
+			const padded = computeCompositeLayout({
+				...args,
+				maxContentSize: { width: 1536, height: 864 },
+			})!;
 
-		// Screen and camera shrink together by the same factor: the block moves
-		// as one piece, so their ratio to each other is untouched.
-		expect(padded.screenRect.width / flush.screenRect.width).toBeCloseTo(0.8, 2);
-		expect(padded.webcamRect!.width / flush.webcamRect!.width).toBeCloseTo(0.8, 2);
-		expect(padded.webcamRect!.height / flush.webcamRect!.height).toBeCloseTo(0.8, 2);
+			// Screen and camera shrink together by the same factor: the block moves
+			// as one piece, so their ratio to each other is untouched.
+			expect(padded.screenRect.width / flush.screenRect.width).toBeCloseTo(0.8, 2);
+			expect(padded.webcamRect!.width / flush.webcamRect!.width).toBeCloseTo(0.8, 2);
+			expect(padded.webcamRect!.height / flush.webcamRect!.height).toBeCloseTo(0.8, 2);
 
-		// Still centered in the canvas.
-		const blockLeft = Math.min(padded.screenRect.x, padded.webcamRect!.x);
-		const blockRight = Math.max(
-			padded.screenRect.x + padded.screenRect.width,
-			padded.webcamRect!.x + padded.webcamRect!.width,
-		);
-		const blockTop = Math.min(padded.screenRect.y, padded.webcamRect!.y);
-		const blockBottom = Math.max(
-			padded.screenRect.y + padded.screenRect.height,
-			padded.webcamRect!.y + padded.webcamRect!.height,
-		);
-		expect(blockLeft).toBeCloseTo(1920 - blockRight, 0);
-		expect(blockTop).toBeCloseTo(1080 - blockBottom, 0);
-	});
+			// Still centered in the canvas.
+			const blockLeft = Math.min(padded.screenRect.x, padded.webcamRect!.x);
+			const blockRight = Math.max(
+				padded.screenRect.x + padded.screenRect.width,
+				padded.webcamRect!.x + padded.webcamRect!.width,
+			);
+			const blockTop = Math.min(padded.screenRect.y, padded.webcamRect!.y);
+			const blockBottom = Math.max(
+				padded.screenRect.y + padded.screenRect.height,
+				padded.webcamRect!.y + padded.webcamRect!.height,
+			);
+			expect(blockLeft).toBeCloseTo(1920 - blockRight, 0);
+			expect(blockTop).toBeCloseTo(1080 - blockBottom, 0);
+		},
+	);
 
-	it.each([
-		"vertical-stack",
-		"dual-frame",
-	] as const)("contain-fits the %s block into a portrait scene without overflowing", (layoutPreset) => {
-		const layout = computeCompositeLayout({
-			canvasSize: { width: 1080, height: 1920 },
-			maxContentSize: { width: 1080, height: 1920 },
-			screenSize: { width: 1920, height: 1080 },
-			webcamSize: { width: 960, height: 720 },
-			layoutPreset,
-		})!;
+	it.each(["vertical-stack", "dual-frame"] as const)(
+		"contain-fits the %s block into a portrait scene without overflowing",
+		(layoutPreset) => {
+			const layout = computeCompositeLayout({
+				canvasSize: { width: 1080, height: 1920 },
+				maxContentSize: { width: 1080, height: 1920 },
+				screenSize: { width: 1920, height: 1080 },
+				webcamSize: { width: 960, height: 720 },
+				layoutPreset,
+			})!;
 
-		for (const rect of [layout.screenRect, layout.webcamRect!]) {
-			expect(rect.x).toBeGreaterThanOrEqual(0);
-			expect(rect.y).toBeGreaterThanOrEqual(0);
-			expect(rect.x + rect.width).toBeLessThanOrEqual(1080);
-			expect(rect.y + rect.height).toBeLessThanOrEqual(1920);
-		}
-		// The screen still carries the capture's own ratio in a scene whose
-		// ratio is nothing like it.
-		expect(layout.screenRect.width / layout.screenRect.height).toBeCloseTo(1920 / 1080, 2);
-	});
+			for (const rect of [layout.screenRect, layout.webcamRect!]) {
+				expect(rect.x).toBeGreaterThanOrEqual(0);
+				expect(rect.y).toBeGreaterThanOrEqual(0);
+				expect(rect.x + rect.width).toBeLessThanOrEqual(1080);
+				expect(rect.y + rect.height).toBeLessThanOrEqual(1920);
+			}
+			// The screen still carries the capture's own ratio in a scene whose
+			// ratio is nothing like it.
+			expect(layout.screenRect.width / layout.screenRect.height).toBeCloseTo(1920 / 1080, 2);
+		},
+	);
 
-	it.each([
-		"vertical-stack",
-		"dual-frame",
-	] as const)("falls back to the screen alone in %s when the clip has no camera", (layoutPreset) => {
-		const layout = computeCompositeLayout({
-			canvasSize: { width: 1920, height: 1080 },
-			maxContentSize: { width: 1536, height: 864 },
-			screenSize: { width: 1920, height: 1080 },
-			layoutPreset,
-		});
+	it.each(["vertical-stack", "dual-frame"] as const)(
+		"falls back to the screen alone in %s when the clip has no camera",
+		(layoutPreset) => {
+			const layout = computeCompositeLayout({
+				canvasSize: { width: 1920, height: 1080 },
+				maxContentSize: { width: 1536, height: 864 },
+				screenSize: { width: 1920, height: 1080 },
+				layoutPreset,
+			});
 
-		expect(layout?.webcamRect).toBeNull();
-		// Contain-fit into the padded area, like every other preset.
-		expect(layout?.screenRect).toEqual({ x: 192, y: 108, width: 1536, height: 864 });
-	});
+			expect(layout?.webcamRect).toBeNull();
+			// Contain-fit into the padded area, like every other preset.
+			expect(layout?.screenRect).toEqual({ x: 192, y: 108, width: 1536, height: 864 });
+		},
+	);
 
 	it("masks the screen with its box for the two block presets only", () => {
 		// `screenCover` is what the native compositor reads to crop a zoom or a 3D tilt to the

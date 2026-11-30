@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vite-plus/test";
 import { FloatingCameraPreview } from "./FloatingCameraPreview";
 
 vi.mock("../../contexts/I18nContext", () => ({ useScopedT: () => (key: string) => key }));

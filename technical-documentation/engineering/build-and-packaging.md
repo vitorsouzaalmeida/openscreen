@@ -6,10 +6,12 @@ OpenScreen builds its renderer, Electron main process, preload bridge, native he
 
 | Command | What it does |
 |---|---|
-| `npm run dev` | Starts Vite with the Electron plugin; builds and launches main/preload unless `NO_ELECTRON` is set. |
-| `npm run build-vite` | Runs TypeScript checking and Vite only. It produces `dist/` and `dist-electron/` but no installer. |
-| `npm run build` | Runs TypeScript checking, Vite, then unrestricted `electron-builder`. This is the generic packaging command, but it does not build the native helpers. **Prefer `build:linux`** — see [Stale native artifacts](#stale-native-artifacts). |
+| `vp dev` (`npm run dev`) | Starts Vite with the Electron plugin; builds and launches main/preload unless `NO_ELECTRON` is set. |
+| `vp build` | Runs Vite only, with no type check. It produces `dist/` and `dist-electron/` but no installer. This is the Vite+ built-in, not the `build` script below. |
+| `npm run build-vite` | Runs the type check (`vp check --no-fmt --no-lint`), then `vp build`. |
+| `npm run build` (`vp run build`) | Runs the type check, Vite, then unrestricted `electron-builder`. This is the generic packaging command, but it does not build the native helpers. **Prefer `build:linux`** — see [Stale native artifacts](#stale-native-artifacts). |
 | `npm run build:linux` | Fetches the FFmpeg SDK, builds the capture helper, `keytickd` and the compositor addon, fetches ONNX Runtime, checks TypeScript, runs Vite, then packages AppImage, Debian, pacman, and RPM artifacts without npm rebuild. Its explicit `--linux` target list overrides `linux.target` in `electron-builder.json5`, so a target added to the config alone is never built. |
+| `vp run install:local` | Runs `scripts/install-local-linux.sh`: rebuilds the native binaries if the packaging guard refuses them, type-checks, builds, packs the pacman target alone and installs it over the local OpenScreen with `pacman -U`, stopping the running app only once the package exists. For a developer's own Arch machine: the package is checked against that machine's glibc, so it is not one to publish. Options follow the name (`--build-only`, `--native`, `--launch`, `-y`; `--help` lists them). |
 | `npm run build:native:linux` | Uses Cargo and a C compiler to build the PipeWire capture helper, stages it with its own FFmpeg set under `electron/native/bin/linux-<arch>/`, and runs its non-interactive probe. |
 | `npm run build:native:keytickd` | Uses Cargo to build the key timing service and stages it under `electron/native/bin/linux-<arch>/keytickd/`. |
 | `npm run build:native:compositor:linux` | Uses Cargo and the shared FFmpeg SDK to build `compositor_view.node` and copy the FFmpeg libraries it links beside it. |
@@ -93,7 +95,7 @@ Expect the compositor to report its CPU backend there: a container or a VM has n
 
 **Always package with `npm run build:linux`, not `npm run build`.**
 
-`compositor_view.node` is gitignored, so it is whatever your last local Rust build produced. `npm run build` is `tsc && vite build && electron-builder` — it never invokes `build:native:compositor:linux`. Only `build:linux` does. Two ways this bites:
+`compositor_view.node` is gitignored, so it is whatever your last local Rust build produced. `npm run build` is the type check, `vp build`, the licence texts, then `electron-builder` — it never invokes `build:native:compositor:linux`. Only `build:linux` does. Two ways this bites:
 
 - You edit `crates/compositor/`, then package with `npm run build`. The installer gets the addon from before your edit.
 - You create a worktree. Git does not copy gitignored files, so the worktree has no addon until one is built or copied in — usually an old one from the main checkout.

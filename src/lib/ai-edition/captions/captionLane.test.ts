@@ -3,7 +3,7 @@
 // React. These pin that, and the fallback that keeps the pane and the exporter from
 // disagreeing about which lane a project even has.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { projectRawTimelineSecToPlayback, readSpeedRegions } from "../document/timeline";
 import type { AxcutAudioTrack, AxcutClip, AxcutDocument, AxcutTranscript } from "../schema";
 import { screenTimeMs } from "../timeline/speed";

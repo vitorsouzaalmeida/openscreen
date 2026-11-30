@@ -164,7 +164,6 @@ export function NativeCompositorOverlay({
 	// `_webcamSizeRevision` ci-dessus) : le layout preset et cie pilotent le rendu (remplace le
 	// layout fixture). Effet APRÈS celui du viewId ci-dessus → currentViewId est déjà publié
 	// quand on pousse.
-	// biome-ignore lint/correctness/useExhaustiveDependencies: size revision
 	useEffect(() => {
 		if (viewId === null || !playbackDocument) {
 			return;
@@ -178,10 +177,10 @@ export function NativeCompositorOverlay({
 		}
 		// _webcamSizeRevision itself isn't read in the body — it's a dependency purely to
 		// re-trigger this effect when the probed-size cache mutates; the actual value is
-		// re-read fresh via getWebcamNativeSize() above on every run (biome flags this as
+		// re-read fresh via getWebcamNativeSize() above on every run (a linter may flag it as
 		// an "unnecessary" dependency, but removing it would mean a probed webcam size
 		// arriving after mount never gets pushed to native).
-	}, [viewId, playbackDocument, sources, _webcamSizeRevision]);
+	}, [viewId, playbackDocument, sources, cameraPath, _webcamSizeRevision]);
 
 	// SYNCHRO COMPLETE DES PARAMS, en un seul endroit.
 	//

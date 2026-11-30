@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import type { IpcMain, WebContents } from "electron";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { createEmptyDocument } from "../../src/lib/ai-edition/schema";
 import {
 	AI_EDITION_MCP_HOST_CHANNEL,

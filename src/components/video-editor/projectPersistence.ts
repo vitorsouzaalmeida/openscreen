@@ -466,8 +466,8 @@ export function normalizeProjectEditor(editor: Partial<ProjectEditorState>): Pro
 														} =>
 															Boolean(
 																point &&
-																	isFiniteNumber((point as { x?: unknown }).x) &&
-																	isFiniteNumber((point as { y?: unknown }).y),
+																isFiniteNumber((point as { x?: unknown }).x) &&
+																isFiniteNumber((point as { y?: unknown }).y),
 															),
 													)
 													.map((point) => ({

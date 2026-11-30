@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { applyMosaicToImageData, getBlurOverlayColor, normalizeBlurColor } from "./blurEffects";
 
 function createTestImageData(width: number, height: number) {

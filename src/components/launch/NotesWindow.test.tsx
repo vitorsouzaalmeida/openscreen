@@ -6,9 +6,9 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Editor } from "@tiptap/react";
 import { StrictMode } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { NotesWindow } from "./NotesWindow";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { NOTES_TELEPROMPTER_STORAGE_KEY } from "./notesTeleprompter";
+import { NotesWindow } from "./NotesWindow";
 
 const tiptapState = vi.hoisted(() => ({
 	options: null as null | {

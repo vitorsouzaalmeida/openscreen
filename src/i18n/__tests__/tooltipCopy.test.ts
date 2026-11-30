@@ -6,7 +6,7 @@
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 
 const CATALOG_DIR = resolve(process.cwd(), "src/i18n/locales/en");
 const MAX_LENGTH = 130;

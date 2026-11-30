@@ -63,7 +63,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import ts from "typescript";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { clearHistory, future, past } from "./undoStack";
 
 const ROOT = process.cwd();
@@ -821,7 +821,7 @@ describe("how a write's trigger is read off its call site", () => {
 					};
 				}
 			`),
-		).toBe("local variable \`opts\`");
+		).toBe("local variable `opts`");
 	});
 });
 

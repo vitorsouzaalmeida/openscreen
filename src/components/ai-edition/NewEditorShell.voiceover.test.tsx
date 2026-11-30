@@ -2,7 +2,7 @@
 import "@testing-library/jest-dom";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createElement } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { AxcutAsset, AxcutClip, AxcutDocument } from "@/lib/ai-edition/schema";
 import { createEmptyDocument } from "@/lib/ai-edition/schema";
@@ -278,24 +278,24 @@ describe("paused voiceover preview", () => {
 		useProjectStore.getState().clear();
 	});
 
-	it.each([
-		false,
-		true,
-	])("only stops playback on closing an active take (active=%s)", async (active) => {
-		renderShell();
-		await act(async () => {
-			fireEvent.click(screen.getByText("toggle-preview"));
-		});
-		fireEvent.click(screen.getByText("open-voiceover"));
-		if (active) {
+	it.each([false, true])(
+		"only stops playback on closing an active take (active=%s)",
+		async (active) => {
+			renderShell();
 			await act(async () => {
-				fireEvent.click(screen.getByText("start-recording"));
+				fireEvent.click(screen.getByText("toggle-preview"));
 			});
-		}
-		fireEvent.click(screen.getByText("close-voiceover"));
-		expect(mocks.previewPause).toHaveBeenCalledTimes(active ? 1 : 0);
-		expect(screen.queryByText("close-voiceover")).not.toBeInTheDocument();
-	});
+			fireEvent.click(screen.getByText("open-voiceover"));
+			if (active) {
+				await act(async () => {
+					fireEvent.click(screen.getByText("start-recording"));
+				});
+			}
+			fireEvent.click(screen.getByText("close-voiceover"));
+			expect(mocks.previewPause).toHaveBeenCalledTimes(active ? 1 : 0);
+			expect(screen.queryByText("close-voiceover")).not.toBeInTheDocument();
+		},
+	);
 
 	it("freezes seeking and transport while paused, then keeps the original placement across resume", async () => {
 		renderShell();

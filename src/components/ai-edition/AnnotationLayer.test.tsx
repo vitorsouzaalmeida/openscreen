@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, render } from "@testing-library/react";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import type { AxcutAnnotationRegion } from "@/lib/ai-edition/schema";
 import { publishFootageQuad } from "@/native/footageQuadStore";
 import { AnnotationLayer } from "./AnnotationLayer";

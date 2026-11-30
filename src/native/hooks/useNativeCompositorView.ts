@@ -148,6 +148,10 @@ export function useNativeCompositorView(
 	const previewPerformance = opts.performance ?? DEFAULT_PERFORMANCE;
 	const performanceRef = useRef(previewPerformance);
 	performanceRef.current = previewPerformance;
+	// The same for the sources: the view is created from the ones current when the effect
+	// runs, and `screenPath` alone decides when it runs.
+	const sourcesRef = useRef(opts.sources);
+	sourcesRef.current = opts.sources;
 	/** Re-measures the canvas and sends its rect to the live view, if any. */
 	const scheduleRectUpdateRef = useRef<(() => void) | null>(null);
 
@@ -364,7 +368,7 @@ export function useNativeCompositorView(
 		setBufferSize(initialRect.width, initialRect.height);
 
 		safelyCall("createView", async () => {
-			const result = await createCompositorView(initialRect, opts.sources);
+			const result = await createCompositorView(initialRect, sourcesRef.current);
 			if (disposed) {
 				// The element unmounted before the response came back; clean up.
 				safelyCall("destroyView (late)", () => destroyCompositorView(result.id));
@@ -413,7 +417,7 @@ export function useNativeCompositorView(
 
 	// A new preview resolution is a new rect for the same canvas box, which no resize
 	// announces. The main effect, declared above, has already measured with it on mount.
-	// biome-ignore lint/correctness/useExhaustiveDependencies: the resolution is the trigger; the rect is measured through the ref
+	// The resolution is the trigger; the rect is measured through the ref
 	useEffect(() => {
 		scheduleRectUpdateRef.current?.();
 	}, [previewPerformance.resolution]);

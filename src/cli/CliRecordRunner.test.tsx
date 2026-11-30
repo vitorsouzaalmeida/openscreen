@@ -1,17 +1,15 @@
 // @vitest-environment jsdom
 import { render, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { RecordingStartOutcome } from "@/hooks/useScreenRecorder";
 import { CliRecordRunner } from "./CliRecordRunner";
 
 const recorder = vi.hoisted(() => ({
 	recording: false,
 	saving: false,
-	startRecordingImmediately: vi.fn(
-		async (): Promise<RecordingStartOutcome> => ({
-			kind: "started",
-		}),
-	),
+	startRecordingImmediately: vi.fn(async (): Promise<RecordingStartOutcome> => ({
+		kind: "started",
+	})),
 	toggleRecording: vi.fn(),
 	setMicrophoneEnabled: vi.fn(),
 	setMicrophoneDeviceId: vi.fn(),

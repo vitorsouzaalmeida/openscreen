@@ -2,7 +2,7 @@
 import "@testing-library/jest-dom";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { toast } from "sonner";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { TooltipProvider } from "../ui/tooltip";
 import {
 	HUD_BAR_BOTTOM,
@@ -1019,6 +1019,17 @@ async function flushResizeObservers() {
 
 type HudRect = { x: number; y: number; width: number; height: number };
 
+/**
+ * Sonner takes a dismissed toast out of the list 200 ms later, on a timer that outlives the
+ * test. Left running, it fires once the file's DOM is gone, and React's state update throws
+ * `window is not defined`: an unhandled error that fails a run whose tests all passed.
+ */
+async function toastsGone() {
+	await waitFor(() => {
+		expect(document.querySelector("[data-sonner-toast]")).toBeNull();
+	});
+}
+
 /** The last size asked of the main process, and the content rect sent with it. */
 function lastRequestedHud(): [number, number, HudRect] {
 	const sizeMock = window.electronAPI.setHudOverlaySize as unknown as {
@@ -1140,6 +1151,7 @@ describe("LaunchWindow overlay sizing", () => {
 		await waitFor(() => {
 			expect(lastRequestedHudSize()[1]).toBe(collapsed);
 		});
+		await toastsGone();
 	});
 
 	it("reclaims the overlay once the content shrinks", async () => {
@@ -1725,10 +1737,11 @@ describe("LaunchWindow toasts", () => {
 		vi.stubGlobal("ResizeObserver", CapturingResizeObserver);
 	});
 
-	afterEach(() => {
+	afterEach(async () => {
 		act(() => {
 			toast.dismiss();
 		});
+		await toastsGone();
 		cleanup();
 		vi.unstubAllGlobals();
 	});

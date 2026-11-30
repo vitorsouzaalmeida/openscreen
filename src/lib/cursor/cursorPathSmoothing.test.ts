@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import type { CursorRecordingData, CursorRecordingSample } from "@/native/contracts";
 import { getSmoothedCursorPath } from "./cursorPathSmoothing";
 

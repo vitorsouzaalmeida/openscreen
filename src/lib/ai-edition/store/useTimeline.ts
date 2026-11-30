@@ -283,7 +283,7 @@ export function useTimeline() {
 	// project A's document into B -- the next successful save then wrote A over B. It
 	// also pinned two whole documents per hook instance, and annotations can carry
 	// base64 image data URLs.
-	// biome-ignore lint/correctness/useExhaustiveDependencies: projectId is the trigger, not a read — the body only clears refs.
+	// projectId is the trigger, not a read — the body only clears refs.
 	useEffect(() => {
 		zoomFocusRollbackRef.current = null;
 		zoomFocusLiveRef.current = null;

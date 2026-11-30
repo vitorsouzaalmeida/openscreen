@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { type FootageQuad, footageAt, footagePoint, quadFromPacket, rectQuad } from "./footageQuad";
 
 // A plane leaning away on its right, as the fixed angles draw it, and the same corners under

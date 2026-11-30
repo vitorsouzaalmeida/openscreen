@@ -86,6 +86,11 @@ import { annotationFootageRect, zoomScaleLimit } from "@/native/sceneDescription
 import { ColorField } from "../ColorField";
 import shell from "../NewEditorShell.module.css";
 import {
+	useHasRecordedCursor,
+	useRecordingsHaveCursor,
+	zoomRecordingPaths,
+} from "../recordedCursorTypes";
+import {
 	AudioPane,
 	AudioTrackPane,
 	ChoiceRow,
@@ -96,11 +101,6 @@ import {
 	TranscriptPane,
 	VideoEffectsPane,
 } from "../RightPanes";
-import {
-	useHasRecordedCursor,
-	useRecordingsHaveCursor,
-	zoomRecordingPaths,
-} from "../recordedCursorTypes";
 import { TextColorField } from "../TextColorField";
 import styles from "./EditorShellV4.module.css";
 import { LayoutPicker } from "./LayoutPicker";
@@ -508,7 +508,7 @@ export function ZoomLevelControl({
 	// "" means the field is idle and shows the live level as its placeholder.
 	const [draft, setDraft] = useState("");
 
-	// biome-ignore lint/correctness/useExhaustiveDependencies: region.id is the trigger, not a read — the body resets request state; the level is taken from the render's ref so a same-level other pill still clears the previous pill's pending gen.
+	// region.id is the trigger, not a read — the body resets request state; the level is taken from the render's ref so a same-level other pill still clears the previous pill's pending gen.
 	useEffect(() => {
 		genRef.current += 1;
 		pendingRef.current.clear();
@@ -745,7 +745,7 @@ export function AnnotationSizeField({
 	// before its blur can fire. A size typed and never blurred is committed on the way out.
 	const pendingRef = useRef({ draft, size, onCommit });
 	pendingRef.current = { draft, size, onCommit };
-	// biome-ignore lint/correctness/useExhaustiveDependencies: runs once, on unmount; the ref carries the latest draft.
+	// Runs once, on unmount; the ref carries the latest draft.
 	useEffect(
 		() => () => {
 			const { draft: left, size: live, onCommit: commit } = pendingRef.current;

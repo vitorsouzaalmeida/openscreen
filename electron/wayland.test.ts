@@ -1,21 +1,21 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { configureWaylandSupport, usesWaylandBackend } from "./wayland";
 
 describe("Wayland startup configuration", () => {
-	it.each([
-		{ XDG_SESSION_TYPE: "wayland" },
-		{ WAYLAND_DISPLAY: "wayland-1" },
-	])("defaults to Wayland when the environment advertises a Wayland session: %j", (env) => {
-		const commandLine = {
-			appendSwitch: vi.fn(),
-			hasSwitch: vi.fn(() => false),
-			getSwitchValue: vi.fn(() => ""),
-		};
-		configureWaylandSupport(commandLine, env);
-		expect(commandLine.appendSwitch).toHaveBeenCalledWith("ozone-platform", "wayland");
-		expect(commandLine.appendSwitch).toHaveBeenCalledWith("force-device-scale-factor", "1");
-		expect(commandLine.appendSwitch).toHaveBeenCalledWith("disable-features", "Vulkan");
-	});
+	it.each([{ XDG_SESSION_TYPE: "wayland" }, { WAYLAND_DISPLAY: "wayland-1" }])(
+		"defaults to Wayland when the environment advertises a Wayland session: %j",
+		(env) => {
+			const commandLine = {
+				appendSwitch: vi.fn(),
+				hasSwitch: vi.fn(() => false),
+				getSwitchValue: vi.fn(() => ""),
+			};
+			configureWaylandSupport(commandLine, env);
+			expect(commandLine.appendSwitch).toHaveBeenCalledWith("ozone-platform", "wayland");
+			expect(commandLine.appendSwitch).toHaveBeenCalledWith("force-device-scale-factor", "1");
+			expect(commandLine.appendSwitch).toHaveBeenCalledWith("disable-features", "Vulkan");
+		},
+	);
 
 	it.each(["x11", "wayland", "auto"])("preserves an explicit ozone-platform=%s", (platform) => {
 		const switches = new Map([["ozone-platform", platform]]);
@@ -73,20 +73,23 @@ describe("Wayland startup configuration", () => {
 		["ubuntu:GNOME", "Vulkan,GlobalShortcutsPortalPreferredTrigger"],
 		["KDE", "Vulkan"],
 		[undefined, "Vulkan"],
-	])("keeps the shortcuts portal off on GNOME only (XDG_CURRENT_DESKTOP=%j)", (desktop, disabled) => {
-		// On GNOME the portal asks the user to add the shortcut at every launch.
-		const switches = new Map<string, string>();
-		const commandLine = {
-			hasSwitch: (name: string) => switches.has(name),
-			getSwitchValue: (name: string) => switches.get(name) ?? "",
-			appendSwitch: (name: string, value?: string) => switches.set(name, value ?? ""),
-		};
-		configureWaylandSupport(commandLine, {
-			XDG_SESSION_TYPE: "wayland",
-			XDG_CURRENT_DESKTOP: desktop,
-		});
-		expect(switches.get("disable-features")).toBe(disabled);
-	});
+	])(
+		"keeps the shortcuts portal off on GNOME only (XDG_CURRENT_DESKTOP=%j)",
+		(desktop, disabled) => {
+			// On GNOME the portal asks the user to add the shortcut at every launch.
+			const switches = new Map<string, string>();
+			const commandLine = {
+				hasSwitch: (name: string) => switches.has(name),
+				getSwitchValue: (name: string) => switches.get(name) ?? "",
+				appendSwitch: (name: string, value?: string) => switches.set(name, value ?? ""),
+			};
+			configureWaylandSupport(commandLine, {
+				XDG_SESSION_TYPE: "wayland",
+				XDG_CURRENT_DESKTOP: desktop,
+			});
+			expect(switches.get("disable-features")).toBe(disabled);
+		},
+	);
 
 	it.each([{}, { XDG_SESSION_TYPE: "x11" }])("leaves a non-Wayland session alone: %j", (env) => {
 		const commandLine = {

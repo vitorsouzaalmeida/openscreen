@@ -5,7 +5,7 @@
 // side and the other goes red — which is the point: a silent divergence here is a progress
 // bar that lies, and it has already shipped once (OpenScreen#371, the "frozen at ~80%").
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { clipOutputFrameCount, outputFrameCount } from "./outputFrameCount";
 
 const FPS = 30;

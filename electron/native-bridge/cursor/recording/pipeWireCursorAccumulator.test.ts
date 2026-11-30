@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { NdjsonLineReader, PipeWireCursorAccumulator } from "./pipeWireCursorAccumulator";
 
 function sample(timestampMs: number, x: number, y: number, extra: Record<string, unknown> = {}) {

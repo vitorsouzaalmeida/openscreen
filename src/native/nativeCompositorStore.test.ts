@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { DEFAULT_EDITOR_SETTINGS } from "@/lib/ai-edition/store/editorSettings";
 import type { CompositorParamValue } from "./contracts";
 

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { cameraTrackSchema } from "@/lib/ai-edition/schema";
 import type { RecorderHandle } from "./recorderHandle";
 import { webcamOffsetMsFrom } from "./useScreenRecorder";

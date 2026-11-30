@@ -5,7 +5,7 @@
 // finishes holds that queue — and everything behind it. The pure decision
 // (`documentAfterProbedDuration`) is covered next door; this covers what surrounds
 // it — the guards, the bounded save, and what the auto-zoom pass is handed.
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 vi.mock("@/contexts/ShortcutsContext", async () => {
 	const { DEFAULT_SHORTCUTS } = await import("@/lib/shortcuts");

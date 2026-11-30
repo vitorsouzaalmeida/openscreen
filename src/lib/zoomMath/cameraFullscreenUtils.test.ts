@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import type { CameraFullscreenRegion } from "@/components/video-editor/types";
 import { computeCameraFullscreenProgress } from "./cameraFullscreenUtils";
 import { TRANSITION_WINDOW_MS } from "./constants";

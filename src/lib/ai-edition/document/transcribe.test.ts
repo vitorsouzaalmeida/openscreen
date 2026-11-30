@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { type AxcutDocument, axcutSchemaVersion, transcriptSchema } from "../schema";
 import { classifyTranscriptionError } from "../transcription/status";
 import { transcribeAsset } from "./transcribe";

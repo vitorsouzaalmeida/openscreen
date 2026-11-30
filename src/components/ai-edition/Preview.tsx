@@ -189,13 +189,14 @@ export function Preview({
 	// here would take the card and its Retry button away from a stage that is
 	// still frozen. A same-id source whose URL changed does re-run the load
 	// algorithm, and the resulting recovery clears the failure on its own.
-	const sourceKey = previewSources.map((source) => `${source.id}::${source.src}`).join("|");
-	// biome-ignore lint/correctness/useExhaustiveDependencies: keyed on the source list's identity, read through previewSources
+	//
+	// The test below is the whole rule, so the effect can run on every new list: a list that
+	// still holds the failed asset hands the same state back, and React drops the update.
 	useEffect(() => {
 		setFailure((prev) =>
 			prev && !previewSources.some((source) => source.id === prev.assetId) ? null : prev,
 		);
-	}, [sourceKey]);
+	}, [previewSources]);
 	const handleVideoError = useCallback((assetId: string, detail: string) => {
 		setFailure({ assetId, detail });
 	}, []);

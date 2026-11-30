@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { Dialog, DialogContent, DialogTitle } from "./dialog";
 import { TOOLTIP_GAP_PX, Tooltip, TooltipProvider } from "./tooltip";
 

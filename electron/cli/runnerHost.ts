@@ -202,7 +202,7 @@ export function createRunnerHost<W extends RunnerWindow>(
 		}
 		const handle = await run.partial.handle;
 		// A write can be short, on a full disk for one: the chunk is acknowledged only once whole.
-		for (let done = 0; done < bytes.byteLength; ) {
+		for (let done = 0; done < bytes.byteLength;) {
 			const { bytesWritten } = await handle.write(
 				bytes,
 				done,

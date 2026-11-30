@@ -3,7 +3,7 @@
 // tool descriptions. These tests pin the two properties that made the copies
 // disagree — the mapping is NOT linear, and `customScale` wins but is clamped.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { getZoomScale, ZOOM_DEPTH_SCALES } from "@/components/video-editor/types";
 import {
 	effectiveZoomScale,

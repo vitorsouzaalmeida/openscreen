@@ -7,7 +7,7 @@
 // the moment that gap closes: the clip gets its real length AND the regions become
 // anchored, so nothing is left on the fragile raw-ms-only representation.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import type { AxcutDocument } from "../schema";
 import { documentSchema } from "../schema";
 import { migrateProjectDataToAxcutDocument } from "./migrate";

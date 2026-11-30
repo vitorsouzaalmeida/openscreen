@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import type { WebContents } from "electron";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { ExportJobs, isExportId } from "./exportJobs";
 
 function owner(id = 1) {
@@ -94,17 +94,12 @@ describe("export jobs", () => {
 		await expect(run).resolves.toBe(5);
 	});
 
-	it.each([
-		undefined,
-		null,
-		1,
-		{},
-		"",
-		"a/b",
-		"a".repeat(129),
-	])("rejects malformed IDs: %j", (id) => {
-		expect(isExportId(id)).toBe(false);
-	});
+	it.each([undefined, null, 1, {}, "", "a/b", "a".repeat(129)])(
+		"rejects malformed IDs: %j",
+		(id) => {
+			expect(isExportId(id)).toBe(false);
+		},
+	);
 
 	it("rejects an invalid start before invoking native code", async () => {
 		const start = vi.fn(() => pending());

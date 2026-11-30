@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import type { KeyRecordingData, KeyRecordingSample } from "@/lib/keystrokes/keyRecording";
 import { KEY_SOUND_SAMPLES } from "@/lib/keystrokes/keySoundSamples";
 import {

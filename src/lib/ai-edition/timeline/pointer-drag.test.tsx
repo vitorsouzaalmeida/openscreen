@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { fireEvent, render } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { startGlobalPointerDrag } from "./pointer-drag";
 
 // `Element` declares the three pointer-capture methods as always present, but jsdom

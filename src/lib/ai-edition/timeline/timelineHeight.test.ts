@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import {
 	CLIP_ROW_GAP_PX,
 	CLIP_ROW_HEIGHT_PX,

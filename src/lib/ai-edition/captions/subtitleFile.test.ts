@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import type { AxcutDocument } from "../schema";
 import { patchCaptionSettings } from "./settings";
 import { formatSubtitleFile, subtitleCuesForExport } from "./subtitleFile";

@@ -2,7 +2,7 @@
 // coordinates — and one rule that is the opposite of the clip lane's, pinned here because it
 // was settled deliberately: a take insertion does NOT lengthen the film.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import type { AxcutDocument } from "../schema";
 import { collapseTracksToPills, removeAudioTrack } from "./audioTracks";
 import { insertGeneratedClip } from "./insertion";

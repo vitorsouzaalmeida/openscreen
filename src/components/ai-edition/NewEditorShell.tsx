@@ -1316,9 +1316,8 @@ export function NewEditorShell() {
 		// An audio track is stored as one fragment per clip it covers; the user
 		// copied the PILL, so collapse it back before it goes on the clipboard.
 		if (sel.kind === "audio") {
-			const { collapseTracksToPills, trackGroupId } = await import(
-				"@/lib/ai-edition/document/audioTracks"
-			);
+			const { collapseTracksToPills, trackGroupId } =
+				await import("@/lib/ai-edition/document/audioTracks");
 			const [pill] = collapseTracksToPills(
 				tl.audioTracks.filter((t) => trackGroupId(t) === sel.id),
 			);

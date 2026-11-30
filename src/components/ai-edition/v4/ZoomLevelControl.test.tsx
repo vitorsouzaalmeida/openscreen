@@ -2,7 +2,7 @@
 import "@testing-library/jest-dom";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { ZOOM_DEPTH_SCALES, type ZoomDepth } from "@/components/video-editor/types";
 
 // The pane is only reachable with a project open and a zoom region selected, so drive the

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import type { AxcutZoomRegion } from "../schema";
 import { screenTimeMs } from "./speed";
 import { computeZoomPreviewTransform } from "./zoom-preview";

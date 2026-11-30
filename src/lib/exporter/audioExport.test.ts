@@ -14,7 +14,7 @@ import {
 	StreamTarget,
 	type StreamTargetChunk,
 } from "mediabunny";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { type AxcutDocument, createEmptyDocument } from "@/lib/ai-edition/schema";
 import { exportIsSilent, extractAudio, isolateAudioTrack } from "./audioExport";
 
@@ -150,45 +150,45 @@ describe("extractAudio", () => {
 		vi.useRealTimers();
 	});
 
-	it.each([
-		"wav",
-		"m4a",
-	] as const)("writes the same %s streamed in chunks as buffered whole", async (format) => {
-		const video = await pcmFixture();
+	it.each(["wav", "m4a"] as const)(
+		"writes the same %s streamed in chunks as buffered whole",
+		async (format) => {
+			const video = await pcmFixture();
 
-		// As the export did before it streamed: the whole file in, the whole file out.
-		const buffered = new BufferTarget();
-		await extractAudio(new BlobSource(new Blob([video])), buffered, format);
+			// As the export did before it streamed: the whole file in, the whole file out.
+			const buffered = new BufferTarget();
+			await extractAudio(new BlobSource(new Blob([video])), buffered, format);
 
-		// As the runner does: ranges read on demand, chunks written at their position.
-		let reads = 0;
-		let written = new Uint8Array(0);
-		const source = new StreamSource({
-			getSize: () => video.byteLength,
-			read: (start, end) => {
-				reads++;
-				return video.slice(start, end);
-			},
-			maxCacheSize: 64 * 1024,
-		});
-		const writable = new WritableStream<StreamTargetChunk>({
-			write: ({ data, position }) => {
-				if (position + data.byteLength > written.byteLength) {
-					const grown = new Uint8Array(position + data.byteLength);
-					grown.set(written);
-					written = grown;
-				}
-				written.set(data, position);
-			},
-		});
-		await extractAudio(
-			source,
-			new StreamTarget(writable, { chunked: true, chunkSize: 64 * 1024 }),
-			format,
-		);
+			// As the runner does: ranges read on demand, chunks written at their position.
+			let reads = 0;
+			let written = new Uint8Array(0);
+			const source = new StreamSource({
+				getSize: () => video.byteLength,
+				read: (start, end) => {
+					reads++;
+					return video.slice(start, end);
+				},
+				maxCacheSize: 64 * 1024,
+			});
+			const writable = new WritableStream<StreamTargetChunk>({
+				write: ({ data, position }) => {
+					if (position + data.byteLength > written.byteLength) {
+						const grown = new Uint8Array(position + data.byteLength);
+						grown.set(written);
+						written = grown;
+					}
+					written.set(data, position);
+				},
+			});
+			await extractAudio(
+				source,
+				new StreamTarget(writable, { chunked: true, chunkSize: 64 * 1024 }),
+				format,
+			);
 
-		expect(reads).toBeGreaterThan(1);
-		expect(buffered.buffer?.byteLength).toBeGreaterThan(500_000);
-		expect(Buffer.from(written).equals(Buffer.from(buffered.buffer as ArrayBuffer))).toBe(true);
-	});
+			expect(reads).toBeGreaterThan(1);
+			expect(buffered.buffer?.byteLength).toBeGreaterThan(500_000);
+			expect(Buffer.from(written).equals(Buffer.from(buffered.buffer as ArrayBuffer))).toBe(true);
+		},
+	);
 });

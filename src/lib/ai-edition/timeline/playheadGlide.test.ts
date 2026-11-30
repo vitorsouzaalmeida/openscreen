@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { glidePlayhead, PLAYHEAD_GLIDE_MIN_PX, PLAYHEAD_GLIDE_MS } from "./playheadGlide";
 
 /** A playhead inside a 1000px-wide track, with a stand-in for Web Animations (jsdom has none). */

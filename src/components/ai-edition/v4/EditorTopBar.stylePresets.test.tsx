@@ -6,7 +6,7 @@ import "@testing-library/jest-dom";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vite-plus/test";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ShortcutsProvider } from "@/contexts/ShortcutsContext";
 import {

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { offersStarPrompt, STAR_PROMPT_AT_EXPORT, type StarPromptState } from "./star-prompt";
 
 const state = (patch: Partial<StarPromptState> = {}): StarPromptState => ({

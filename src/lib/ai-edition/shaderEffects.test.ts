@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import type { AxcutDocument, AxcutShaderEffect, AxcutShaderEffectRange } from "./schema";
 import { createEmptyDocument } from "./schema";
 import {

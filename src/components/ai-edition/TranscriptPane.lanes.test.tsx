@@ -7,7 +7,7 @@
 import "@testing-library/jest-dom";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import type {
 	AxcutAsset,
 	AxcutAudioTrack,
@@ -118,8 +118,7 @@ function mount(audioTracks: AxcutAudioTrack[]) {
 			zoomRanges: [],
 			audioTracks,
 			legacyEditor: null,
-			// biome-ignore lint/suspicious/noExplicitAny: fixture, not a schema exercise
-		} as any,
+		},
 		status: "ready",
 		error: null,
 		dirty: false,

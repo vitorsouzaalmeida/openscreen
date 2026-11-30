@@ -1,7 +1,6 @@
 import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { NotesToolbar } from "./NotesToolbar";
 import {
 	clampNotesFontSize,
 	clampTeleprompterSpeed,
@@ -17,6 +16,7 @@ import {
 	saveNotesTeleprompterSettings,
 	TELEPROMPTER_SPEED_STEP,
 } from "./notesTeleprompter";
+import { NotesToolbar } from "./NotesToolbar";
 import "./NotesWindow.css";
 
 export function NotesWindow() {

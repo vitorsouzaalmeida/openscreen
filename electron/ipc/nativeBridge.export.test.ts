@@ -1,7 +1,7 @@
 // An MP4 export started with an ID runs as a job of its window, so a cancel naming that ID
 // reaches the native control, and the native cancellation comes back as CANCELLED.
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { NativeBridgeResponse } from "../../src/native/contracts";
 import { type NativeBridgeContext, registerNativeBridgeHandlers } from "./nativeBridge";
 
