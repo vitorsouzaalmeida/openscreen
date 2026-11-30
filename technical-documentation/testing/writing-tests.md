@@ -6,7 +6,7 @@ This project uses Vitest for unit/integration tests, plus Playwright for desktop
 
 | Test type | Config | What it is for | Run it |
 |---|---|---|---|
-| Unit | `vitest.config.ts` | Logic, data transformations, React behavior, and integrations that do not require real browser media/graphics APIs. | `npx vitest --run <path>` while working, `npm run test` once at the end |
+| Unit | the `test` block of `vite.config.ts` | Logic, data transformations, React behavior, and integrations that do not require real browser media/graphics APIs. | `vp test <path>` while working, `vp test` once at the end |
 | End-to-end / Playwright | `playwright.config.ts` | Full workflows under `tests/e2e`, including Electron/native integration checklists and export flows. | `npm run test:e2e` |
 
 > There used to be a third tier — "browser tests" in real headless Chromium via
@@ -18,10 +18,13 @@ This project uses Vitest for unit/integration tests, plus Playwright for desktop
 
 ## Unit tests
 
-**Config:** `vitest.config.ts`  
+**Config:** the `test` block of `vite.config.ts`  
 **Runs in:** Node by default; jsdom only for files that ask for it  
 **File pattern:** `{src,electron,scripts}/**/*.test.{ts,tsx,mjs}`  
-**Command:** `npm run test`
+**Command:** `vp test`
+
+The runner is Vitest 5, through [Vite+](https://viteplus.dev/guide/test). Import its API from
+`vite-plus/test`, not from `vitest`: `import { describe, expect, it, vi } from "vite-plus/test";`.
 
 Use unit tests for pure logic, utility functions, data transformations, and React behavior.
 
@@ -29,7 +32,7 @@ Use unit tests for pure logic, utility functions, data transformations, and Reac
 
 Building a jsdom for a test that never touches the DOM was this suite's single largest
 cost — 719s of cumulative environment setup against 89s of actual test time. So
-`vitest.config.ts` sets `environment: "node"`, and the 37 files that genuinely need a DOM
+`vite.config.ts` sets `environment: "node"`, and the 37 files that genuinely need a DOM
 opt in with a docblock on line 1:
 
 ```ts
@@ -93,14 +96,15 @@ The full run is ~1670 tests over 140 files and takes over a minute. Run it once,
 task — not after each edit.
 
 ```bash
-npx vitest --run src/lib/foo.test.ts   # one file, while you work (1-10s)
-npx vitest --run src/lib/ai-edition    # one directory
-npm run test:changed                   # only what the working tree touches
-npx vitest --run --changed main        # only what the branch diff touches
-npm run test                           # everything (~80s), once, before committing
+vp test src/lib/foo.test.ts   # one file, while you work (1-10s)
+vp test src/lib/ai-edition    # one directory
+vp test --changed             # only what the working tree touches
+vp test --changed main        # only what the branch diff touches
+vp test                       # everything, once, before committing
 ```
 
-`npm run test:watch` never terminates — don't start it from a script or an agent session.
+`vp test` runs once and exits. `vp test watch` (`npm run test:watch`) never terminates — don't
+start it from a script or an agent session.
 
 ---
 

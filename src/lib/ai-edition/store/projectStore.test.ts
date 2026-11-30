@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { saveWithDeadline, useProjectStore, waitForDocumentSaves } from "./projectStore";
 import { clearHistory, past, pushHistory } from "./undoStack";
 
@@ -44,6 +44,17 @@ vi.mock("sonner", () => ({
 	toast: { error: toastMocks.error },
 }));
 
+type ElectronApi = Window["electronAPI"];
+
+/** Test-only stub of the legacy contextBridge surface: the one method this store calls. */
+function stubElectronApi(api: Pick<ElectronApi, "findRecordingCamera">) {
+	(window as { electronAPI?: unknown }).electronAPI = api;
+}
+
+function removeElectronApi() {
+	delete (window as { electronAPI?: unknown }).electronAPI;
+}
+
 const sampleDoc = {
 	// ponytail: the bridge contract after the migration hoist is v6 — every
 	// load site (DocumentService, browserShim) runs `migrateRawDocumentToCurrent`
@@ -85,14 +96,12 @@ describe("useProjectStore", () => {
 		}
 		toastMocks.error.mockReset();
 		durationMocks.probeAudioDuration.mockReset();
-		// biome-ignore lint/suspicious/noExplicitAny: test-only stub of the legacy contextBridge surface
-		(window as any).electronAPI = { findRecordingCamera: vi.fn() };
+		stubElectronApi({ findRecordingCamera: vi.fn() });
 	});
 
 	afterEach(() => {
 		vi.clearAllMocks();
-		// biome-ignore lint/suspicious/noExplicitAny: test-only stub of the legacy contextBridge surface
-		delete (window as any).electronAPI;
+		removeElectronApi();
 	});
 
 	it("createProject stores the returned document and bumps revision", async () => {
@@ -156,8 +165,7 @@ describe("useProjectStore", () => {
 			error: null,
 		});
 		bridgeMocks.save.mockImplementation(async (document) => ({ success: true, document }));
-		// biome-ignore lint/suspicious/noExplicitAny: test-only stub of the legacy contextBridge surface
-		(window as any).electronAPI.findRecordingCamera.mockImplementation(async (path: string) => {
+		vi.mocked(window.electronAPI.findRecordingCamera).mockImplementation(async (path: string) => {
 			if (path === "/tmp/screen1.webm") {
 				return { success: true, webcamVideoPath: "/tmp/screen1-webcam.webm", offsetMs: 0 };
 			}
@@ -225,8 +233,7 @@ describe("useProjectStore", () => {
 			error: null,
 		});
 		bridgeMocks.save.mockImplementation(async (document) => ({ success: true, document }));
-		// biome-ignore lint/suspicious/noExplicitAny: test-only stub of the legacy contextBridge surface
-		(window as any).electronAPI.findRecordingCamera.mockResolvedValue({
+		vi.mocked(window.electronAPI.findRecordingCamera).mockResolvedValue({
 			success: true,
 			webcamVideoPath: "/tmp/screen-webcam.webm",
 			offsetMs: -192.80000000447035,
@@ -259,8 +266,7 @@ describe("useProjectStore", () => {
 			status: "ready",
 			error: null,
 		});
-		// biome-ignore lint/suspicious/noExplicitAny: test-only stub of the legacy contextBridge surface
-		(window as any).electronAPI.findRecordingCamera.mockResolvedValue({
+		vi.mocked(window.electronAPI.findRecordingCamera).mockResolvedValue({
 			success: false,
 			error: "No camera attached to this recording",
 		});
@@ -291,8 +297,9 @@ describe("useProjectStore", () => {
 			status: "ready",
 			error: null,
 		});
-		// biome-ignore lint/suspicious/noExplicitAny: test-only stub of the legacy contextBridge surface
-		(window as any).electronAPI.findRecordingCamera.mockRejectedValue(new Error("bridge exploded"));
+		vi.mocked(window.electronAPI.findRecordingCamera).mockRejectedValue(
+			new Error("bridge exploded"),
+		);
 		bridgeMocks.addAsset.mockResolvedValue({
 			assetId: "asset_1",
 			document: {
@@ -639,10 +646,9 @@ describe("useProjectStore", () => {
 		}
 
 		beforeEach(() => {
-			// biome-ignore lint/suspicious/noExplicitAny: test-only stub of the legacy contextBridge surface
-			(window as any).electronAPI = {
+			stubElectronApi({
 				findRecordingCamera: vi.fn().mockResolvedValue({ success: false }),
-			};
+			});
 		});
 
 		it("does not reinstall a deleted project's document", async () => {

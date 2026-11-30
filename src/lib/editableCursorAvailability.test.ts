@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { offersEditableCursor } from "./editableCursorAvailability";
 
 const answer = (available: boolean, success = true) => vi.fn(async () => ({ success, available }));

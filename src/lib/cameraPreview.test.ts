@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { cameraPreviewBounds, resizedCameraPreviewBounds } from "./cameraPreview";
 
 const workArea = { x: 0, y: 25, width: 1512, height: 900 };

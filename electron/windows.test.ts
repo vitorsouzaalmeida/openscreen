@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const electron = vi.hoisted(() => {
 	type Rect = { x: number; y: number; width: number; height: number };

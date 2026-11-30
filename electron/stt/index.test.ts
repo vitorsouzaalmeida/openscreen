@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vite-plus/test";
 
 import { planChunks } from "./chunking";
 import { _resetSttManagerForTests, getSttManager, SttManager, shutdownStt } from "./index";
@@ -320,17 +320,17 @@ describe("SttManager", () => {
 	// Both spellings of "detect it for me". `"auto"` is the one the request
 	// contract documents, and it is truthy — which is exactly how it used to slip
 	// past the pin and let every chunk detect its own language.
-	it.each([
-		["omitted", undefined] as const,
-		["auto", "auto"] as const,
-	])("pins later chunks to the language detected on the first one (%s)", async (_label, language) => {
-		const mgr = new SttManager();
-		await mgr.init({ modelsBaseDir: "/tmp/fake-stt-models" });
-		await mgr.transcribe({ samples: new Float32Array(200 * 16000), language });
-		const languages = fakeWhisperServer.transcribe.mock.calls.map(([req]) => req.language);
-		expect(languages[0]).toBeUndefined();
-		expect(languages.slice(1).every((l) => l === "en")).toBe(true);
-	});
+	it.each([["omitted", undefined] as const, ["auto", "auto"] as const])(
+		"pins later chunks to the language detected on the first one (%s)",
+		async (_label, language) => {
+			const mgr = new SttManager();
+			await mgr.init({ modelsBaseDir: "/tmp/fake-stt-models" });
+			await mgr.transcribe({ samples: new Float32Array(200 * 16000), language });
+			const languages = fakeWhisperServer.transcribe.mock.calls.map(([req]) => req.language);
+			expect(languages[0]).toBeUndefined();
+			expect(languages.slice(1).every((l) => l === "en")).toBe(true);
+		},
+	);
 
 	it("hands the names and terms to every chunk, not only the first", async () => {
 		const mgr = new SttManager();

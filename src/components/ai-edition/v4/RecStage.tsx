@@ -193,16 +193,18 @@ export function RecStage({
 	// Seed the device hooks' local "selected" state from the persisted prefs
 	// once devices are enumerated, so the dropdown reflects the last real
 	// choice instead of the hook's own "first device" default.
+	const { devices: micList, setSelectedDeviceId: selectMic } = micDevices;
+	const { devices: camList, setSelectedDeviceId: selectCam } = camDevices;
 	useEffect(() => {
-		if (prefs.micDeviceId && micDevices.devices.some((d) => d.deviceId === prefs.micDeviceId)) {
-			micDevices.setSelectedDeviceId(prefs.micDeviceId);
+		if (prefs.micDeviceId && micList.some((d) => d.deviceId === prefs.micDeviceId)) {
+			selectMic(prefs.micDeviceId);
 		}
-	}, [prefs.micDeviceId, micDevices.devices, micDevices.setSelectedDeviceId]);
+	}, [prefs.micDeviceId, micList, selectMic]);
 	useEffect(() => {
-		if (prefs.camDeviceId && camDevices.devices.some((d) => d.deviceId === prefs.camDeviceId)) {
-			camDevices.setSelectedDeviceId(prefs.camDeviceId);
+		if (prefs.camDeviceId && camList.some((d) => d.deviceId === prefs.camDeviceId)) {
+			selectCam(prefs.camDeviceId);
 		}
-	}, [prefs.camDeviceId, camDevices.devices, camDevices.setSelectedDeviceId]);
+	}, [prefs.camDeviceId, camList, selectCam]);
 
 	// Live proof the selected devices actually work — a level meter for mic,
 	// a real <video> feed for camera — instead of just toggling a pref flag.

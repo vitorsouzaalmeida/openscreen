@@ -4,7 +4,7 @@
  * reports; an addon that reports none leaves it to this hook, against the wall clock at 1×.
  */
 import { renderHook } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { AxcutClip } from "@/lib/ai-edition/schema";
 import { publishNativePosition } from "./nativeSync";
 

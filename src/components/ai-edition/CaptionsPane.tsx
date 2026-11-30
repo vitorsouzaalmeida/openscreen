@@ -48,8 +48,8 @@ import { TEXT_FONT_FAMILIES } from "@/lib/textFonts";
 import styles from "./NewEditorShell.module.css";
 import { ChoiceRow, SliderCell, Toggle } from "./RightPanes";
 import { TextColorField } from "./TextColorField";
-import { useTranscriptionLabel } from "./TranscriptionStatus";
 import { transcriptionBusyLabel } from "./transcriptionBusyLabel";
+import { useTranscriptionLabel } from "./TranscriptionStatus";
 
 const CAPTION_ANCHORS = (["top", "bottom"] as const).flatMap((v) =>
 	(["left", "center", "right"] as const).map((h) => [v, h] as const),

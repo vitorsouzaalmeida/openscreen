@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 vi.mock("@/contexts/ShortcutsContext", async () => {
 	const { DEFAULT_SHORTCUTS } = await import("@/lib/shortcuts");
@@ -285,46 +285,45 @@ describe("NewEditorShell timeline height", () => {
 		{ rowCount: 20, deltaY: 0, expectedOffset: 0 },
 		{ rowCount: 20, deltaY: -1, expectedOffset: 0 },
 		{ rowCount: 20, deltaY: 1, expectedOffset: -1 },
-	])("stores only what the panel moved by after a $deltaY px resize with $rowCount capped annotation rows", async ({
-		rowCount,
-		deltaY,
-		expectedOffset,
-	}) => {
-		useProjectStore.getState().clear();
-		const doc = createEmptyDocument({ projectId: "p", title: "t" });
-		doc.annotations = Array.from({ length: rowCount }, (_, i) =>
-			annotationRegionSchema.parse({
-				id: `ann-${i}`,
-				startMs: 0,
-				endMs: 5000,
-				type: "text",
-				content: "Hello",
-				zIndex: i,
-				position: { x: 20, y: 20 },
-				size: { width: 30, height: 20 },
-				style: { color: "#ffffff", fontSize: 32, fontFamily: "Inter" },
-			}),
-		);
-		useProjectStore.setState({ document: doc });
-		const { container } = renderShell();
-		const root = container.firstElementChild as HTMLElement;
-		const handle = container.querySelector(
-			'[role="separator"][aria-orientation="horizontal"]',
-		) as HTMLElement;
-		expect(root.style.gridTemplateRows).toBe(rows(MAX_TIMELINE_HEIGHT_PX));
+	])(
+		"stores only what the panel moved by after a $deltaY px resize with $rowCount capped annotation rows",
+		async ({ rowCount, deltaY, expectedOffset }) => {
+			useProjectStore.getState().clear();
+			const doc = createEmptyDocument({ projectId: "p", title: "t" });
+			doc.annotations = Array.from({ length: rowCount }, (_, i) =>
+				annotationRegionSchema.parse({
+					id: `ann-${i}`,
+					startMs: 0,
+					endMs: 5000,
+					type: "text",
+					content: "Hello",
+					zIndex: i,
+					position: { x: 20, y: 20 },
+					size: { width: 30, height: 20 },
+					style: { color: "#ffffff", fontSize: 32, fontFamily: "Inter" },
+				}),
+			);
+			useProjectStore.setState({ document: doc });
+			const { container } = renderShell();
+			const root = container.firstElementChild as HTMLElement;
+			const handle = container.querySelector(
+				'[role="separator"][aria-orientation="horizontal"]',
+			) as HTMLElement;
+			expect(root.style.gridTemplateRows).toBe(rows(MAX_TIMELINE_HEIGHT_PX));
 
-		await act(async () => {
-			fireEvent.pointerDown(handle, { clientY: 400 });
-			fireEvent.pointerMove(window, { clientY: 400 + deltaY });
-			fireEvent.pointerUp(window);
-		});
-		expect(localStorage.getItem(TIMELINE_HEIGHT_OFFSET_KEY)).toBe(String(expectedOffset));
+			await act(async () => {
+				fireEvent.pointerDown(handle, { clientY: 400 });
+				fireEvent.pointerMove(window, { clientY: 400 + deltaY });
+				fireEvent.pointerUp(window);
+			});
+			expect(localStorage.getItem(TIMELINE_HEIGHT_OFFSET_KEY)).toBe(String(expectedOffset));
 
-		await act(async () => {
-			useProjectStore.setState({ document: { ...doc, annotations: [] } });
-		});
-		expect(root.style.gridTemplateRows).toBe(
-			rows(EMPTY_TIMELINE_CONTENT_HEIGHT_PX + expectedOffset),
-		);
-	});
+			await act(async () => {
+				useProjectStore.setState({ document: { ...doc, annotations: [] } });
+			});
+			expect(root.style.gridTemplateRows).toBe(
+				rows(EMPTY_TIMELINE_CONTENT_HEIGHT_PX + expectedOffset),
+			);
+		},
+	);
 });

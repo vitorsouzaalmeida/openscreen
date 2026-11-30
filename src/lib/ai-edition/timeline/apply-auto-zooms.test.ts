@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vite-plus/test";
 import type { CursorTelemetryPoint } from "@/components/video-editor/types";
 import { type AxcutDocument, createEmptyDocument } from "../schema";
 import {

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { fireEvent, render } from "@testing-library/react";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import { rectQuad } from "@/lib/ai-edition/annotations/footageQuad";
 import type { AxcutAnnotationRegion } from "@/lib/ai-edition/schema";
 import { MaskGimbal } from "./MaskGimbal";

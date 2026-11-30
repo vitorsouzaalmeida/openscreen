@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { laneEventsBetween, laneEventsSpan, laneMarks, placeLaneEvents } from "./input-lane";
 
 const event = (timeMs: number, muted = false) => ({ timeMs, muted });

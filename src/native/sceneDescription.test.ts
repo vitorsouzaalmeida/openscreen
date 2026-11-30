@@ -5,7 +5,7 @@
 // and verify every derivation branch listed in the spec (background / clips / zoomRegions /
 // crop / settings mapping / output dims).
 
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vite-plus/test";
 import {
 	type CursorTelemetryPoint,
 	DEFAULT_CROP_REGION,
@@ -1643,34 +1643,32 @@ describe("buildSceneDescription.settings mapping", () => {
 		});
 	}
 
-	it.each([
-		"dual-frame",
-		"vertical-stack",
-	] as const)("ships a rectangle for %s, whatever shape the user last picked under PiP", (preset) => {
-		// The shape picker is hidden for the block layouts, but the setting survives
-		// from the last time PiP was active — shipping it raw is what rounded the
-		// side-by-side camera off into a disc.
-		const scene = buildSceneDescription(
-			docWithCamera({ webcamLayoutPreset: preset, webcamMaskShape: "circle" }),
-		);
-		expect(scene.layout.webcamShape).toBe("rectangle");
-	});
+	it.each(["dual-frame", "vertical-stack"] as const)(
+		"ships a rectangle for %s, whatever shape the user last picked under PiP",
+		(preset) => {
+			// The shape picker is hidden for the block layouts, but the setting survives
+			// from the last time PiP was active — shipping it raw is what rounded the
+			// side-by-side camera off into a disc.
+			const scene = buildSceneDescription(
+				docWithCamera({ webcamLayoutPreset: preset, webcamMaskShape: "circle" }),
+			);
+			expect(scene.layout.webcamShape).toBe("rectangle");
+		},
+	);
 
-	it.each([
-		"circle",
-		"rounded",
-		"square",
-		"rectangle",
-	] as const)("ships the same camera radius for a block layout whatever the stored mask shape (%s)", (shape) => {
-		const scene = buildSceneDescription(
-			docWithCamera({ webcamLayoutPreset: "dual-frame", webcamMaskShape: shape }),
-		);
-		const reference = buildSceneDescription(
-			docWithCamera({ webcamLayoutPreset: "dual-frame", webcamMaskShape: "rectangle" }),
-		);
-		expect(scene.layout.webcamRadiusFrac).toBe(reference.layout.webcamRadiusFrac);
-		expect(scene.layout.webcamRadiusFrac).toBeGreaterThan(0);
-	});
+	it.each(["circle", "rounded", "square", "rectangle"] as const)(
+		"ships the same camera radius for a block layout whatever the stored mask shape (%s)",
+		(shape) => {
+			const scene = buildSceneDescription(
+				docWithCamera({ webcamLayoutPreset: "dual-frame", webcamMaskShape: shape }),
+			);
+			const reference = buildSceneDescription(
+				docWithCamera({ webcamLayoutPreset: "dual-frame", webcamMaskShape: "rectangle" }),
+			);
+			expect(scene.layout.webcamRadiusFrac).toBe(reference.layout.webcamRadiusFrac);
+			expect(scene.layout.webcamRadiusFrac).toBeGreaterThan(0);
+		},
+	);
 
 	it("rounds both halves of a block alike — one radius, not two formulas", () => {
 		// The native side used to derive the camera's radius from its own table while the
@@ -2028,36 +2026,35 @@ describe("buildSceneDescription.layout.layoutByClip", () => {
 		});
 	};
 
-	it.each([
-		"picture-in-picture",
-		"dual-frame",
-		"vertical-stack",
-	])("under %s, only the clip that HAS a camera gets a webcam rect", (preset) => {
-		const byClip = buildSceneDescription(mixedDoc(preset)).layout.layoutByClip;
-		if (!byClip) throw new Error("layoutByClip absent");
-		expect(byClip[0]?.webcamRect).not.toBeNull();
-		expect(byClip[1]?.webcamRect).toBeNull();
-	});
+	it.each(["picture-in-picture", "dual-frame", "vertical-stack"])(
+		"under %s, only the clip that HAS a camera gets a webcam rect",
+		(preset) => {
+			const byClip = buildSceneDescription(mixedDoc(preset)).layout.layoutByClip;
+			if (!byClip) throw new Error("layoutByClip absent");
+			expect(byClip[0]?.webcamRect).not.toBeNull();
+			expect(byClip[1]?.webcamRect).toBeNull();
+		},
+	);
 
 	// Le coeur du bug rapporte : les presets en bloc dimensionnent l'ECRAN sur le bloc.
 	// Masquer la seule vignette ne suffit pas — sans ca le clip sans camera gardait un
 	// ecran comprime dans sa moitie, avec du vide a cote.
-	it.each([
-		"dual-frame",
-		"vertical-stack",
-	])("under %s, the camera-less clip gets its full frame back", (preset) => {
-		const scene = buildSceneDescription(mixedDoc(preset));
-		const byClip = scene.layout.layoutByClip;
-		if (!byClip) throw new Error("layoutByClip absent");
-		const blocked = byClip[0]?.screenRect;
-		const alone = byClip[1]?.screenRect;
-		if (!blocked || !alone) throw new Error("entree manquante");
-		// Meme source (1920x1080) des deux cotes : la seule difference est la camera.
-		const area = (r: { width: number; height: number }) => r.width * r.height;
-		expect(area(alone)).toBeGreaterThan(area(blocked) * 1.2);
-		// Et il retrouve le ratio de sa source, au lieu du slot du bloc.
-		expect(aspectOf(alone, scene.output)).toBeCloseTo(1920 / 1080, 1);
-	});
+	it.each(["dual-frame", "vertical-stack"])(
+		"under %s, the camera-less clip gets its full frame back",
+		(preset) => {
+			const scene = buildSceneDescription(mixedDoc(preset));
+			const byClip = scene.layout.layoutByClip;
+			if (!byClip) throw new Error("layoutByClip absent");
+			const blocked = byClip[0]?.screenRect;
+			const alone = byClip[1]?.screenRect;
+			if (!blocked || !alone) throw new Error("entree manquante");
+			// Meme source (1920x1080) des deux cotes : la seule difference est la camera.
+			const area = (r: { width: number; height: number }) => r.width * r.height;
+			expect(area(alone)).toBeGreaterThan(area(blocked) * 1.2);
+			// Et il retrouve le ratio de sa source, au lieu du slot du bloc.
+			expect(aspectOf(alone, scene.output)).toBeCloseTo(1920 / 1080, 1);
+		},
+	);
 });
 
 // --- annotations -----------------------------------------------------------

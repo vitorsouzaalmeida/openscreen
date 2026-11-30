@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { WebmContainer, WebmFile, WebmString, WebmUint } from "@fix-webm-duration/parser";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { patchWebmDurationOnDisk } from "./webm-duration";
 
 interface WebmElementMock {

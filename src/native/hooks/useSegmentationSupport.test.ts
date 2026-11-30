@@ -12,7 +12,7 @@
  */
 
 import { renderHook, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const mocks = vi.hoisted(() => ({ probeSegmentationSupport: vi.fn() }));
 
@@ -41,16 +41,15 @@ describe("useSegmentationSupport", () => {
 	// The three ways it silently cannot, each of which has actually happened: no ONNX Runtime
 	// (dev checkout, `--dir` build), no model (not lifted out of app.asar), no addon
 	// (pure-web dev). None of them fails loudly, which is exactly why the probe exists.
-	it.each([
-		"no-runtime",
-		"no-model",
-		"none",
-	] as const)("hides the control when the answer is %s", async (answer) => {
-		mocks.probeSegmentationSupport.mockResolvedValue(answer);
-		const { result } = renderHook(() => useCanSegmentCamera());
-		await waitFor(() => expect(mocks.probeSegmentationSupport).toHaveBeenCalled());
-		expect(result.current).toBe(false);
-	});
+	it.each(["no-runtime", "no-model", "none"] as const)(
+		"hides the control when the answer is %s",
+		async (answer) => {
+			mocks.probeSegmentationSupport.mockResolvedValue(answer);
+			const { result } = renderHook(() => useCanSegmentCamera());
+			await waitFor(() => expect(mocks.probeSegmentationSupport).toHaveBeenCalled());
+			expect(result.current).toBe(false);
+		},
+	);
 
 	it("reports the reason, not just the verdict", async () => {
 		mocks.probeSegmentationSupport.mockResolvedValue("no-runtime");

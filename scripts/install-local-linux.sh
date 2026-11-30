@@ -176,16 +176,16 @@ case "$NATIVE" in
 		;;
 esac
 
-step "App (tsc + vite)"
+step "App (type check + vite)"
 # The type check and the bundle read the same sources and neither needs the other's output,
-# so they run side by side. tsc only speaks when it finds an error: its output is kept and
-# shown after vite's, not in the middle of it.
-npx tsc --pretty >"$TSC_LOG" 2>&1 &
+# so they run side by side. The type check's output is kept and shown after vite's only if
+# it fails, not in the middle of it.
+npx vp check --no-fmt --no-lint >"$TSC_LOG" 2>&1 &
 TSC_PID=$!
-npx vite build
+npx vp build
 if ! wait "$TSC_PID"; then
 	cat "$TSC_LOG"
-	die "the type check failed (npx tsc); nothing was packaged."
+	die "the type check failed (npx vp check --no-fmt --no-lint); nothing was packaged."
 fi
 TSC_PID=""
 

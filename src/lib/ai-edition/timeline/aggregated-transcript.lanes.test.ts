@@ -3,8 +3,8 @@
 // against. The aggregation is now parameterised by lane, and these hold the two
 // providers to the same contract.
 
-import { describe, expect, it } from "vitest";
-import type { AxcutAudioTrack } from "../schema";
+import { describe, expect, it } from "vite-plus/test";
+import type { AxcutAudioTrack, AxcutTranscript } from "../schema";
 import {
 	buildAggregatedSections,
 	findCueWordId,
@@ -114,7 +114,7 @@ describe("lanePlacements", () => {
 	it("gives the aggregator sections it can key words on", () => {
 		// The whole point of the parameterisation: everything downstream consumes
 		// sections, and a voiceover section has to be indistinguishable from a clip's.
-		const transcript = {
+		const transcript: AxcutTranscript = {
 			assetId: "asset_vo",
 			language: "en",
 			words: [
@@ -125,8 +125,7 @@ describe("lanePlacements", () => {
 		};
 		const sections = buildAggregatedSections(
 			lanePlacements("voiceover", CLIPS, [track({ id: "t1" })]),
-			// biome-ignore lint/suspicious/noExplicitAny: fixture, not a schema exercise
-			[transcript as any],
+			[transcript],
 			[],
 			[],
 		);
@@ -182,7 +181,7 @@ describe("one programme, two lanes", () => {
 	};
 
 	/** Words at one per second, so a word's index is its second. */
-	function secondsTranscript(assetId: string, count: number, from = 0) {
+	function secondsTranscript(assetId: string, count: number, from = 0): AxcutTranscript {
 		return {
 			assetId,
 			language: "en",
@@ -204,13 +203,7 @@ describe("one programme, two lanes", () => {
 		const removed = removedRawSpans(CLIPS_2, trims);
 		const transcripts = [secondsTranscript("asset_rec", 12), secondsTranscript("asset_vo", 12)];
 		const build = (lane: "recording" | "voiceover") =>
-			buildAggregatedSections(
-				lanePlacements(lane, CLIPS_2, [VO]),
-				// biome-ignore lint/suspicious/noExplicitAny: fixtures, not a schema exercise
-				transcripts as any,
-				[],
-				removed,
-			);
+			buildAggregatedSections(lanePlacements(lane, CLIPS_2, [VO]), transcripts, [], removed);
 		return { recording: build("recording"), voiceover: build("voiceover") };
 	}
 
@@ -245,8 +238,7 @@ describe("one programme, two lanes", () => {
 		const removed = removedRawSpans(gapped, []);
 		const sections = buildAggregatedSections(
 			voiceoverPlacements([track({ id: "vo_1", startMs: 0, endMs: 14000, durationSec: 14 })]),
-			// biome-ignore lint/suspicious/noExplicitAny: fixture, not a schema exercise
-			[secondsTranscript("asset_vo", 14)] as any,
+			[secondsTranscript("asset_vo", 14)],
 			[],
 			removed,
 		);
@@ -263,8 +255,7 @@ describe("one programme, two lanes", () => {
 		const over = track({ id: "vo_1", startMs: 0, endMs: 20000, durationSec: 20 });
 		const sections = buildAggregatedSections(
 			voiceoverPlacements([over]),
-			// biome-ignore lint/suspicious/noExplicitAny: fixture, not a schema exercise
-			[secondsTranscript("asset_vo", 20)] as any,
+			[secondsTranscript("asset_vo", 20)],
 			[],
 			removedRawSpans(CLIPS_2, []),
 		);

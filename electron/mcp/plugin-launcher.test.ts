@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vite-plus/test";
 
 // The plugin's MCP launcher (plugin/scripts/openscreen-mcp.mjs), run as Claude Code runs it:
 // `node <script>`, JSON-RPC lines on stdin and stdout.

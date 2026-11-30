@@ -346,7 +346,7 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 		recording &&
 		Boolean(
 			(nativeLinuxRecording.current && !nativeLinuxRecording.current.finalizing) ||
-				(screenRecorder.current && screenRecorder.current.recorder.state !== "inactive"),
+			(screenRecorder.current && screenRecorder.current.recorder.state !== "inactive"),
 		);
 
 	const getRecordingDurationMs = useCallback(() => {

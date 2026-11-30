@@ -4,7 +4,7 @@
 // the halves back together, and must NOT do it when the user has since made them two clips
 // he means to keep.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import type { AxcutDocument } from "../schema";
 import { insertGeneratedClip, removeGeneratedClips, retextGeneratedClip } from "./insertion";
 import { moveClip, removeClip, resolvePlaybackSegments } from "./timeline";

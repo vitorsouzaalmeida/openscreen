@@ -67,11 +67,7 @@ import { wallpaperStyle } from "@/lib/wallpaper";
 import { getCssClipPath } from "@/lib/webcamMaskShapes";
 import { computeCameraFullscreenProgress } from "@/lib/zoomMath/cameraFullscreenUtils";
 import { webcamBoxSourceSize } from "@/native/sceneDescription";
-import {
-	getWebcamNativeSize,
-	getWebcamNativeSizeRevision,
-	subscribeWebcamNativeSize,
-} from "@/native/webcamSizeCache";
+import { getWebcamNativeSize, subscribeWebcamNativeSize } from "@/native/webcamSizeCache";
 import { AnnotationLayer } from "./AnnotationLayer";
 import { CursorPathOverlay } from "./CursorPathOverlay";
 import { NativeCompositorOverlay } from "./NativeCompositorOverlay";
@@ -153,7 +149,7 @@ export function PreviewCanvas(props: PreviewCanvasProps) {
 	// Captions are derived from the transcript, not passed down as regions — the
 	// preview reads them from the same façade the inspector writes to.
 	const document = useProjectStore((s) => s.document);
-	const assets = document?.assets ?? [];
+	const assets = useMemo(() => document?.assets ?? [], [document]);
 	const frameRef = useRef<HTMLDivElement | null>(null);
 	const webcamSlotRef = useRef<HTMLDivElement | null>(null);
 	// Real dimensions of the active source, from the <video>'s own
@@ -261,20 +257,17 @@ export function PreviewCanvas(props: PreviewCanvasProps) {
 	const activeClipHasCamera = Boolean(activeCameraTrack?.visible && activeCameraTrack.sourcePath);
 	// The drag box takes the camera's real proportions, the ones the native canvas draws
 	// (a portrait camera in "Original" is a portrait box), not a fixed 4:3.
-	const webcamSizeRevision = useSyncExternalStore(
+	// The probed size is read as the store's value for this camera: the cache hands back the
+	// same object until the probe replaces it, so a new size is a new snapshot.
+	const activeCameraPath = activeCameraTrack?.sourcePath;
+	const webcamNativeSize = useSyncExternalStore(
 		subscribeWebcamNativeSize,
-		getWebcamNativeSizeRevision,
-		() => 0,
+		() => (activeCameraPath ? getWebcamNativeSize(activeCameraPath) : null),
+		() => null,
 	);
-	// biome-ignore lint/correctness/useExhaustiveDependencies: the revision re-reads the probed-size cache
 	const webcamSourceSize = useMemo(
-		() =>
-			webcamBoxSourceSize(
-				activeCameraTrack,
-				activeCameraTrack?.sourcePath ? getWebcamNativeSize(activeCameraTrack.sourcePath) : null,
-				settings.webcamCropRegion,
-			),
-		[activeCameraTrack, settings.webcamCropRegion, webcamSizeRevision],
+		() => webcamBoxSourceSize(activeCameraTrack, webcamNativeSize, settings.webcamCropRegion),
+		[activeCameraTrack, webcamNativeSize, settings.webcamCropRegion],
 	);
 	const layoutRegions = useMemo(() => (document ? materializeLayouts(document) : []), [document]);
 	const sample = useMemo(

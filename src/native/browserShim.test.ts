@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // The shim persists projects to localStorage, so this needs a DOM.
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
 import type { AxcutDocument } from "@/lib/ai-edition/schema";
 import { installBrowserShims } from "./browserShim";
 import { nativeBridgeClient } from "./client";

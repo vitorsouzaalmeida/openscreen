@@ -10,7 +10,7 @@
 
 import "@testing-library/jest-dom";
 import { cleanup, fireEvent, render } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import type { AxcutAsset, AxcutClip, AxcutTranscript, AxcutWord } from "@/lib/ai-edition/schema";
 import { TranscriptPane } from "./RightPanes";
 
@@ -300,19 +300,16 @@ describe("the native edits the block does not handle", () => {
 
 	// Ctrl+B, I and U: let through, they styled the words in the DOM and `words` never
 	// knew (#1038). Undo and redo belong to the document, never to the browser's text history.
-	it.each([
-		"formatBold",
-		"formatItalic",
-		"formatUnderline",
-		"historyUndo",
-		"historyRedo",
-	])("refuses %s", (inputType) => {
-		const view = renderPane();
-		caretBeforeWordAt(view.editor, 2);
-		expect(input(view.editor, inputType)).toBe(false);
-		expect(view.field()).toBeNull();
-		expect(view.onAddTrimRange).not.toHaveBeenCalled();
-	});
+	it.each(["formatBold", "formatItalic", "formatUnderline", "historyUndo", "historyRedo"])(
+		"refuses %s",
+		(inputType) => {
+			const view = renderPane();
+			caretBeforeWordAt(view.editor, 2);
+			expect(input(view.editor, inputType)).toBe(false);
+			expect(view.field()).toBeNull();
+			expect(view.onAddTrimRange).not.toHaveBeenCalled();
+		},
+	);
 
 	it("still cuts on a delete", () => {
 		const view = renderPane();

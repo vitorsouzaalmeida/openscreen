@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { zoomTransitionMs } from "../../zoomMath/constants";
 import { type SpeedRegion, screenTimeMs, timelineTimeMs } from "./speed";
 import { chainedPans, transitionCutsMs, zoomTransitions } from "./zoom-transitions";

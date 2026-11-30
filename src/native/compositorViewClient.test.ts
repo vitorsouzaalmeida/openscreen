@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { NativeBridgeRequestError } from "./client";
 import { cancelExportNative, exportGifNative, exportMultiNative } from "./compositorViewClient";
 import type { NativeBridgeRequest } from "./contracts";

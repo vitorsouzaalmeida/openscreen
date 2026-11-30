@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { DEFAULT_PROJECT_APPEARANCE } from "../projectDefaults";
 import {
 	CURSOR_KIND_IDS,

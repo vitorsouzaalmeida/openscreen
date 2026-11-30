@@ -161,8 +161,8 @@ import { ColorField } from "./ColorField";
 import { insertionsEnabled } from "./insertionsEnabled";
 import styles from "./NewEditorShell.module.css";
 import { useRecordedCursorTypes } from "./recordedCursorTypes";
-import { useTranscriptionLabel } from "./TranscriptionStatus";
 import { transcriptionBusyLabel } from "./transcriptionBusyLabel";
+import { useTranscriptionLabel } from "./TranscriptionStatus";
 import { LayoutPicker } from "./v4/LayoutPicker";
 
 interface PaneProps {
@@ -3517,7 +3517,7 @@ export function AudioTrackPane({ tl, onClose }: { tl: TimelineApi; onClose?: () 
 	// Drop the live value when the selected track changes: a drag released outside
 	// the input never fires onCommit, so without this an uncommitted -10 dB from
 	// track A would show as track B's gain the moment B is selected.
-	// biome-ignore lint/correctness/useExhaustiveDependencies: trackId is the trigger, not a read — the body only resets the live value.
+	// trackId is the trigger, not a read — the body only resets the live value.
 	useEffect(() => {
 		setLiveGain(null);
 		setLiveFadeIn(null);

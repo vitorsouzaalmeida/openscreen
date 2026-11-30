@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { AxcutAsset, AxcutDocument } from "../../src/lib/ai-edition/schema";
 import { axcutSchemaVersion } from "../../src/lib/ai-edition/schema";
 import {

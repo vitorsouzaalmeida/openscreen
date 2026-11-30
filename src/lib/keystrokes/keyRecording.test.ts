@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { buildKeyRecording, type KeyEvent, parseKeyRecording } from "./keyRecording";
 
 const down = (atMs: number, voice = 1): KeyEvent => ({ atMs, type: "down", kind: "key", voice });

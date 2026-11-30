@@ -1,7 +1,7 @@
 // The caption tools end to end on a document: turn them on, style and place them,
 // translate them as a client would, and check the export draws what was asked.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { CAPTION_STYLES, getCaptionSettings } from "../../src/lib/ai-edition/captions";
 import {
 	type AxcutDocument,

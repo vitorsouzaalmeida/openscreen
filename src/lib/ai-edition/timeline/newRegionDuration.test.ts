@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vite-plus/test";
 import {
 	newRegionDurationSec,
 	PILL_CREATE_MIN_SEC,

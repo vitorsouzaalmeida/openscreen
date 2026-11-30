@@ -7,7 +7,7 @@
 // This walks one trim through the real pipeline (`applyTimelineOperation` → the three
 // readers) and asserts they agree. The per-layer unit tests live next to each layer;
 // what this file adds is that they still agree with each other.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { applyTimelineOperation } from "@/lib/ai-edition/document/operations";
 import { resolvePlaybackSegments } from "@/lib/ai-edition/document/timeline";
 import { type AxcutDocument, createEmptyDocument } from "@/lib/ai-edition/schema";

@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import type { BrowserWindow, WebContents } from "electron";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { CAMERA_PREVIEW_SIZES } from "../src/lib/cameraPreview";
 import { CameraPreviewController } from "./cameraPreview";
 

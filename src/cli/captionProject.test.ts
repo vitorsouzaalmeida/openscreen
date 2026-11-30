@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { getCaptionSettings } from "@/lib/ai-edition/captions";
 import {
 	type AxcutDocument,

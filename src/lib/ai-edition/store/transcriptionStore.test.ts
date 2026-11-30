@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { toastText } from "@/i18n/toastText";
 import type { AxcutDocument, AxcutTranscript } from "../schema";
 import { answerMcpHostRequest } from "./mcpDocumentHost";
@@ -32,6 +32,18 @@ vi.mock("../document/transcribe", async (importOriginal) => {
 vi.mock("sonner", () => ({
 	toast: { success: toastMocks.success, error: toastMocks.error, info: toastMocks.info },
 }));
+
+type ElectronApi = Window["electronAPI"];
+
+/** Test-only stub of the preload bridge: the local STT engine, and of it only `transcribe`. */
+function stubElectronApi(api: { stt: Pick<ElectronApi["stt"], "transcribe"> }) {
+	(window as { electronAPI?: unknown }).electronAPI = api;
+}
+
+/** A surface with no local STT engine, which is what turns the background pass off. */
+function removeElectronApi() {
+	delete (window as { electronAPI?: unknown }).electronAPI;
+}
 
 function asset(id: string, extra: Record<string, unknown> = {}) {
 	return {
@@ -118,14 +130,12 @@ describe("useTranscriptionStore", () => {
 		toastMocks.success.mockReset();
 		toastMocks.error.mockReset();
 		toastMocks.info.mockReset();
-		// biome-ignore lint/suspicious/noExplicitAny: test-only stub of the preload bridge
-		(window as any).electronAPI = { stt: { transcribe: vi.fn() } };
+		stubElectronApi({ stt: { transcribe: vi.fn() } });
 	});
 
 	afterEach(() => {
 		vi.clearAllMocks();
-		// biome-ignore lint/suspicious/noExplicitAny: test-only stub of the preload bridge
-		delete (window as any).electronAPI;
+		removeElectronApi();
 	});
 
 	it("transcribes every asset that has no transcript, one at a time", async () => {
@@ -341,8 +351,7 @@ describe("useTranscriptionStore", () => {
 	});
 
 	it("runs no background pass without a local STT engine", async () => {
-		// biome-ignore lint/suspicious/noExplicitAny: test-only stub of the preload bridge
-		delete (window as any).electronAPI;
+		removeElectronApi();
 		loadDocument(makeDoc(["asset_1"]));
 
 		useTranscriptionStore.getState().sync(useProjectStore.getState().document);
@@ -395,8 +404,7 @@ describe("useTranscriptionStore", () => {
 		// talking clip next to it untranscribable from there.
 		// The background pass is off here so the assertions see only what the
 		// button itself asked for.
-		// biome-ignore lint/suspicious/noExplicitAny: test-only stub of the preload bridge
-		delete (window as any).electronAPI;
+		removeElectronApi();
 		transcribeMocks.transcribeAsset.mockImplementation(
 			async (_doc: AxcutDocument, assetId: string) => transcriptFor(assetId),
 		);
@@ -518,8 +526,7 @@ describe("useTranscriptionStore", () => {
 	});
 
 	it("still honours a manual request without the auto pass", async () => {
-		// biome-ignore lint/suspicious/noExplicitAny: test-only stub of the preload bridge
-		delete (window as any).electronAPI;
+		removeElectronApi();
 		transcribeMocks.transcribeAsset.mockImplementation(
 			async (_doc: AxcutDocument, assetId: string) => transcriptFor(assetId),
 		);

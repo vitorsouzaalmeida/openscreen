@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { MIC_FADE_IN_S, MIC_GAIN_BOOST, mixAudioTracks, nativeMicrophoneGain } from "./audioMix";
 
 class FakeAudioParam {

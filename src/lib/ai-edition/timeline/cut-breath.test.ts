@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { type BreathWord, breatheCut, mergeCloseCuts } from "./cut-breath";
 
 const w = (startSec: number, endSec: number, kept = true): BreathWord => ({

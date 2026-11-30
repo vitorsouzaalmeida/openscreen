@@ -104,7 +104,7 @@ export function useCaptions(): UseCaptionsResult {
 	// The same release `useEditorSettings` does, for the same reason: a drag that never
 	// commits leaves these holding two whole documents for the lifetime of the hook
 	// instance. `commit` below is what keeps a stale one off the undo stack.
-	// biome-ignore lint/correctness/useExhaustiveDependencies: projectId is the trigger, not a read — the body only clears refs.
+	// projectId is the trigger, not a read — the body only clears refs.
 	useEffect(() => {
 		liveDocRef.current = null;
 		liveBaseRef.current = null;

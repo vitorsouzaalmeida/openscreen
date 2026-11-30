@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { WEBCAM_QUALITY_IDS } from "../../hooks/webcamCaptureTarget";
 import { TooltipProvider } from "../ui/tooltip";
 import { HudDeviceSettings, type HudDeviceSettingsLabels } from "./HudDeviceSettings";

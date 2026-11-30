@@ -3,7 +3,7 @@
 // the editing guidance promise, and the async step `runDocumentTool` takes before the
 // synchronous executor: the cursor read, the saved presets, the compositor's shader check.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { AUDIO_FADE_MAX_MS } from "../../src/lib/ai-edition/document/audioTracks";
 import {
 	type AxcutDocument,

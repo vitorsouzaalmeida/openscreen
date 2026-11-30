@@ -1,7 +1,7 @@
 // Deleting a project takes the recordings disposal from the renderer, and every value but
 // "trash" would remove files for good, so the bridge accepts only the known ones.
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { NativeBridgeResponse } from "../../src/native/contracts";
 import { type NativeBridgeContext, registerNativeBridgeHandlers } from "./nativeBridge";
 

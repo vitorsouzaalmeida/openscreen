@@ -85,6 +85,15 @@ import { createCursorRecordingSession } from "../native-bridge/cursor/recording/
 import { findLinuxCaptureHelperPath } from "../native-bridge/cursor/recording/pipeWireCursorRecordingSession";
 import type { CursorRecordingSession } from "../native-bridge/cursor/recording/session";
 import { CompositorViewService } from "../native-bridge/services/compositorViewService";
+import {
+	describeRecordingSource,
+	enumerationIncludesSourceKind,
+	mergeEnumeratedSources,
+	resolveRecordingSource,
+	restoreRecordingSourceAfterEnumeration,
+	shouldEnumerateRecordingSources,
+	shouldPersistSelectedSource,
+} from "../recording-source-settings";
 import { recordingStorageProblem } from "../recording/diskSpaceCheck";
 import {
 	linuxCaptureBackend,
@@ -96,15 +105,6 @@ import { formatDuration } from "../recording/nativeCaptureSalvage";
 import { removeEmptyCaptureOutput } from "../recording/removeEmptyCaptureOutput";
 import { patchWebmDurationOnDisk } from "../recording/webm-duration";
 import { reindexRecordingOnDisk } from "../recording/webm-seek-index";
-import {
-	describeRecordingSource,
-	enumerationIncludesSourceKind,
-	mergeEnumeratedSources,
-	resolveRecordingSource,
-	restoreRecordingSourceAfterEnumeration,
-	shouldEnumerateRecordingSources,
-	shouldPersistSelectedSource,
-} from "../recording-source-settings";
 import { getSttManager } from "../stt";
 import { countToolCall } from "../usage-ping";
 import { usesWaylandBackend } from "../wayland";

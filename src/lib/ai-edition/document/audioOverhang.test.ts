@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import {
 	resolveTimelineAudioPlayback,
 	timelineAudioFadeAt,
@@ -80,35 +80,35 @@ describe("music placement beyond the programme", () => {
 		{ length: 30, loop: false },
 		{ length: 20, loop: true },
 		{ length: 30, loop: true },
-	])("retains a $length s take and its fade when its final clip is deleted (loop=$loop)", ({
-		length,
-		loop,
-	}) => {
-		const doc = project(20);
-		doc.assets = doc.assets.map((asset) =>
-			asset.id === "music" ? { ...asset, durationSec: length } : asset,
-		);
-		doc.timeline.clips = [
-			{ ...doc.timeline.clips[0], sourceEndSec: 10, timelineEndSec: 10 },
-			{ ...doc.timeline.clips[0], id: "clip2", sourceStartSec: 10, timelineStartSec: 10 },
-		];
-		const placed = placeAudioTrackInDocument(
-			doc,
-			{ ...music(), durationSec: length, endMs: length * 1000, loop },
-			makeId,
-			"create",
-		);
-		const shortened = removeClip(placed, "clip2");
-		expect(collapseTracksToPills(shortened.audioTracks)[0]).toMatchObject({
-			endMs: 10_000,
-			endOverflowMs: (length - 10) * 1000,
-			fadeOutMs: 2000,
-		});
-		expect(buildSceneDescription(shortened).audioTracks[0]).toMatchObject({
-			trimEndSec: length,
-			fadeOutSec: 2,
-		});
-	});
+	])(
+		"retains a $length s take and its fade when its final clip is deleted (loop=$loop)",
+		({ length, loop }) => {
+			const doc = project(20);
+			doc.assets = doc.assets.map((asset) =>
+				asset.id === "music" ? { ...asset, durationSec: length } : asset,
+			);
+			doc.timeline.clips = [
+				{ ...doc.timeline.clips[0], sourceEndSec: 10, timelineEndSec: 10 },
+				{ ...doc.timeline.clips[0], id: "clip2", sourceStartSec: 10, timelineStartSec: 10 },
+			];
+			const placed = placeAudioTrackInDocument(
+				doc,
+				{ ...music(), durationSec: length, endMs: length * 1000, loop },
+				makeId,
+				"create",
+			);
+			const shortened = removeClip(placed, "clip2");
+			expect(collapseTracksToPills(shortened.audioTracks)[0]).toMatchObject({
+				endMs: 10_000,
+				endOverflowMs: (length - 10) * 1000,
+				fadeOutMs: 2000,
+			});
+			expect(buildSceneDescription(shortened).audioTracks[0]).toMatchObject({
+				trimEndSec: length,
+				fadeOutSec: 2,
+			});
+		},
+	);
 
 	it("plays the retained tail in preview when slow motion extends the programme", () => {
 		const placed = placeAudioTrackInDocument(project(), music(), makeId, "create");

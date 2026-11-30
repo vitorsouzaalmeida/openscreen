@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { inflateRawSync } from "node:zlib";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 const require = createRequire(import.meta.url);
 const { blake2b } = require("@noble/hashes/blake2.js");
@@ -79,66 +79,66 @@ async function artifact({ version = "2.0.1", filename, ...fixtureOptions } = {})
 }
 
 describe("AppImage standard update information", () => {
-	it.each([
-		true,
-		false,
-	])("preserves payload and refreshes all update hashes (ELF64=%s)", async (is64) => {
-		const event = await artifact({ is64 });
-		const before = fs.readFileSync(event.file);
-		const beforeInfo = event.updateInfo;
-		const payloadSize = before.length - beforeInfo.blockMapSize - 4;
-		const zsync = vi.spyOn(childProcess, "execFileSync").mockImplementation(() => {
-			const finalBytes = fs.readFileSync(event.file);
-			expect(event.updateInfo.sha512).toBe(
-				createHash("sha512").update(finalBytes).digest("base64"),
+	it.each([true, false])(
+		"preserves payload and refreshes all update hashes (ELF64=%s)",
+		async (is64) => {
+			const event = await artifact({ is64 });
+			const before = fs.readFileSync(event.file);
+			const beforeInfo = event.updateInfo;
+			const payloadSize = before.length - beforeInfo.blockMapSize - 4;
+			const zsync = vi.spyOn(childProcess, "execFileSync").mockImplementation(() => {
+				const finalBytes = fs.readFileSync(event.file);
+				expect(event.updateInfo.sha512).toBe(
+					createHash("sha512").update(finalBytes).digest("base64"),
+				);
+				fs.writeFileSync(`${event.file}.zsync`, "generated from final bytes");
+			});
+
+			await artifactBuildCompleted(event);
+
+			const after = fs.readFileSync(event.file);
+			expect(after.subarray(0, UPDATE_OFFSET)).toEqual(before.subarray(0, UPDATE_OFFSET));
+			expect(after.subarray(UPDATE_OFFSET + UPDATE_SIZE, payloadSize)).toEqual(
+				before.subarray(UPDATE_OFFSET + UPDATE_SIZE, payloadSize),
 			);
-			fs.writeFileSync(`${event.file}.zsync`, "generated from final bytes");
-		});
-
-		await artifactBuildCompleted(event);
-
-		const after = fs.readFileSync(event.file);
-		expect(after.subarray(0, UPDATE_OFFSET)).toEqual(before.subarray(0, UPDATE_OFFSET));
-		expect(after.subarray(UPDATE_OFFSET + UPDATE_SIZE, payloadSize)).toEqual(
-			before.subarray(UPDATE_OFFSET + UPDATE_SIZE, payloadSize),
-		);
-		const information = after.subarray(UPDATE_OFFSET, UPDATE_OFFSET + UPDATE_SIZE);
-		const end = information.indexOf(0);
-		expect(information.subarray(0, end).toString()).toBe(
-			"gh-releases-zsync|getopenscreen|openscreen|latest|Openscreen-Linux-*.AppImage.zsync",
-		);
-		expect(information.subarray(end).every((byte) => byte === 0)).toBe(true);
-		expect(event.updateInfo).not.toBe(beforeInfo);
-		expect(event.updateInfo.sha512).not.toBe(beforeInfo.sha512);
-		expect(event.updateInfo.size).toBe(after.length);
-		expect(after.readUInt32BE(after.length - 4)).toBe(event.updateInfo.blockMapSize);
-		const map = JSON.parse(
-			inflateRawSync(after.subarray(payloadSize, after.length - 4)).toString(),
-		);
-		expect(map.files[0].sizes).toEqual([payloadSize]);
-		expect(map.files[0].checksums).toEqual([
-			Buffer.from(blake2b(after.subarray(0, payloadSize), { dkLen: 18 })).toString("base64"),
-		]);
-		expect(zsync).toHaveBeenCalledWith(
-			"zsyncmake",
-			[
-				"-e",
-				"-f",
-				"Openscreen-Linux-2.0.1.AppImage",
-				"-u",
-				"https://github.com/getopenscreen/openscreen/releases/download/v2.0.1/Openscreen-Linux-2.0.1.AppImage",
-				"-o",
-				`${event.file}.zsync`,
-				event.file,
-			],
-			{ stdio: "inherit" },
-		);
-		expect(
-			afterAllArtifactBuild({
-				artifactPaths: [event.file, path.join(path.dirname(event.file), "other.deb")],
-			}),
-		).toEqual([`${event.file}.zsync`]);
-	});
+			const information = after.subarray(UPDATE_OFFSET, UPDATE_OFFSET + UPDATE_SIZE);
+			const end = information.indexOf(0);
+			expect(information.subarray(0, end).toString()).toBe(
+				"gh-releases-zsync|getopenscreen|openscreen|latest|Openscreen-Linux-*.AppImage.zsync",
+			);
+			expect(information.subarray(end).every((byte) => byte === 0)).toBe(true);
+			expect(event.updateInfo).not.toBe(beforeInfo);
+			expect(event.updateInfo.sha512).not.toBe(beforeInfo.sha512);
+			expect(event.updateInfo.size).toBe(after.length);
+			expect(after.readUInt32BE(after.length - 4)).toBe(event.updateInfo.blockMapSize);
+			const map = JSON.parse(
+				inflateRawSync(after.subarray(payloadSize, after.length - 4)).toString(),
+			);
+			expect(map.files[0].sizes).toEqual([payloadSize]);
+			expect(map.files[0].checksums).toEqual([
+				Buffer.from(blake2b(after.subarray(0, payloadSize), { dkLen: 18 })).toString("base64"),
+			]);
+			expect(zsync).toHaveBeenCalledWith(
+				"zsyncmake",
+				[
+					"-e",
+					"-f",
+					"Openscreen-Linux-2.0.1.AppImage",
+					"-u",
+					"https://github.com/getopenscreen/openscreen/releases/download/v2.0.1/Openscreen-Linux-2.0.1.AppImage",
+					"-o",
+					`${event.file}.zsync`,
+					event.file,
+				],
+				{ stdio: "inherit" },
+			);
+			expect(
+				afterAllArtifactBuild({
+					artifactPaths: [event.file, path.join(path.dirname(event.file), "other.deb")],
+				}),
+			).toEqual([`${event.file}.zsync`]);
+		},
+	);
 
 	it("leaves RC discovery empty while generating a tagged zsync URL", async () => {
 		const event = await artifact({
@@ -173,19 +173,16 @@ describe("AppImage standard update information", () => {
 		expect(zsync).not.toHaveBeenCalled();
 	});
 
-	it.each([
-		undefined,
-		-1,
-		0,
-		1,
-		Number.MAX_SAFE_INTEGER,
-	])("rejects invalid or stale blockmap size %s before changing any bytes", async (blockMapSize) => {
-		const event = await artifact();
-		event.updateInfo.blockMapSize = blockMapSize;
-		const before = fs.readFileSync(event.file);
-		await expect(artifactBuildCompleted(event)).rejects.toThrow(/blockmap/);
-		expect(fs.readFileSync(event.file)).toEqual(before);
-	});
+	it.each([undefined, -1, 0, 1, Number.MAX_SAFE_INTEGER])(
+		"rejects invalid or stale blockmap size %s before changing any bytes",
+		async (blockMapSize) => {
+			const event = await artifact();
+			event.updateInfo.blockMapSize = blockMapSize;
+			const before = fs.readFileSync(event.file);
+			await expect(artifactBuildCompleted(event)).rejects.toThrow(/blockmap/);
+			expect(fs.readFileSync(event.file)).toEqual(before);
+		},
+	);
 
 	it.each([
 		{ target: null },

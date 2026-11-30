@@ -9,7 +9,7 @@ export function isX11Session(environment: SessionEnvironment): boolean {
 	if (environment.XDG_SESSION_TYPE === "wayland" || environment.WAYLAND_DISPLAY) return false;
 	return Boolean(
 		environment.DISPLAY &&
-			(!environment.XDG_SESSION_TYPE || environment.XDG_SESSION_TYPE === "x11"),
+		(!environment.XDG_SESSION_TYPE || environment.XDG_SESSION_TYPE === "x11"),
 	);
 }
 

@@ -330,7 +330,7 @@ export async function measureWav(path: string): Promise<AudioReport> {
 		const frame = new Float64Array(layout.channels);
 		const chunk = Buffer.alloc(CHUNK_FRAMES * frameBytes);
 		const end = layout.dataStart + layout.dataBytes - (layout.dataBytes % frameBytes);
-		for (let position = layout.dataStart; position < end; ) {
+		for (let position = layout.dataStart; position < end;) {
 			const wanted = Math.min(chunk.length, end - position);
 			const { bytesRead } = await file.read(chunk, 0, wanted, position);
 			const whole = bytesRead - (bytesRead % frameBytes);

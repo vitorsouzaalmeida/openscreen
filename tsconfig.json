@@ -5,9 +5,11 @@
 		"lib": ["ES2020", "DOM", "DOM.Iterable"],
 		"module": "ESNext",
 		"skipLibCheck": true,
-		"baseUrl": ".",
+		// The second entry types the jest-dom matchers (`toBeInTheDocument` and the
+		// rest) on Vitest's `expect`.
+		"types": ["node", "@testing-library/jest-dom/vitest"],
 		"paths": {
-			"@/*": ["src/*"]
+			"@/*": ["./src/*"]
 		},
 
 		/* Bundler mode */
@@ -24,7 +26,10 @@
 		"noUnusedParameters": true,
 		"noFallthroughCasesInSwitch": true
 	},
-	"include": ["src", "electron"],
-	"exclude": ["**/*.test.ts", "**/*.test.tsx"],
+	// One project for app code and tests alike. The type check behind `vp check` (tsrs)
+	// resolves a single project per file, starting from this config: a test file left
+	// out of it is checked against no project at all, and one that sits in a second,
+	// referenced project stops this one from reporting errors in the files they share.
+	"include": ["src", "electron", "tests", "scripts"],
 	"references": [{ "path": "./tsconfig.node.json" }]
 }

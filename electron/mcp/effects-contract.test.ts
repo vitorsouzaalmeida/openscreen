@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { EFFECTS_CONTRACT } from "./effects-contract";
 
 // The compositor's prelude is the authority on what an effect can read; the resource agents read

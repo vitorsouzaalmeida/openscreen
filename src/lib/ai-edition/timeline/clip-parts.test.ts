@@ -1,7 +1,7 @@
 // The rules the writer and the generator both have to agree on. Everything else an
 // insertion needs is in `document/insertion.ts` — it is a clip, and clips are already tested.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { extensionAssetId, extensionClipPath, extensionDurationSec } from "./clip-parts";
 
 describe("extensionDurationSec", () => {

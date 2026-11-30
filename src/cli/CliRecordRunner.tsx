@@ -2,7 +2,7 @@
 // pipeline via useScreenRecorder (the native helper with browser fallback),
 // driven by the CLI controller instead of the HUD.
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
 	normalizeProjectEditor,
 	PROJECT_VERSION,
@@ -158,16 +158,16 @@ export function CliRecordRunner() {
 		recordingRef.current = recording;
 	});
 
-	const fail = async (error: unknown) => {
+	const fail = useCallback(async (error: unknown) => {
 		phaseRef.current = "done";
 		const message = error instanceof Error ? (error.stack ?? error.message) : String(error);
 		await window.electronAPI.cliDone({ success: false, error: message });
-	};
+	}, []);
 
 	// Bootstrap: pick source, configure recorder, start.
 	// Wait for persisted GUI prefs to land first, then overwrite every field
 	// from the CLI request so a previous HUD session cannot enable mic/webcam.
-	// biome-ignore lint/correctness/useExhaustiveDependencies: intentional run-once bootstrap; startedRef guards re-entry
+	// Runs once: `startedRef` turns every later pass into a no-op, whatever changed.
 	useEffect(() => {
 		if (startedRef.current || !recordingPrefsLoaded) return;
 		startedRef.current = true;
@@ -245,11 +245,22 @@ export function CliRecordRunner() {
 				await fail(error);
 			}
 		})();
-	}, [recordingPrefsLoaded]);
+	}, [
+		recordingPrefsLoaded,
+		fail,
+		setMicrophoneEnabled,
+		setMicrophoneDeviceId,
+		setMicrophoneDeviceName,
+		setSystemAudioEnabled,
+		setCursorCaptureMode,
+		setWebcamEnabled,
+		setWebcamDeviceId,
+		setWebcamDeviceName,
+	]);
 
 	// The setters above land on the *next* render; start only once they have.
+	// `configuredRef` makes the start itself happen once.
 	const configuredRef = useRef(false);
-	// biome-ignore lint/correctness/useExhaustiveDependencies: fires when recorder settings match the request; other referenced values are stable refs/callbacks
 	useEffect(() => {
 		const request = requestReady;
 		if (!request || configuredRef.current || phaseRef.current !== "init") return;
@@ -296,12 +307,13 @@ export function CliRecordRunner() {
 		recorder.webcamEnabled,
 		recorder.systemAudioEnabled,
 		recorder.cursorCaptureMode,
+		startRecordingImmediately,
+		fail,
 	]);
 
 	// A camera that cannot be opened (held by another app, OpenScreen's own HUD among them on
 	// Linux, or unplugged) turns itself back off in the recorder, which then records without it.
 	// A take asked to have the camera fails instead of reporting success without it (#1303).
-	// biome-ignore lint/correctness/useExhaustiveDependencies: fail is stable
 	useEffect(() => {
 		if (!requestReady?.camera || recorder.webcamEnabled) return;
 		if (phaseRef.current === "done" || recordingStartedAtRef.current !== null) return;
@@ -310,7 +322,7 @@ export function CliRecordRunner() {
 				"The camera could not be opened: another app is using it (OpenScreen itself, when it is running), or it was disconnected",
 			),
 		);
-	}, [requestReady, recorder.webcamEnabled]);
+	}, [requestReady, recorder.webcamEnabled, fail]);
 
 	// Recording state transitions: report start and arm the duration timer.
 	useEffect(() => {
@@ -360,7 +372,6 @@ export function CliRecordRunner() {
 	}, []);
 
 	// Completion: recording flipped off and the session finished saving.
-	// biome-ignore lint/correctness/useExhaustiveDependencies: completion is keyed on recording/saving; fail is stable
 	useEffect(() => {
 		if (recordingStartedAtRef.current === null) return;
 		if (recording || saving) return;
@@ -392,7 +403,7 @@ export function CliRecordRunner() {
 				await fail(error);
 			}
 		})();
-	}, [recording, saving]);
+	}, [recording, saving, fail]);
 
 	return (
 		<div className="flex h-screen items-center justify-center bg-[#09090b] text-white/60 text-sm">

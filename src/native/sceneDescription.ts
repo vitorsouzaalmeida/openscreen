@@ -1082,7 +1082,7 @@ export function buildSceneDescription(
 		// independently, so the repeats are just more of them. The first one starts at
 		// the phase the cut head left, the last one is cut short wherever the span ends.
 		const entries = [];
-		for (let played = 0; played < spanSec && entries.length < 1000; ) {
+		for (let played = 0; played < spanSec && entries.length < 1000;) {
 			const phaseSec = played === 0 ? headSec % windowSec : 0;
 			const thisSec = Math.min(windowSec - phaseSec, spanSec - played);
 			entries.push({

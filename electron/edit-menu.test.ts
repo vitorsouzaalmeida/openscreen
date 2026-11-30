@@ -10,7 +10,7 @@
 // detail: it is the half of the design that keeps the launch and notes windows
 // working.
 
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vite-plus/test";
 import {
 	buildEditMenuSubmenu,
 	type EditorUndoRedoChannel,

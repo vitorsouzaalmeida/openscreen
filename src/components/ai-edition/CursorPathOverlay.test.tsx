@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { AxcutCursorOverride } from "@/lib/ai-edition/schema";
 import { cursorStageMapping } from "@/lib/ai-edition/timeline/cursor-stage";
 import { CursorPathOverlay } from "./CursorPathOverlay";
@@ -48,7 +48,7 @@ function renderOverlay(playheadMs: number | null) {
 		({ left: 0, top: 0, width: 200, height: 100, right: 200, bottom: 100 }) as DOMRect;
 	/** What a change handed to `onChange` / `onEdit` makes of the override. */
 	const applied = (mock: ReturnType<typeof vi.fn>) =>
-		(mock.mock.calls.at(-1)?.[1] as (o: AxcutCursorOverride) => AxcutCursorOverride)(OVERRIDE);
+		(mock.mock.calls.at(-1)![1] as (o: AxcutCursorOverride) => AxcutCursorOverride)(OVERRIDE);
 	return { ...handlers, overlay, handles: () => screen.getAllByRole("button"), applied };
 }
 

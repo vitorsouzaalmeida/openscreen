@@ -3,7 +3,7 @@ import "@testing-library/jest-dom";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
 // ProjectNameField is a private helper inside EditorTopBar, so reach it through
@@ -349,18 +349,18 @@ describe("EditorTopBar responsive affordances and tooltips", () => {
 		for (const tab of tabs) expect(tab).not.toHaveAttribute("title");
 	});
 
-	it.each([
-		false,
-		true,
-	])("shows the save state in a tooltip and to screen readers (dirty=%s)", async (dirty) => {
-		renderTopBar("Demo Project", { dirty });
-		const label = dirty ? "topbar.unsaved" : "topbar.saved";
-		const savedIndicator = screen.getByText(label).parentElement;
-		expect(savedIndicator).not.toHaveAttribute("title");
-		expect(savedIndicator).toHaveTextContent(label);
-		fireEvent.pointerMove(savedIndicator as HTMLElement);
-		await waitFor(() => expect(screen.getByRole("tooltip")).toHaveTextContent(label));
-	});
+	it.each([false, true])(
+		"shows the save state in a tooltip and to screen readers (dirty=%s)",
+		async (dirty) => {
+			renderTopBar("Demo Project", { dirty });
+			const label = dirty ? "topbar.unsaved" : "topbar.saved";
+			const savedIndicator = screen.getByText(label).parentElement;
+			expect(savedIndicator).not.toHaveAttribute("title");
+			expect(savedIndicator).toHaveTextContent(label);
+			fireEvent.pointerMove(savedIndicator as HTMLElement);
+			await waitFor(() => expect(screen.getByRole("tooltip")).toHaveTextContent(label));
+		},
+	);
 
 	it("steps through history from the bar, and says when there is nothing to step to", () => {
 		const { onUndo, onRedo } = renderTopBar("Demo Project", { canUndo: true, canRedo: false });

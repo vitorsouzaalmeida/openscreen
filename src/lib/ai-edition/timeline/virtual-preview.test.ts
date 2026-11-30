@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { resolvePlaybackSegments } from "../document/timeline";
 import type { AxcutClip } from "../schema";
 import { formatSeconds } from "./format";

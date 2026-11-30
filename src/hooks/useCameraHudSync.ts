@@ -16,28 +16,29 @@ export function useCameraHudSync(options: {
 	setWebcamDeviceId: (deviceId: string | undefined) => void;
 	setWebcamDeviceName: (deviceName: string | undefined) => void;
 }) {
-	const camera = useCameraDevices(true, options.webcamDeviceId, options.webcamDeviceName);
+	const { webcamDeviceId, recordingPrefsLoaded, setWebcamDeviceId, setWebcamDeviceName } = options;
+	const camera = useCameraDevices(true, webcamDeviceId, options.webcamDeviceName);
 	const selectedCameraLabel = camera.selectedDevice?.label;
 	const selectedCameraId = camera.selectedDeviceId;
 
 	useEffect(() => {
-		if (!options.recordingPrefsLoaded || !camera.isReady) return;
-		if (selectedCameraId === (options.webcamDeviceId ?? "")) return;
+		if (!recordingPrefsLoaded || !camera.isReady) return;
+		if (selectedCameraId === (webcamDeviceId ?? "")) return;
 		if (selectedCameraId) {
-			options.setWebcamDeviceId(selectedCameraId);
-			options.setWebcamDeviceName(selectedCameraLabel);
+			setWebcamDeviceId(selectedCameraId);
+			setWebcamDeviceName(selectedCameraLabel);
 			return;
 		}
-		options.setWebcamDeviceId(undefined);
-		options.setWebcamDeviceName(undefined);
+		setWebcamDeviceId(undefined);
+		setWebcamDeviceName(undefined);
 	}, [
-		options.recordingPrefsLoaded,
+		recordingPrefsLoaded,
 		camera.isReady,
 		selectedCameraId,
 		selectedCameraLabel,
-		options.webcamDeviceId,
-		options.setWebcamDeviceId,
-		options.setWebcamDeviceName,
+		webcamDeviceId,
+		setWebcamDeviceId,
+		setWebcamDeviceName,
 	]);
 
 	return camera;

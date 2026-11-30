@@ -5,7 +5,7 @@
 // follow from the definition (a trimmed tail is removed, unfilmed time past the last clip
 // is not).
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { projectRawTimelineSecToPlayback, resolvePlaybackSegments } from "../document/timeline";
 import type { AxcutClip, AxcutTrimRange } from "../schema";
 import { keptRawSpans, removalAt, removedRawSpans, subtractRemoved } from "./programme-time";

@@ -5,9 +5,9 @@
 // The pane now emits a RAW span and the write site resolves the clips under it. These pin
 // the arithmetic that does it; the pane's own clamp is pinned in TranscriptPane.lanes.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { resolvePlaybackSegments } from "../document/timeline";
-import type { AxcutClip, AxcutTrimRange } from "../schema";
+import type { AxcutAudioTrack, AxcutClip, AxcutTrimRange } from "../schema";
 import { placementRawSec, voiceoverPlacements } from "./aggregated-transcript";
 import {
 	coalescedTrimGroups,
@@ -60,7 +60,7 @@ const filmSec = (trims: AxcutTrimRange[]) =>
 		0,
 	);
 
-const VOICE = {
+const VOICE: AxcutAudioTrack = {
 	id: "vo",
 	trackId: "vo",
 	assetId: "aud",
@@ -82,8 +82,7 @@ describe("a cut authored from the voiceover lane", () => {
 	it("lands on a real clip, and the film gets shorter", () => {
 		// A word at raw 2..3 of the take. The take carries no clip, so the old anchoring
 		// wrote `clipId: "vo"` here and removed nothing at all.
-		// biome-ignore lint/suspicious/noExplicitAny: fixture, not a schema exercise
-		const [placement] = voiceoverPlacements([VOICE as any]);
+		const [placement] = voiceoverPlacements([VOICE]);
 		const rows = cut(placementRawSec(placement, 2), placementRawSec(placement, 3));
 		expect(rows).toHaveLength(1);
 		expect(CLIPS.map((c) => c.id)).toContain(rows[0].clipId);

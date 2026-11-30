@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { ANNOTATION_REFERENCE_HEIGHT } from "../annotationScale";
+import { describe, expect, it } from "vite-plus/test";
 import { fitTextBox, type MeasureText } from "../annotations/placement";
+import { ANNOTATION_REFERENCE_HEIGHT } from "../annotationScale";
 import { addLayoutChange, layoutRuns } from "../document/layout";
 import { resolveAspectRatioValue } from "../document/outputFormat";
 import type { AxcutDocument } from "../schema";

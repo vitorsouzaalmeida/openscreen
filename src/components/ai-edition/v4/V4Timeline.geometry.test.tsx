@@ -2,7 +2,7 @@
 import "@testing-library/jest-dom";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Profiler, type ProfilerOnRenderCallback } from "react";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { REGION_ROW_STEP_PX } from "@/lib/ai-edition/timeline/regionTracks";
 
 // The regression under test is geometric, so the environment has to have a size:
@@ -373,34 +373,34 @@ describe("V4Timeline scrubbing", () => {
 		expect(setCurrentTime).not.toHaveBeenCalled();
 	});
 
-	it.each([
-		"tlRulerRow",
-		"tlTracks",
-	])("keeps the playhead fixed on %s while seeking is blocked", (targetClass) => {
-		let allowed = false;
-		const { setCurrentTime, tl } = renderTimeline(
-			undefined,
-			undefined,
-			undefined,
-			undefined,
-			{},
-			() => allowed,
-		);
-		const target = document.querySelector(`[class*=${targetClass}]`) as HTMLElement;
-		const playhead = document.querySelector<HTMLElement>("[class*=tlPlayhead][style]");
-		expect(playhead).not.toBeNull();
-		const before = playhead?.style.left;
-		fireEvent.pointerDown(target, { button: 0, clientX: 450 });
-		fireEvent.pointerMove(window, { clientX: 540 });
-		fireEvent.pointerUp(window);
-		expect(setCurrentTime).not.toHaveBeenCalled();
-		expect(tl.clearSelection).not.toHaveBeenCalled();
-		expect(playhead?.style.left).toBe(before);
-		allowed = true;
-		fireEvent.pointerDown(target, { button: 0, clientX: 450 });
-		fireEvent.pointerUp(window);
-		expect(setCurrentTime).toHaveBeenCalledWith(900);
-	});
+	it.each(["tlRulerRow", "tlTracks"])(
+		"keeps the playhead fixed on %s while seeking is blocked",
+		(targetClass) => {
+			let allowed = false;
+			const { setCurrentTime, tl } = renderTimeline(
+				undefined,
+				undefined,
+				undefined,
+				undefined,
+				{},
+				() => allowed,
+			);
+			const target = document.querySelector(`[class*=${targetClass}]`) as HTMLElement;
+			const playhead = document.querySelector<HTMLElement>("[class*=tlPlayhead][style]");
+			expect(playhead).not.toBeNull();
+			const before = playhead?.style.left;
+			fireEvent.pointerDown(target, { button: 0, clientX: 450 });
+			fireEvent.pointerMove(window, { clientX: 540 });
+			fireEvent.pointerUp(window);
+			expect(setCurrentTime).not.toHaveBeenCalled();
+			expect(tl.clearSelection).not.toHaveBeenCalled();
+			expect(playhead?.style.left).toBe(before);
+			allowed = true;
+			fireEvent.pointerDown(target, { button: 0, clientX: 450 });
+			fireEvent.pointerUp(window);
+			expect(setCurrentTime).toHaveBeenCalledWith(900);
+		},
+	);
 
 	it("publishes at most one React scrub-state update per animation frame", () => {
 		const frames = new Map<number, FrameRequestCallback>();
@@ -728,28 +728,28 @@ describe("V4Timeline create-from-toolbar", () => {
 		expect(dividersIn(toolbar)).toHaveLength(2);
 	});
 
-	it.each([
-		"media",
-		"no-document",
-		"empty-timeline",
-	] as const)("closes the layout picker and ignores shortcuts while %s, without reopening on return", (condition) => {
-		const { tl, rerenderVariant } = renderTimeline();
-		const clips = tl.clips;
-		const openPicker = () => act(() => window.dispatchEvent(new Event("openscreen:change-layout")));
-		openPicker();
-		expect(screen.getByRole("group", { name: "layouts.title" })).toBeInTheDocument();
-		if (condition === "no-document") tl.hasDoc = false;
-		if (condition === "empty-timeline") tl.clips = [];
-		rerenderVariant(condition === "media" ? "media" : "edit");
-		expect(screen.queryByRole("group", { name: "layouts.title" })).not.toBeInTheDocument();
-		openPicker();
-		tl.hasDoc = true;
-		tl.clips = clips;
-		rerenderVariant("edit");
-		expect(screen.queryByRole("group", { name: "layouts.title" })).not.toBeInTheDocument();
-		openPicker();
-		expect(screen.getByRole("group", { name: "layouts.title" })).toBeInTheDocument();
-	});
+	it.each(["media", "no-document", "empty-timeline"] as const)(
+		"closes the layout picker and ignores shortcuts while %s, without reopening on return",
+		(condition) => {
+			const { tl, rerenderVariant } = renderTimeline();
+			const clips = tl.clips;
+			const openPicker = () =>
+				act(() => window.dispatchEvent(new Event("openscreen:change-layout")));
+			openPicker();
+			expect(screen.getByRole("group", { name: "layouts.title" })).toBeInTheDocument();
+			if (condition === "no-document") tl.hasDoc = false;
+			if (condition === "empty-timeline") tl.clips = [];
+			rerenderVariant(condition === "media" ? "media" : "edit");
+			expect(screen.queryByRole("group", { name: "layouts.title" })).not.toBeInTheDocument();
+			openPicker();
+			tl.hasDoc = true;
+			tl.clips = clips;
+			rerenderVariant("edit");
+			expect(screen.queryByRole("group", { name: "layouts.title" })).not.toBeInTheDocument();
+			openPicker();
+			expect(screen.getByRole("group", { name: "layouts.title" })).toBeInTheDocument();
+		},
+	);
 
 	it("keeps layout changes available for screen-only footage", () => {
 		renderTimeline();
@@ -857,20 +857,20 @@ describe("V4Timeline clip row", () => {
 		expect(pill.style.left).toBe(clipEls[1].style.left);
 	});
 
-	it.each([
-		"start",
-		"end",
-	] as const)("keeps narrow clip controls inside the viewport at its %s", (edge) => {
-		const clips =
-			edge === "end"
-				? [clip(0, TOTAL_SEC - 0.1), clip(TOTAL_SEC - 0.1, TOTAL_SEC)]
-				: [clip(0, 0.1), clip(0.1, TOTAL_SEC)];
-		const selected = clips[edge === "end" ? 1 : 0];
-		renderTimeline(clips, undefined, undefined, undefined, { clipSelection: selected.id });
-		const card = document.querySelector(`[data-clip-id="${selected.id}"]`);
-		expect(card).toHaveAttribute("data-controls-side", edge === "end" ? "left" : "right");
-		expect(screen.getByRole("button", { name: "toolbar.deleteClip" })).toBeInTheDocument();
-	});
+	it.each(["start", "end"] as const)(
+		"keeps narrow clip controls inside the viewport at its %s",
+		(edge) => {
+			const clips =
+				edge === "end"
+					? [clip(0, TOTAL_SEC - 0.1), clip(TOTAL_SEC - 0.1, TOTAL_SEC)]
+					: [clip(0, 0.1), clip(0.1, TOTAL_SEC)];
+			const selected = clips[edge === "end" ? 1 : 0];
+			renderTimeline(clips, undefined, undefined, undefined, { clipSelection: selected.id });
+			const card = document.querySelector(`[data-clip-id="${selected.id}"]`);
+			expect(card).toHaveAttribute("data-controls-side", edge === "end" ? "left" : "right");
+			expect(screen.getByRole("button", { name: "toolbar.deleteClip" })).toBeInTheDocument();
+		},
+	);
 
 	it("shows each clip's edited duration on the card", () => {
 		renderTimeline(CLIPS);

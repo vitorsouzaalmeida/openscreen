@@ -14,7 +14,7 @@
 
 import { renderHook, waitFor } from "@testing-library/react";
 import type { RefObject } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { PreviewPerformance } from "../previewPerformanceStore";
 
 const mocks = vi.hoisted(() => ({

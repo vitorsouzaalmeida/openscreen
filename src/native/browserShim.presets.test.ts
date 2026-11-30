@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // The shim keeps presets in localStorage, so this needs a DOM.
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { StylePresetAppearance } from "@/lib/ai-edition/stylePresets";
 import { installBrowserShims } from "./browserShim";
 import {

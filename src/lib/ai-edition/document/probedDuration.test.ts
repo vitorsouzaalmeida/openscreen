@@ -6,7 +6,7 @@
 // written, and every guard below lives in it: the queue the shell puts this write on
 // is what makes them necessary, because it puts real time between the event and the
 // write. The queue's own serialization is covered by useSequentialTimelineOps.test.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { type AxcutDocument, createEmptyDocument, documentSchema } from "@/lib/ai-edition/schema";
 import { migrateProjectDataToAxcutDocument } from "./migrate";
 import { documentAfterProbedDuration } from "./timeline";

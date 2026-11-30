@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vite-plus/test";
 import type { CursorTelemetryPoint } from "@/components/video-editor/types";
 import { nativeBridgeClient } from "@/native/client";
 import type { ClickCue } from "./clickSound";

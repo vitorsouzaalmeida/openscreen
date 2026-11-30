@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { dropVideoTrack } from "./VirtualPreview";
 
 /** A media element as Chromium shows it under `AudioVideoTracks`: track lists, nothing else. */

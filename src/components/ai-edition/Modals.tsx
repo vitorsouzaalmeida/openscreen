@@ -3,6 +3,7 @@ import {
 	type KeyboardEvent as ReactKeyboardEvent,
 	type ReactNode,
 	type PointerEvent as ReactPointerEvent,
+	useCallback,
 	useEffect,
 	useId,
 	useRef,
@@ -177,12 +178,17 @@ export function OpenProjectModal({
 	const [trashFailed, setTrashFailed] = useState(false);
 	const [deleting, setDeleting] = useState(false);
 	const armedIdRef = useRef<string | null>(null);
-	const arm = (id: string | null) => {
-		armedIdRef.current = id;
-		setConfirmId(id);
+	const disarm = useCallback(() => {
+		armedIdRef.current = null;
+		setConfirmId(null);
 		setRecordings(null);
 		setTrashRecordings(false);
 		setTrashFailed(false);
+	}, []);
+	const arm = (id: string | null) => {
+		disarm();
+		armedIdRef.current = id;
+		setConfirmId(id);
 		// The open project's take is held by the preview. Its recordings are kept, and the
 		// row says so.
 		if (!id || id === activeProjectId) return;
@@ -193,10 +199,9 @@ export function OpenProjectModal({
 			// Without the answer the row offers no toggle, and the delete keeps the recordings.
 			.catch(() => undefined);
 	};
-	// biome-ignore lint/correctness/useExhaustiveDependencies: disarm only when the dialog closes
 	useEffect(() => {
-		if (!open) arm(null);
-	}, [open]);
+		if (!open) disarm();
+	}, [open, disarm]);
 	const confirmDelete = async (id: string) => {
 		const disposal: AiEditionRecordingsDisposal = trashFailed
 			? "permanent"
@@ -219,7 +224,7 @@ export function OpenProjectModal({
 	// The row ↑↓ moved to, or null for the default: the open project, or the first match once a
 	// search narrows the list. Enter opens it, as the footer says (#1135).
 	const [cursor, setCursor] = useState<number | null>(null);
-	// biome-ignore lint/correctness/useExhaustiveDependencies: a new search or a reopened dialog starts back at the default row.
+	// A new search or a reopened dialog starts back at the default row.
 	useEffect(() => setCursor(null), [query, open]);
 	const defaultRow = query
 		? 0
@@ -230,7 +235,7 @@ export function OpenProjectModal({
 	const highlighted = Math.min(cursor ?? defaultRow, filtered.length - 1);
 	const highlightedId = filtered[highlighted]?.id;
 	const listRef = useRef<HTMLDivElement | null>(null);
-	// biome-ignore lint/correctness/useExhaustiveDependencies: scroll each time the highlight moves.
+	// Scroll each time the highlight moves.
 	useEffect(() => {
 		listRef.current
 			?.querySelector<HTMLElement>('[aria-current="true"]')

@@ -709,7 +709,7 @@ export function VirtualPreview({
 	// Sum the audio elements into one gain node so the output trim can boost past 0 dB,
 	// which `element.volume` cannot do. Imported tracks (issue #350) join the same
 	// graph through a per-track gain node so their boost survives the preview too.
-	// biome-ignore lint/correctness/useExhaustiveDependencies: mountedAudioTrackKey is the trigger for re-routing tracks; the elements are read from the ref.
+	// mountedAudioTrackKey is the trigger for re-routing tracks; the elements are read from the ref.
 	useEffect(() => {
 		if (!primaryAudioEl) return;
 		const elements = [primaryAudioEl];
@@ -973,7 +973,9 @@ export function VirtualPreview({
 	const seekToVirtualTimeRef = useRef<
 		((nextVirtualTimeSec: number, preservePlayback?: boolean, forceResume?: boolean) => void) | null
 	>(null);
-	// biome-ignore lint/correctness/useExhaustiveDependencies: re-create the rAF when the active source swaps.
+	// The same for `updateVirtualTime`, which is rebuilt whenever `onTimeChange` is: the tick
+	// outlives that, and has to report to the current one.
+	const updateVirtualTimeRef = useRef<((nextTimeSec: number) => void) | null>(null);
 	useEffect(() => {
 		let raf = 0;
 		const tick = () => {
@@ -1208,7 +1210,7 @@ export function VirtualPreview({
 				);
 				if (pos) {
 					activeClipIdRef.current = pos.clip.id;
-					updateVirtualTime(clampVirtualTime(clipsRef.current, pos.virtualTimeSec));
+					updateVirtualTimeRef.current?.(clampVirtualTime(clipsRef.current, pos.virtualTimeSec));
 				}
 				return;
 			}
@@ -1257,7 +1259,7 @@ export function VirtualPreview({
 					v.pause();
 					const endPos = locateVirtualPosition(clipsRef.current, virtualDurationSecRef.current);
 					if (activeClipIdRef.current === endPos?.clip.id) {
-						updateVirtualTime(virtualDurationSecRef.current);
+						updateVirtualTimeRef.current?.(virtualDurationSecRef.current);
 					}
 					return;
 				}
@@ -1335,7 +1337,7 @@ export function VirtualPreview({
 				// advances and the timecode shows real progress during
 				// playback. The proper timeline-aware mapping kicks in
 				// when the auto-created clip arrives.
-				updateVirtualTime(v.currentTime);
+				updateVirtualTimeRef.current?.(v.currentTime);
 				return;
 			}
 			const position = locateSourcePosition(
@@ -1354,7 +1356,7 @@ export function VirtualPreview({
 					v.pause();
 					const endPos = locateVirtualPosition(clipsRef.current, virtualDurationSecRef.current);
 					if (activeClipIdRef.current === endPos?.clip.id) {
-						updateVirtualTime(virtualDurationSecRef.current);
+						updateVirtualTimeRef.current?.(virtualDurationSecRef.current);
 					}
 				}
 				return;
@@ -1378,14 +1380,14 @@ export function VirtualPreview({
 					v.pause();
 					const endPos = locateVirtualPosition(clipsRef.current, virtualDurationSecRef.current);
 					if (activeClipIdRef.current === endPos?.clip.id) {
-						updateVirtualTime(virtualDurationSecRef.current);
+						updateVirtualTimeRef.current?.(virtualDurationSecRef.current);
 					}
 					return;
 				}
 				seekToVirtualTimeRef.current?.(nextClip.timelineStartSec, true);
 				return;
 			}
-			updateVirtualTime(clampVirtualTime(clipsRef.current, position.virtualTimeSec));
+			updateVirtualTimeRef.current?.(clampVirtualTime(clipsRef.current, position.virtualTimeSec));
 		};
 		raf = window.requestAnimationFrame(tick);
 		return () => window.cancelAnimationFrame(raf);
@@ -1397,7 +1399,7 @@ export function VirtualPreview({
 	// source changes so the parent doesn't keep a stale node after the keyed
 	// <video> is swapped for a new asset.
 	const activeSourceKey = activeSource?.id ?? null;
-	// biome-ignore lint/correctness/useExhaustiveDependencies: re-run on source swap
+	// Re-run on source swap
 	useEffect(() => {
 		onVideoElement?.(videoRef.current);
 		return () => onVideoElement?.(null);
@@ -1433,6 +1435,7 @@ export function VirtualPreview({
 		},
 		[onTimeChange],
 	);
+	updateVirtualTimeRef.current = updateVirtualTime;
 
 	// Apply the zoom-region transform directly to the DOM (bypassing React
 	// render) so it stays in lockstep with the 60 Hz virtual-time updates
@@ -1675,7 +1678,7 @@ export function VirtualPreview({
 	// The cleanup matters for the swap that IS reachable: a reload scheduled for
 	// the old element must never fire against its replacement. React runs it
 	// before any queued macrotask can.
-	// biome-ignore lint/correctness/useExhaustiveDependencies: re-run when the mounted media changes
+	// Re-run when the mounted media changes
 	useEffect(() => {
 		reloadsRef.current = [];
 		gaveUpRef.current = false;
@@ -1691,15 +1694,18 @@ export function VirtualPreview({
 	// The caller's Retry button. Same path as an automatic reload so the two
 	// cannot drift, but with a fresh budget and no delay: the user clicked
 	// because they know something changed.
-	// biome-ignore lint/correctness/useExhaustiveDependencies: the token bump IS the request
+	// One reload per token: the token bump is the request, and a rebuilt
+	// `reloadActiveSource` is not another one.
+	const handledRetryTokenRef = useRef<number | undefined>(undefined);
 	useEffect(() => {
-		if (!retryToken) return;
+		if (!retryToken || handledRetryTokenRef.current === retryToken) return;
+		handledRetryTokenRef.current = retryToken;
 		// Deliberately does NOT record a reload: the user's click must not spend
 		// one of the recoveries it is meant to restore.
 		reloadsRef.current = [];
 		gaveUpRef.current = false;
 		reloadActiveSource(false, 0);
-	}, [retryToken]);
+	}, [retryToken, reloadActiveSource]);
 
 	// BUG corrigé : cet effet listait `seekToVirtualTime`/`seekToSourceTime` en dépendances
 	// — mais `seekToVirtualTime` change d'identité (nouveau `useCallback`) à chaque fois que

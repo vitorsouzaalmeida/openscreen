@@ -106,7 +106,7 @@ modules:
         FFMPEG_DIR: /app
     build-commands:
       # SPIKE: build:linux is `fetch:ffmpeg:sdk && build:native:linux &&
-      # build:native:compositor:linux && tsc && vite build && electron-builder …`.
+      # build:native:compositor:linux && typecheck && vp build && electron-builder …`.
       # The fetch step is a network download and cannot run here, which is why the
       # steps are spelled out instead of calling the npm script.
       - npm ci --offline

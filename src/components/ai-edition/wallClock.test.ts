@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { keepTimeByWallClock } from "./wallClock";
 
 /** The slice of HTMLMediaElement the clock touches, playing for real when asked to. */

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import type { AxcutClip } from "@/lib/ai-edition/schema";
 import { Preview } from "./Preview";
 import type { VideoSource } from "./VirtualPreview";

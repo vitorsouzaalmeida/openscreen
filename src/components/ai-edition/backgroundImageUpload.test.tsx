@@ -4,7 +4,7 @@
 // test imported it, but the empty-MIME fallback it encoded had never been wired into the
 // pane that actually handles the upload. These pin the behaviour to the live code path.
 import { cleanup, fireEvent, render } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { isSupportedBackgroundImage, VideoEffectsPane } from "./RightPanes";
 
 const toastError = vi.hoisted(() => vi.fn());

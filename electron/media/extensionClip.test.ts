@@ -1,7 +1,7 @@
 // The one thing worth pinning: the command says what we mean. Running ffmpeg in a unit test
 // would test ffmpeg, not us — the arguments are where a mistake actually lives.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { extensionClipPath } from "../../src/lib/ai-edition/timeline/clip-parts";
 import { extensionClipArgs } from "./extensionClip";
 

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { type AxcutDocument, type AxcutTranscript, createEmptyDocument } from "../schema";
 import { carryOverWordEdits, setDocumentWordText, setWordText, withTranscript } from "./transcript";
 
@@ -150,18 +150,18 @@ describe("setWordText", () => {
 		expect(result.segments[0].text).toBe("I prefer OpenScreen");
 	});
 
-	it.each([
-		"zh",
-		"zh-CN",
-		"zh-TW",
-		"ZH-cn",
-		"auto",
-		"yue",
-	])("does not add artificial spaces between adjacent Chinese content for %s", (language) => {
-		const result = setWordText(transcriptForTokens(language, ["你", "好", "世界"]), "word_2", "们");
+	it.each(["zh", "zh-CN", "zh-TW", "ZH-cn", "auto", "yue"])(
+		"does not add artificial spaces between adjacent Chinese content for %s",
+		(language) => {
+			const result = setWordText(
+				transcriptForTokens(language, ["你", "好", "世界"]),
+				"word_2",
+				"们",
+			);
 
-		expect(result.segments[0].text).toBe("你们世界");
-	});
+			expect(result.segments[0].text).toBe("你们世界");
+		},
+	);
 
 	it("does not add a space after a non-BMP Han word (edge read by code point)", () => {
 		const result = setWordText(transcriptForTokens("zh", ["\u{20000}", "好"]), "word_2", "世界");
@@ -179,19 +179,18 @@ describe("setWordText", () => {
 		expect(result.segments[0].text).toBe("好\u{20000}");
 	});
 
-	it.each([
-		"ja",
-		"ja-JP",
-		"JA-jp",
-	])("does not add artificial spaces between adjacent Japanese content for %s", (language) => {
-		const result = setWordText(
-			transcriptForTokens(language, ["私", "は", "テスト", "です"]),
-			"word_3",
-			"開発者",
-		);
+	it.each(["ja", "ja-JP", "JA-jp"])(
+		"does not add artificial spaces between adjacent Japanese content for %s",
+		(language) => {
+			const result = setWordText(
+				transcriptForTokens(language, ["私", "は", "テスト", "です"]),
+				"word_3",
+				"開発者",
+			);
 
-		expect(result.segments[0].text).toBe("私は開発者です");
-	});
+			expect(result.segments[0].text).toBe("私は開発者です");
+		},
+	);
 
 	it("does not add a space after Chinese closing punctuation between CJK tokens", () => {
 		const result = setWordText(transcriptForTokens("zh-CN", ["你好，", "世"]), "word_2", "世界");
@@ -239,16 +238,15 @@ describe("setWordText", () => {
 		{ tokens: ["I", "use", "OpenScreen"], targetId: "word_2", expected: "I OpenScreen" },
 		{ tokens: ["I", "use", "OpenScreen"], targetId: "word_1", expected: "use OpenScreen" },
 		{ tokens: ["I", "use", "OpenScreen"], targetId: "word_3", expected: "I use" },
-	])("keeps the emptied word but creates no duplicate or edge whitespace", ({
-		tokens,
-		targetId,
-		expected,
-	}) => {
-		const result = setWordText(transcriptForTokens("en", tokens), targetId, "");
+	])(
+		"keeps the emptied word but creates no duplicate or edge whitespace",
+		({ tokens, targetId, expected }) => {
+			const result = setWordText(transcriptForTokens("en", tokens), targetId, "");
 
-		expect(result.words.find((word) => word.id === targetId)?.text).toBe("");
-		expect(result.segments[0].text).toBe(expected);
-	});
+			expect(result.words.find((word) => word.id === targetId)?.text).toBe("");
+			expect(result.segments[0].text).toBe(expected);
+		},
+	);
 
 	it.each(["missing_word", "silence_1"])("rejects non-document word ID %s", (wordId) => {
 		expect(() => setWordText(fixture(), wordId, "replacement")).toThrowError(wordId);

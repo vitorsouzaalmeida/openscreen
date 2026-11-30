@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { webcamRecorderOptions } from "./webcamRecorderOptions";
 
 const camera = (width: number, height: number) =>

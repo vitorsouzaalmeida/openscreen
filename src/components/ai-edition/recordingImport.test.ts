@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { CursorTelemetryPoint } from "@/components/video-editor/types";
 import { replaceTimeline as replaceTimelineOp } from "@/lib/ai-edition/document/timeline";
 import { type AxcutDocument, createEmptyDocument } from "@/lib/ai-edition/schema";
@@ -36,9 +36,8 @@ vi.mock("@/native/client", () => ({
 // `createProject` returns a document because the real one does — the import path
 // discards it, but a stub that lies about the shape is a stub that stops catching
 // the day something starts reading it.
-const createProject = vi.fn(
-	async (title: string): Promise<AxcutDocument> =>
-		createEmptyDocument({ projectId: "proj_stub", title }),
+const createProject = vi.fn(async (title: string): Promise<AxcutDocument> =>
+	createEmptyDocument({ projectId: "proj_stub", title }),
 );
 const addAsset = vi.fn(async (): Promise<null> => null);
 const replaceTimeline = vi.fn(async () => undefined);
@@ -72,8 +71,8 @@ function stubElectronApi(
 			return { success: true };
 		}),
 	};
-	// biome-ignore lint/suspicious/noExplicitAny: test-only stub of the contextBridge surface
-	(window as any).electronAPI = api;
+	// Test-only stub of the contextBridge surface: two methods, not the whole API.
+	(window as { electronAPI?: unknown }).electronAPI = api;
 	return api;
 }
 
@@ -163,8 +162,8 @@ describe("importPendingRecording", () => {
 		stubElectronApi("/recordings/recording-1.webm");
 		addAsset.mockImplementationOnce(async () => {
 			useProjectStore.setState({
-				// biome-ignore lint/suspicious/noExplicitAny: only the two fields the seed reads
-				document: { assets: [{ id: "a1" }], timeline: { clips: [] } } as any,
+				// Only the two fields the seed reads, hence the cast through `unknown`.
+				document: { assets: [{ id: "a1" }], timeline: { clips: [] } } as unknown as AxcutDocument,
 			});
 			return null;
 		});

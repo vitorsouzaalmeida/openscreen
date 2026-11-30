@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { parseCustomPlaybackSpeedInput } from "./customPlaybackSpeed";
 
 describe("parseCustomPlaybackSpeedInput", () => {
@@ -44,21 +44,17 @@ describe("parseCustomPlaybackSpeedInput", () => {
 		});
 	});
 
-	it.each([
-		"1.25x",
-		"1.25×",
-		"1.25X",
-		"1,25×",
-		"1.25 x",
-		" 1.25x ",
-	])("accepts a trailing multiplier suffix: %j", (draft) => {
-		// The field shows "2×"; zoom accepts the same suffix.
-		expect(parseCustomPlaybackSpeedInput(draft)).toEqual({
-			status: "valid",
-			draft,
-			speed: 1.25,
-		});
-	});
+	it.each(["1.25x", "1.25×", "1.25X", "1,25×", "1.25 x", " 1.25x "])(
+		"accepts a trailing multiplier suffix: %j",
+		(draft) => {
+			// The field shows "2×"; zoom accepts the same suffix.
+			expect(parseCustomPlaybackSpeedInput(draft)).toEqual({
+				status: "valid",
+				draft,
+				speed: 1.25,
+			});
+		},
+	);
 
 	it.each(["1.25xx", "x1.25", "1x2"])("rejects a misplaced or repeated suffix: %j", (draft) => {
 		expect(parseCustomPlaybackSpeedInput(draft)).toEqual({ status: "empty", draft });

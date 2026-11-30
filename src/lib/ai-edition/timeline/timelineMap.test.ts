@@ -3,7 +3,7 @@
 // moment regardless of trims earlier on the timeline — the raw↔compressed↔source
 // bug this module exists to kill. See technical-documentation/architecture/timeline-model.md.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { resolvePlaybackSegments } from "../document/timeline";
 import type { AxcutClip, AxcutTrimRange } from "../schema";
 import {
@@ -364,21 +364,23 @@ describe("projectRegionsToSource", () => {
 		return projectRegionsToSource([anchored], segments, [c], () => "r2");
 	};
 
-	it.each([
-		10.292957, 18.361809, 46.34986635, 6.284394,
-	])("keeps the first frame after a cut at %s in the Full Camera piece", (cut) => {
-		const [, after] = pieceAcross(cut - 2, cut);
-		expect(after.continuesBefore).toBe(true);
-		expect(Math.fround(after.startMs / 1000)).toBe(Math.fround(cut));
-	});
+	it.each([10.292957, 18.361809, 46.34986635, 6.284394])(
+		"keeps the first frame after a cut at %s in the Full Camera piece",
+		(cut) => {
+			const [, after] = pieceAcross(cut - 2, cut);
+			expect(after.continuesBefore).toBe(true);
+			expect(Math.fround(after.startMs / 1000)).toBe(Math.fround(cut));
+		},
+	);
 
-	it.each([
-		6.284394, 14.340314, 10.292957,
-	])("keeps the last frame before a cut at %s in the Full Camera piece", (cut) => {
-		const [before] = pieceAcross(cut, cut + 2);
-		expect(before.continuesAfter).toBe(true);
-		expect(Math.fround(before.endMs / 1000)).toBe(Math.fround(cut));
-	});
+	it.each([6.284394, 14.340314, 10.292957])(
+		"keeps the last frame before a cut at %s in the Full Camera piece",
+		(cut) => {
+			const [before] = pieceAcross(cut, cut + 2);
+			expect(before.continuesAfter).toBe(true);
+			expect(Math.fround(before.endMs / 1000)).toBe(Math.fround(cut));
+		},
+	);
 });
 
 describe("resolveNativePosition", () => {
@@ -1036,26 +1038,29 @@ describe("pills wired to the universal rules", () => {
 		["zoom", { depth: 2 }],
 		["annotation", { type: "text", content: "Hi" }],
 		["full-camera", {}],
-	])("stops a %s region flush against an identical one instead of overlapping it (#1133)", (_kind, payload) => {
-		// The report's layout, shifted into clip A: 13.711–16.202 and 16.307–18.798, the second
-		// dragged 1.375 s left. It used to land on 14.932–17.423, stored over the first.
-		const regions = anchorRegionsWithDerivedMs(
-			[
-				{ id: "a", startMs: 13_711, endMs: 16_202, ...payload },
-				{ id: "b", startMs: 16_307, endMs: 18_798, ...payload },
-			],
-			clips,
-			ids(),
-		);
-		const out = replacePillSpan(regions, "b", 14_932, 17_423, clips, ids());
-		expect(out.map((r) => [r.id, r.startMs, r.endMs])).toEqual([
-			["a", 13_711, 16_202],
-			["b", 16_202, 18_693],
-		]);
-		// Flush, they show as one pill, and an edit of either half reaches only that half.
-		expect(coalesceRegionsForRuler(out)).toHaveLength(1);
-		expect(resolveRegionIds(out, "b")).toEqual(["b"]);
-	});
+	])(
+		"stops a %s region flush against an identical one instead of overlapping it (#1133)",
+		(_kind, payload) => {
+			// The report's layout, shifted into clip A: 13.711–16.202 and 16.307–18.798, the second
+			// dragged 1.375 s left. It used to land on 14.932–17.423, stored over the first.
+			const regions = anchorRegionsWithDerivedMs(
+				[
+					{ id: "a", startMs: 13_711, endMs: 16_202, ...payload },
+					{ id: "b", startMs: 16_307, endMs: 18_798, ...payload },
+				],
+				clips,
+				ids(),
+			);
+			const out = replacePillSpan(regions, "b", 14_932, 17_423, clips, ids());
+			expect(out.map((r) => [r.id, r.startMs, r.endMs])).toEqual([
+				["a", 13_711, 16_202],
+				["b", 16_202, 18_693],
+			]);
+			// Flush, they show as one pill, and an edit of either half reaches only that half.
+			expect(coalesceRegionsForRuler(out)).toHaveLength(1);
+			expect(resolveRegionIds(out, "b")).toEqual(["b"]);
+		},
+	);
 });
 
 describe("a dragged pill stays whole against its neighbour (#1008)", () => {

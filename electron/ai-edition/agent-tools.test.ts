@@ -1,5 +1,5 @@
 import path from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vite-plus/test";
 import {
 	type AxcutAnnotationRegion,
 	type AxcutDocument,
@@ -1206,7 +1206,7 @@ describe("executeAgentTool", () => {
 			removedIds: [speedId],
 		});
 		expect(
-			(removedSpeed.document?.legacyEditor as Record<string, unknown>).speedRegions,
+			(removedSpeed.document?.legacyEditor as Record<string, unknown> | undefined)?.speedRegions,
 		).toHaveLength(0);
 
 		// A trim id is NOT a modifier — the error steers to removeTrim.

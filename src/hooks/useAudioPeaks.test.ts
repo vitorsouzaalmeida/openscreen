@@ -3,7 +3,7 @@
 // quickly or not at all: which pipeline a file is routed to, and how many times
 // it is decoded.
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { useAudioPeaks } from "./useAudioPeaks";
 
 const streamingCalls = vi.fn();

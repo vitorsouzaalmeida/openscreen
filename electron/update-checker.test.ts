@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { checkLatestRelease, compareVersions } from "./update-checker";
 
 function releaseResponse(payload: unknown, status = 200) {
@@ -21,14 +21,12 @@ describe("compareVersions", () => {
 		expect(compareVersions("9007199254740993.0.0", "9007199254740992.0.0")).toBeGreaterThan(0);
 	});
 
-	it.each([
-		"01.0.0",
-		"1.02.0",
-		"1.0.03",
-		"1.0.0-rc.01",
-	])("rejects leading-zero numeric identifiers in %s", (version) => {
-		expect(() => compareVersions(version, "1.0.0")).toThrow("invalid semantic version");
-	});
+	it.each(["01.0.0", "1.02.0", "1.0.03", "1.0.0-rc.01"])(
+		"rejects leading-zero numeric identifiers in %s",
+		(version) => {
+			expect(() => compareVersions(version, "1.0.0")).toThrow("invalid semantic version");
+		},
+	);
 });
 
 describe("checkLatestRelease", () => {

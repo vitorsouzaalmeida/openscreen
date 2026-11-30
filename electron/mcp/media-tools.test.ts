@@ -9,7 +9,7 @@ import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { CursorTelemetryPoint } from "../../src/components/video-editor/types";
 import type { CliDoneResult, CliRequest } from "../../src/lib/cliContracts";
 import { DocumentService } from "../ai-edition/document-service";
@@ -495,36 +495,36 @@ describe("recording", () => {
 });
 
 describe("createProject", () => {
-	it.each([
-		false,
-		true,
-	])("keeps project creation busy through its checkpoint (video=%s)", async (video) => {
-		await fs.writeFile(videoPath, "video");
-		let release: () => void = () => undefined;
-		const gate = new Promise<void>((resolve) => {
-			release = resolve;
-		});
-		let reachedCheckpoint: () => void = () => undefined;
-		const checkpoint = new Promise<void>((resolve) => {
-			reachedCheckpoint = resolve;
-		});
-		const runTool = stdioDeps.runTool;
-		vi.spyOn(stdioDeps, "runTool").mockImplementation(async (...args) => {
-			if (args[0] === "createCheckpoint") {
-				reachedCheckpoint();
-				await gate;
-			}
-			return runTool(...args);
-		});
-		const creating = call("createProject", video ? { videoPath } : { title: "Blank" });
-		await checkpoint;
-		const busyWhileSaving = media.isBusy();
-		release();
-		const created = await creating;
-		expect(created.isError).toBeFalsy();
-		expect(busyWhileSaving).toBe(true);
-		expect(media.isBusy()).toBe(false);
-	});
+	it.each([false, true])(
+		"keeps project creation busy through its checkpoint (video=%s)",
+		async (video) => {
+			await fs.writeFile(videoPath, "video");
+			let release: () => void = () => undefined;
+			const gate = new Promise<void>((resolve) => {
+				release = resolve;
+			});
+			let reachedCheckpoint: () => void = () => undefined;
+			const checkpoint = new Promise<void>((resolve) => {
+				reachedCheckpoint = resolve;
+			});
+			const runTool = stdioDeps.runTool;
+			vi.spyOn(stdioDeps, "runTool").mockImplementation(async (...args) => {
+				if (args[0] === "createCheckpoint") {
+					reachedCheckpoint();
+					await gate;
+				}
+				return runTool(...args);
+			});
+			const creating = call("createProject", video ? { videoPath } : { title: "Blank" });
+			await checkpoint;
+			const busyWhileSaving = media.isBusy();
+			release();
+			const created = await creating;
+			expect(created.isError).toBeFalsy();
+			expect(busyWhileSaving).toBe(true);
+			expect(media.isBusy()).toBe(false);
+		},
+	);
 
 	it("clears project-creation activity after a failed save", async () => {
 		vi.spyOn(documents, "createProject").mockRejectedValueOnce(new Error("disk unavailable"));

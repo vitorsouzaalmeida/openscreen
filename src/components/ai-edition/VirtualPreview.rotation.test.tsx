@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, render } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { CropRegion } from "@/components/video-editor/types";
 import type { ClipRotation } from "@/lib/ai-edition/clipRotation";
 import { VirtualPreview } from "./VirtualPreview";

@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import {
 	computeFingerprint,
 	findMediaLinksByFingerprint,
@@ -89,8 +89,10 @@ describe("mediaLinksRegistry", () => {
 			const openSpy = vi.spyOn(fs, "open").mockImplementation(async (...args) => {
 				const handle = await realOpen(...(args as Parameters<typeof fs.open>));
 				const realRead = handle.read.bind(handle);
-				// biome-ignore lint/suspicious/noExplicitAny: overriding one instance's method for the read-size assertion below
-				handle.read = (async (...readArgs: any[]) => {
+				// The positional overload, which is the one `computeFingerprint` calls.
+				handle.read = (async (
+					...readArgs: [buffer: Buffer, offset: number, length: number, position: number]
+				) => {
 					readLengths.push(readArgs[2]);
 					return realRead(...readArgs);
 				}) as typeof handle.read;

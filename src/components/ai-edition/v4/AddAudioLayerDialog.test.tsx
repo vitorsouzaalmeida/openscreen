@@ -3,7 +3,7 @@ import "@testing-library/jest-dom";
 import { Blob as NodeBlob } from "node:buffer";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { toast } from "sonner";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { AddAudioLayerDialog } from "./AddAudioLayerDialog";
 
 vi.mock("sonner", () => ({ toast: { error: vi.fn() } }));
@@ -316,21 +316,20 @@ describe("voiceover pause and resume", () => {
 		expect(stopTrack).toHaveBeenCalledOnce();
 	});
 
-	it.each([
-		"cancel",
-		"escape",
-		"unmount",
-	])("discards and releases a paused take on %s", async (how) => {
-		const { unmount, props } = await start();
-		fireEvent.click(screen.getByRole("button", { name: "audio.pause" }));
-		if (how === "unmount") unmount();
-		else if (how === "escape") fireEvent.keyDown(window, { key: "Escape" });
-		else fireEvent.click(screen.getByText("actions.cancel"));
-		expect(FakeRecorder.instances[0].stopped).toBe(true);
-		expect(stopTrack).toHaveBeenCalled();
-		expect(props.onRecordingStop).toHaveBeenCalled();
-		expect(addAudioAsset).not.toHaveBeenCalled();
-	});
+	it.each(["cancel", "escape", "unmount"])(
+		"discards and releases a paused take on %s",
+		async (how) => {
+			const { unmount, props } = await start();
+			fireEvent.click(screen.getByRole("button", { name: "audio.pause" }));
+			if (how === "unmount") unmount();
+			else if (how === "escape") fireEvent.keyDown(window, { key: "Escape" });
+			else fireEvent.click(screen.getByText("actions.cancel"));
+			expect(FakeRecorder.instances[0].stopped).toBe(true);
+			expect(stopTrack).toHaveBeenCalled();
+			expect(props.onRecordingStop).toHaveBeenCalled();
+			expect(addAudioAsset).not.toHaveBeenCalled();
+		},
+	);
 
 	it("leaves the recorder paused on preview resume failure, and permits retry", async () => {
 		const onRecordingResume = vi

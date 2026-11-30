@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { HUD_TOOLTIP_STACK_HEIGHT } from "../src/components/launch/hudGeometry";
 import {
 	clampHudBoundsToWorkArea,
