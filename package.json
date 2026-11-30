@@ -41,7 +41,6 @@
 		"format": "vp fmt",
 		"typecheck": "vp check --no-fmt --no-lint",
 		"i18n:check": "node scripts/i18n-check.mjs",
-		"docs:check": "node scripts/check-docs.mjs",
 		"licenses:generate": "node scripts/generate-third-party-licenses.mjs",
 		"preview": "vp preview",
 		"build:native:compositor:linux": "node scripts/build-linux-compositor-addon.mjs",
