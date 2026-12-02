@@ -118,18 +118,19 @@ const capture = (async () => {
 	}
 })();
 
-// The pointer log: where each move starts and ends, and each click. OpenScreen glides between them.
+// The pointer log: where each move starts and ends, each click, and every step of a drag with its
+// release. OpenScreen glides between moves and draws a drag along its logged steps, held down.
 const events = [];
 let pos = { x: vp.width / 2, y: vp.height * 0.6 };
 // Fractions of the viewport, held inside it: setPointerTrack takes 0 to 1 only, and a move aimed
 // past the edge still ends at the edge on screen.
 const fraction = (value, size) => Math.min(1, Math.max(0, value / size));
-const log = (click = false) =>
+const log = (flags = {}) =>
 	events.push({
 		at: Date.now(),
 		x: fraction(pos.x, vp.width),
 		y: fraction(pos.y, vp.height),
-		...(click ? { click: true } : {}),
+		...flags,
 	});
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const ease = (k) => (k < 0.5 ? 4 * k * k * k : 1 - (-2 * k + 2) ** 3 / 2);
@@ -156,9 +157,31 @@ const s = {
 		await s.move(box.x + box.width / 2, box.y + box.height / 2, ms);
 	},
 	click: async () => {
-		log(true);
+		log({ click: true });
 		await page.mouse.down();
 		await sleep(70);
+		await page.mouse.up();
+	},
+	// Press here, carry the pointer to (x, y) with the button held, and let go there. Every step
+	// is logged, so the drawn pointer follows what the page dragged and stays pressed to the end.
+	drag: async (x, y, ms = 700) => {
+		log({ click: true });
+		await page.mouse.down();
+		await sleep(80);
+		const from = { ...pos };
+		const t0 = Date.now();
+		log();
+		for (;;) {
+			const k = Math.min(1, (Date.now() - t0) / ms);
+			const e = ease(k);
+			pos = { x: from.x + (x - from.x) * e, y: from.y + (y - from.y) * e };
+			await page.mouse.move(pos.x, pos.y);
+			log();
+			if (k >= 1) break;
+			await sleep(16);
+		}
+		await sleep(80);
+		log({ release: true });
 		await page.mouse.up();
 	},
 	// A fixed rhythm, slightly uneven like a hand, and the same on every run.

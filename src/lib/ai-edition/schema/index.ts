@@ -806,8 +806,12 @@ export const cursorOverridePointSchema = z.object({
 	timeMs: z.number().nonnegative(),
 	cx: z.number().min(0).max(1),
 	cy: z.number().min(0).max(1),
-	/** A left click on arrival. */
+	/** A left click on arrival: the button goes down here, and comes back up shortly after unless
+	 *  a later `release` point lifts it. */
 	click: z.boolean().optional(),
+	/** The left button comes back up on arrival, ending the press of the last clicked point:
+	 *  the points between are a drag. Without a press to end, a plain point. */
+	release: z.boolean().optional(),
 	/** The position was read from the recording at this instant, to join the override to it.
 	 *  It is read again when the span's edge moves; a point the user placed never is. */
 	recorded: z.boolean().optional(),

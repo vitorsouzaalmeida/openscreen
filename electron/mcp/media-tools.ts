@@ -310,14 +310,18 @@ export interface PointerEvent {
 	/** Fractions of the recorded window (or display), as OpenScreen records a real pointer. */
 	x: number;
 	y: number;
+	/** The left button goes down here. */
 	click?: boolean;
+	/** The left button comes back up here: the events since the last click are a drag. */
+	release?: boolean;
 }
 
 /**
  * A script's actions as the points of a cursor override: where the pointer arrives, and when,
  * on the video's own clock. `cursorOverrideSamples` draws the pointer through them as a real
  * mouse would have left it: at rest, then a short eased glide that arrives on each action when
- * it happened. Times are held inside the video.
+ * it happened, and along a drag, the path the script logged, button held down. Times are held
+ * inside the video.
  */
 export function pointerPoints(
 	events: readonly PointerEvent[],
@@ -331,6 +335,7 @@ export function pointerPoints(
 			cx: event.x,
 			cy: event.y,
 			...(event.click ? { click: true as const } : {}),
+			...(event.release ? { release: true as const } : {}),
 		}));
 }
 
@@ -388,7 +393,13 @@ const POINTER_EVENTS = z
 			at: z.number().describe("Milliseconds, from Date.now(): the clock recordingStartedAt is on."),
 			x: z.number().min(0).max(1),
 			y: z.number().min(0).max(1),
-			click: z.boolean().optional().describe("The action clicked here."),
+			click: z.boolean().optional().describe("The left button went down here."),
+			release: z
+				.boolean()
+				.optional()
+				.describe(
+					"The left button came back up here, ending the last click's press: the events between are a drag. Without it a click lets go 80 ms after it.",
+				),
 		}),
 	)
 	.min(1);
@@ -1013,8 +1024,8 @@ export function createMediaTools(deps: MediaToolDeps): MediaTools {
 			"setPointerTrack",
 			{
 				description: [
-					"For a video driven by a script (Playwright, CDP, a browser extension) rather than the real mouse: the screen pointer never moved, so the video has no cursor and no zoom. Give the pointer's path here and OpenScreen draws it, gliding between your actions, and zooms on its clicks as for a real mouse. It is drawn over the whole video IN PLACE of the pointer recorded with it, as a cursor override kept in the project: the recorded pointer file is never rewritten, a second call replaces the first, and removeModifier with the overrideId this returns gives the recorded pointer back. It then plans zooms on the new clicks as stopRecording does, clear of the zooms already there; autoZoomsAdded says how many. A take from stopRecording knows when it started; a video given to createProject needs recordingStartedAt. It is an edit like any other: on a project that is not open in the editor it needs a checkpoint (stopRecording and createProject make one), restoreCheckpoint undoes it, and in the editor the user sees it on the Cursor lane and can undo it with Ctrl+Z.",
-					"events, one per action: `at` is Date.now() when your script did it (log it as it runs; the take's recordingStartedAt is on the same clock). `x` and `y` are fractions (0 to 1) of the recorded window. For a point (clientX, clientY) of a page shown in that window, from inside the page: border = (outerWidth - innerWidth) / 2; x = (border + clientX) / outerWidth; y = (outerHeight - innerHeight - border + clientY) / outerHeight.",
+					"For a video driven by a script (Playwright, CDP, a browser extension) rather than the real mouse: the screen pointer never moved, so the video has no cursor and no zoom. Give the pointer's path here and OpenScreen draws it, gliding between your actions, pressing on each click and holding the press through a drag, and zooms on its clicks as for a real mouse. It is drawn over the whole video IN PLACE of the pointer recorded with it, as a cursor override kept in the project: the recorded pointer file is never rewritten, a second call replaces the first, and removeModifier with the overrideId this returns gives the recorded pointer back. It then plans zooms on the new clicks as stopRecording does, clear of the zooms already there; autoZoomsAdded says how many. A take from stopRecording knows when it started; a video given to createProject needs recordingStartedAt. It is an edit like any other: on a project that is not open in the editor it needs a checkpoint (stopRecording and createProject make one), restoreCheckpoint undoes it, and in the editor the user sees it on the Cursor lane and can undo it with Ctrl+Z.",
+					"events, one per action: `at` is Date.now() when your script did it (log it as it runs; the take's recordingStartedAt is on the same clock). A drag is a click where the button goes down, then every point your script moves the mouse to while it is held, then the point where it comes back up with release: true; OpenScreen draws that path as logged, straight from point to point. Events less than 100 ms apart are drawn the same way, so logging every step of a move also draws it as it ran. `x` and `y` are fractions (0 to 1) of the recorded window. For a point (clientX, clientY) of a page shown in that window, from inside the page: border = (outerWidth - innerWidth) / 2; x = (border + clientX) / outerWidth; y = (outerHeight - innerHeight - border + clientY) / outerHeight.",
 				].join("\n"),
 				inputSchema: z.object({
 					projectId: z.string(),

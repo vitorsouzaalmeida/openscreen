@@ -623,6 +623,24 @@ describe("pointerPoints", () => {
 		]);
 	});
 
+	it("keeps a drag's release", () => {
+		expect(
+			pointerPoints(
+				[
+					{ at: 1_000, x: 0.2, y: 0.5, click: true },
+					{ at: 1_300, x: 0.4, y: 0.5 },
+					{ at: 1_600, x: 0.6, y: 0.5, release: true },
+				],
+				0,
+				5_000,
+			),
+		).toEqual([
+			{ timeMs: 1_000, cx: 0.2, cy: 0.5, click: true },
+			{ timeMs: 1_300, cx: 0.4, cy: 0.5 },
+			{ timeMs: 1_600, cx: 0.6, cy: 0.5, release: true },
+		]);
+	});
+
 	it("holds an action logged before the video started, or after it ended, inside it", () => {
 		const points = pointerPoints(
 			[

@@ -24,7 +24,14 @@ import { clampSpanAgainstNeighbours } from "./timelineMap";
 const GLIDE_STEP_MS = 33;
 /** A hand reaches for the next control in about this long, then arrives. */
 export const CURSOR_GLIDE_MS = 600;
+/** How long a click's button stays down when no `release` point says otherwise. */
 const CLICK_HOLD_MS = 80;
+/**
+ * Two points at most this far apart are one traced path, not a reach for a new target: a script
+ * that logs every step of its mouse gets that path back, drawn straight from step to step, rather
+ * than a pause and an eased glide at every step.
+ */
+const TRACED_STEP_MS = 100;
 /**
  * How often a pointer at rest is reported. Far coarser than a glide on purpose: the samples
  * ride in the scene, which is rebuilt on every edit, and an agent's override can span a whole
@@ -67,10 +74,22 @@ function orderedPoints(override: AxcutCursorOverride): AxcutCursorOverridePoint[
 		.sort((a, b) => a.timeMs - b.timeMs);
 }
 
+/** Whether the click at `index` holds its button down until a later `release` point: the next
+ *  point that clicks or releases is a release. */
+function heldUntilRelease(points: readonly AxcutCursorOverridePoint[], index: number): boolean {
+	const next = points.slice(index + 1).find((point) => point.click || point.release);
+	return next !== undefined && !next.click;
+}
+
 /**
  * The pointer an override draws, as a real mouse would have left it: at rest on a point, then a
  * short eased glide that ARRIVES on the next point at that point's time, then at rest again.
  * The pointer sits on the first point from the span's start and on the last one to its end.
+ *
+ * A clicked point presses the button there and lets it go `CLICK_HOLD_MS` later, unless a later
+ * `release` point lifts it: everything between is a drag, drawn straight from point to point as
+ * the script moved the mouse, with no rest and no easing, and the button comes up on the release.
+ * Points closer than `TRACED_STEP_MS` are a traced path too, held down or not.
  *
  * An override with no point draws nothing of its own: the recording is still cut out over the
  * span, so every reader interpolates straight across it, from where the pointer was before to
@@ -109,25 +128,43 @@ export function cursorOverrideSamples(override: AxcutCursorOverride): CursorOver
 	}
 
 	let from = { t: start, x: points[0].cx, y: points[0].cy };
+	// The button is down: between a clicked point and the `release` point that lifts it.
+	let pressed = false;
 	push(start, from.x, from.y);
-	for (const point of points) {
+	for (const [index, point] of points.entries()) {
 		const t = Math.max(from.t, wholeMs(point.timeMs));
-		const glideStart = Math.max(from.t, t - CURSOR_GLIDE_MS);
-		for (let s = from.t + REST_STEP_MS; s < glideStart; s += REST_STEP_MS) {
-			push(s, from.x, from.y);
-		}
-		if (point.cx !== from.x || point.cy !== from.y) {
-			for (let s = glideStart; s < t; s += GLIDE_STEP_MS) {
-				const k = (s - glideStart) / (t - glideStart);
-				const eased = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
-				push(s, from.x + (point.cx - from.x) * eased, from.y + (point.cy - from.y) * eased);
+		const moved = point.cx !== from.x || point.cy !== from.y;
+		const along = (k: number) =>
+			[from.x + (point.cx - from.x) * k, from.y + (point.cy - from.y) * k] as const;
+		if (pressed || t - from.t <= TRACED_STEP_MS) {
+			// A press held still is at rest: reported sparsely, like any pointer at rest.
+			const step = moved ? GLIDE_STEP_MS : REST_STEP_MS;
+			for (let s = from.t + step; s < t; s += step) {
+				push(s, ...along((s - from.t) / (t - from.t)));
+			}
+		} else {
+			const glideStart = Math.max(from.t, t - CURSOR_GLIDE_MS);
+			for (let s = from.t + REST_STEP_MS; s < glideStart; s += REST_STEP_MS) {
+				push(s, from.x, from.y);
+			}
+			if (moved) {
+				for (let s = glideStart; s < t; s += GLIDE_STEP_MS) {
+					const k = (s - glideStart) / (t - glideStart);
+					push(s, ...along(k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2));
+				}
 			}
 		}
-		push(t, point.cx, point.cy, point.click ? "click" : "move");
+		const releases = pressed && !point.click && point.release === true;
+		push(t, point.cx, point.cy, point.click ? "click" : releases ? "mouseup" : "move");
 		let held = t;
 		if (point.click) {
-			held = Math.min(end, t + CLICK_HOLD_MS);
-			push(held, point.cx, point.cy, "mouseup");
+			pressed = heldUntilRelease(points, index);
+			if (!pressed) {
+				held = Math.min(end, t + CLICK_HOLD_MS);
+				push(held, point.cx, point.cy, "mouseup");
+			}
+		} else if (releases) {
+			pressed = false;
 		}
 		from = { t: held, x: point.cx, y: point.cy };
 	}
