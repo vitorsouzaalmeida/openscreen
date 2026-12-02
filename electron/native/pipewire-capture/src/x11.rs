@@ -560,6 +560,11 @@ pub fn run<W: Write>(request: &Request, emitter: &mut Emitter<W>) -> Result<(), 
                 rejected: selection.rejected,
             })
             .map_err(|e| e.to_string())?;
+        if let Some(message) = capture.scaled_notice() {
+            emitter
+                .emit(&Event::Warning { code: "capture-scaled".to_owned(), message })
+                .map_err(|e| e.to_string())?;
+        }
         Some(capture)
     } else {
         None
@@ -614,12 +619,15 @@ pub fn run<W: Write>(request: &Request, emitter: &mut Emitter<W>) -> Result<(), 
                     capture.stage(&frame)?;
                     capture.advance()?;
                     if !started {
+                        // The file's picture: a desktop wider than an encoder
+                        // takes (several monitors side by side) is scaled down.
+                        let (width, height) = capture.encoded_size();
                         emitter
                             .emit(&Event::CaptureStarted {
                                 timestamp_ms: timestamp_ms(),
                                 path: request.output_path.clone().unwrap_or_default(),
-                                width: desktop.width.into(),
-                                height: desktop.height.into(),
+                                width,
+                                height,
                                 fps: request.fps(),
                             })
                             .map_err(|e| e.to_string())?;

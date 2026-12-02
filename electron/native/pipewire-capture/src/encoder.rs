@@ -132,6 +132,106 @@ impl Backend {
 /// `OPENSCREEN_LINUX_ENCODER` without duplicating the list.
 pub const LADDER: [Backend; 3] = [Backend::Vaapi, Backend::Vulkan, Backend::Software];
 
+/// The longest side an H.264 encoder is asked for, whichever it is.
+///
+/// Measured on a Radeon RX 6800 XT: `h264_vaapi` and `h264_vulkan` both open at
+/// 4096x4096 and both refuse 5120x2832 at `avcodec_open2` ("Hardware does not
+/// support encoding at size 5120x2832 (constraints: width 128-4096 height
+/// 128-4096)"). 4096 is the usual ceiling of a hardware H.264 encoder.
+pub const MAX_ENCODED_SIDE: i32 = 4096;
+
+/// The most 16x16 macroblocks libopenh264 takes in a picture: H.264 level 5.2
+/// ("width * height <= 9437184": it opens at 4096x2304 and refuses 4096x2320).
+/// The hardware encoders have no such limit inside 4096 a side.
+const MAX_SOFTWARE_MACROBLOCKS: i64 = 36_864;
+
+impl Backend {
+    /// The most macroblocks this backend takes in a picture, or `None` when the
+    /// longest side is its only limit.
+    fn max_macroblocks(self) -> Option<i64> {
+        match self {
+            Self::Vaapi | Self::Vulkan => None,
+            Self::Software => Some(MAX_SOFTWARE_MACROBLOCKS),
+        }
+    }
+
+    fn takes(self, width: i32, height: i32) -> bool {
+        let macroblocks = i64::from((width + 15) / 16) * i64::from((height + 15) / 16);
+        let within_level = match self.max_macroblocks() {
+            Some(most) => macroblocks <= most,
+            None => true,
+        };
+        width <= MAX_ENCODED_SIDE && height <= MAX_ENCODED_SIDE && within_level
+    }
+
+    /// The size this backend encodes a `width`x`height` capture at: itself when
+    /// the backend takes it, otherwise the largest even size of the same shape
+    /// that it does.
+    ///
+    /// A CAPTURE CAN BE LARGER THAN ANY H.264 ENCODER. Not only on a 5K monitor:
+    /// under fractional scaling mutter renders a window stream at the scale
+    /// rounded UP, so on a 3840x2160 monitor at 150% a maximised window arrives
+    /// 5120 wide, larger than the monitor it is on. Recording it used to end at
+    /// the first frame, on the encoder's refusal. The picture is scaled down to
+    /// fit instead, which for that window still leaves more pixels than the
+    /// screen showed.
+    ///
+    /// PER BACKEND, because the limits differ and a fit is a resample: a
+    /// 3840x2560 monitor is past libopenh264's level and well inside what the GPU
+    /// takes, and softening its text for a rung that was never reached would be
+    /// a loss with nothing bought. Fitting a size that already fits returns it,
+    /// so a caller may fit ahead of the encoder that will fit again.
+    ///
+    /// Expects even dimensions, as the callers round a crop down to them first.
+    pub fn encodable_size(self, width: i32, height: i32) -> (i32, i32) {
+        if width <= 0 || height <= 0 || self.takes(width, height) {
+            return (width, height);
+        }
+        // Walks the width down rather than solving for a scale: the macroblock
+        // count rounds each side up to 16, so the largest fit is not where the
+        // closed form says, and this runs once per recording.
+        let mut fitted_width = width.min(MAX_ENCODED_SIDE) & !1;
+        loop {
+            let exact =
+                (i64::from(fitted_width) * i64::from(height) + i64::from(width) / 2) / i64::from(width);
+            let fitted_height = ((exact as i32) & !1).max(2);
+            if self.takes(fitted_width, fitted_height) {
+                return (fitted_width, fitted_height);
+            }
+            if fitted_width <= 2 {
+                // A sliver taller than 2048 times its width: no size has its shape.
+                return (2, MAX_ENCODED_SIDE);
+            }
+            fitted_width -= 2;
+        }
+    }
+}
+
+/// Bits per pixel per frame for H.264 screen content.
+///
+/// Screen recordings are mostly static and compress far better than camera
+/// footage, so this sits well below the ~0.2 a live-action encode would want.
+/// At 1920×1080/60 it comes to about 12 Mbit/s.
+const BITS_PER_PIXEL: f64 = 0.1;
+
+/// Picks a video bitrate from the size the picture is encoded at.
+///
+/// THE CALLER CANNOT DO THIS. On Wayland the app does not know the capture
+/// resolution until the portal has negotiated it — the user picks the source in
+/// the compositor's own dialog, and it may be a window rather than a display.
+/// The renderer therefore sends no bitrate at all. It used to send
+/// `computeBitrate(TARGET_WIDTH, TARGET_HEIGHT)`, whose constants are 4K, so a
+/// 1080p capture asked for 76.5 Mbit/s and produced 44 MB for 18 seconds.
+///
+/// Nor can `Capture::start`: the encoded size is the backend's (see
+/// [`Backend::encodable_size`]), and which backend opens is only known here.
+fn default_bitrate(width: i32, height: i32, fps: i32) -> i64 {
+    let pixels_per_second = f64::from(width.max(1)) * f64::from(height.max(1)) * f64::from(fps.max(1));
+    // Floor so that a tiny window capture still gets enough bits to look sharp,
+    // ceiling so that a 4K/120 stream cannot ask for something no disk wants.
+    ((pixels_per_second * BITS_PER_PIXEL) as i64).clamp(2_000_000, 60_000_000)
+}
+
 /// Must run before anything creates a Vulkan instance — which, in this process,
 /// means before the first `av_hwdevice_ctx_create`.
 ///
@@ -163,7 +263,7 @@ pub fn prepare_environment() {
 /// See the module header. This deliberately checks the SYMBOL rather than a
 /// version string: the version macro reflects the headers ffmpeg was built
 /// against, and what matters is what is loadable here and now.
-fn vaapi_is_safe_to_probe() -> bool {
+pub(crate) fn vaapi_is_safe_to_probe() -> bool {
     // SAFETY: dlopen/dlsym with a literal name; every pointer is checked before
     // use and the handle is closed on both paths.
     unsafe {
@@ -349,10 +449,25 @@ extern "C" {
 }
 
 pub struct VideoParams {
+    /// The size of the CAPTURE. The encoder opens at the size its backend takes
+    /// for it ([`Backend::encodable_size`]), which [`VideoEncoder::size`] reports
+    /// and which is this one unless the capture is larger than the backend goes.
     pub width: i32,
     pub height: i32,
     pub fps: i32,
-    pub bitrate: i64,
+    /// `None` derives one from the size the encoder opens at, which is almost
+    /// always what the caller wants — see `default_bitrate`.
+    pub bitrate: Option<i64>,
+}
+
+/// What an encoder was opened with, once its backend has had its say on the size
+/// and a bitrate has been settled.
+#[derive(Clone, Copy)]
+struct OpenedParams {
+    width: i32,
+    height: i32,
+    fps: i32,
+    bitrate: i64,
 }
 
 /// Where the per-frame time actually goes.
@@ -417,8 +532,10 @@ pub struct VideoEncoder {
     upload_is_safe: bool,
     sws: *mut ff::SwsContext,
     sws_src_format: ff::AVPixelFormat,
+    /// The source size `sws` was built for. The destination is always `params`.
+    sws_src_size: (i32, i32),
     packet: *mut ff::AVPacket,
-    params: VideoParams,
+    params: OpenedParams,
     stats: EncodeStats,
     /// Whether `sw_frame` holds a real picture yet.
     staged: bool,
@@ -470,7 +587,7 @@ impl VideoEncoder {
         }
 
         Err(format!(
-            "no H.264 encoder could be opened at {}x{}. Attempts: {}",
+            "no H.264 encoder could be opened for a {}x{} capture. Attempts: {}",
             params.width,
             params.height,
             failures.join(" | ")
@@ -505,6 +622,10 @@ impl VideoEncoder {
         params: &VideoParams,
         external: Option<(*mut ff::AVBufferRef, *mut ff::AVBufferRef)>,
     ) -> Result<Self, String> {
+        // From here on `params` is what THIS backend opens at, not the capture.
+        let (width, height) = backend.encodable_size(params.width, params.height);
+        let bitrate = params.bitrate.unwrap_or_else(|| default_bitrate(width, height, params.fps));
+        let params = &OpenedParams { width, height, fps: params.fps, bitrate };
         // SAFETY: this whole function is a single ffmpeg setup sequence. Every
         // allocation is stored in `encoder` as soon as it succeeds, so the Drop
         // impl frees whatever was reached if a later step fails.
@@ -533,13 +654,9 @@ impl VideoEncoder {
                 upload_is_safe: true,
                 sws: ptr::null_mut(),
                 sws_src_format: ff::AV_PIX_FMT_NONE,
+                sws_src_size: (0, 0),
                 packet: ptr::null_mut(),
-                params: VideoParams {
-                    width: params.width,
-                    height: params.height,
-                    fps: params.fps,
-                    bitrate: params.bitrate,
-                },
+                params: *params,
                 stats: EncodeStats::default(),
                 staged: false,
                 sws_threads: 0,
@@ -612,7 +729,7 @@ impl VideoEncoder {
     unsafe fn attach_hardware(
         &mut self,
         device_type: ff::AVHWDeviceType,
-        params: &VideoParams,
+        params: &OpenedParams,
         external: Option<(*mut ff::AVBufferRef, *mut ff::AVBufferRef)>,
     ) -> Result<(), String> {
         // The dmabuf importer already built a VAAPI device and an NV12 pool; the
@@ -701,7 +818,7 @@ impl VideoEncoder {
     unsafe fn alloc_software_frame(
         &mut self,
         backend: Backend,
-        params: &VideoParams,
+        params: &OpenedParams,
     ) -> Result<(), String> {
         self.sw_frame = ff::av_frame_alloc();
         if self.sw_frame.is_null() {
@@ -724,6 +841,12 @@ impl VideoEncoder {
         self.backend
     }
 
+    /// The width and height of the encoded picture: the capture's, unless that
+    /// is more than the backend takes. See [`Backend::encodable_size`].
+    pub fn size(&self) -> (i32, i32) {
+        (self.params.width, self.params.height)
+    }
+
     /// Borrows the opened codec context so the muxer can copy its parameters.
     pub fn codec_context(&self) -> *mut ff::AVCodecContext {
         self.codec_ctx
@@ -737,14 +860,22 @@ impl VideoEncoder {
     /// the last picture costs an upload and an encode but no conversion, which
     /// is where three quarters of the per-frame time goes.
     ///
-    /// `src_format` is whatever PipeWire negotiated; the swscale context is
-    /// rebuilt if it ever changes, which it should not mid-stream.
+    /// `src_size` is the width and height of the picture in `pixels`, which is
+    /// larger than the encoded size when the capture was more than an encoder
+    /// takes (see [`Backend::encodable_size`]): swscale then scales it down in the same
+    /// pass. `src_format` is whatever PipeWire negotiated; the swscale context is
+    /// rebuilt if either ever changes, which they should not mid-stream.
     pub fn stage(
         &mut self,
         pixels: &[u8],
         stride: usize,
+        src_size: (i32, i32),
         src_format: ff::AVPixelFormat,
     ) -> Result<(), String> {
+        let (src_width, src_height) = src_size;
+        if src_width <= 0 || src_height <= 0 {
+            return Err(format!("captured frame has no picture: {src_width}x{src_height}"));
+        }
         // Before anything is touched, `hw_staged` above all: `Capture::finish`
         // re-sends that last imported surface as its tail write, so refusing here
         // ends the recording with a playable file instead of a core dump.
@@ -760,24 +891,20 @@ impl VideoEncoder {
         // window crop produces: `pixels` there starts partway into the buffer, so
         // the tail is short by the offset even though every row is complete.
         let needed = stride
-            .checked_mul(self.params.height.saturating_sub(1) as usize)
-            .and_then(|rows| {
-                rows.checked_add(self.params.width as usize * BYTES_PER_SOURCE_PIXEL)
-            })
+            .checked_mul((src_height - 1) as usize)
+            .and_then(|rows| rows.checked_add(src_width as usize * BYTES_PER_SOURCE_PIXEL))
             .ok_or_else(|| "frame size overflows".to_owned())?;
         if pixels.len() < needed {
             return Err(format!(
-                "captured frame is truncated: {} bytes for {} rows of {} px at stride {stride}",
+                "captured frame is truncated: {} bytes for {src_height} rows of {src_width} px at stride {stride}",
                 pixels.len(),
-                self.params.height,
-                self.params.width
             ));
         }
 
         // SAFETY: the slice was just bounds-checked against the geometry we hand
         // to swscale, and every ffmpeg pointer below is owned by `self`.
         unsafe {
-            self.ensure_sws(src_format)?;
+            self.ensure_sws(src_format, src_size)?;
 
             // The staging frame is reused every frame; ffmpeg requires it be
             // writable before we scribble into it, which matters once the
@@ -798,7 +925,7 @@ impl VideoEncoder {
                 src_data.as_ptr(),
                 src_stride.as_ptr(),
                 0,
-                self.params.height,
+                src_height,
                 (*self.sw_frame).data.as_mut_ptr(),
                 (*self.sw_frame).linesize.as_mut_ptr(),
             );
@@ -917,7 +1044,7 @@ impl VideoEncoder {
         pts: i64,
         on_packet: impl FnMut(*mut ff::AVPacket) -> Result<(), String>,
     ) -> Result<(), String> {
-        self.stage(pixels, stride, src_format)?;
+        self.stage(pixels, stride, (self.params.width, self.params.height), src_format)?;
         self.encode_staged(pts, on_packet)
     }
 
@@ -959,9 +1086,13 @@ impl VideoEncoder {
     }
 
     /// SAFETY: called with `self` valid; rebuilds `self.sws` when the source
-    /// format changes.
-    unsafe fn ensure_sws(&mut self, src_format: ff::AVPixelFormat) -> Result<(), String> {
-        if !self.sws.is_null() && self.sws_src_format == src_format {
+    /// format or size changes.
+    unsafe fn ensure_sws(
+        &mut self,
+        src_format: ff::AVPixelFormat,
+        src_size: (i32, i32),
+    ) -> Result<(), String> {
+        if !self.sws.is_null() && self.sws_src_format == src_format && self.sws_src_size == src_size {
             return Ok(());
         }
         if !self.sws.is_null() {
@@ -973,23 +1104,27 @@ impl VideoEncoder {
         // it. It is set to 1 by default; see [`sws_thread_count`] for the
         // measurement behind that.
         //
-        // Source and destination are the same size, so no resampling filter is
-        // involved and the cheapest kernel is the right one: this is a pure
-        // colour-space conversion, and a bilinear kernel would cost more for
-        // pixels it never moves.
+        // Source and destination are almost always the same size, so no
+        // resampling filter is involved and the cheapest kernel is the right one:
+        // this is a pure colour-space conversion, and a bilinear kernel would
+        // cost more for pixels it never moves. Only a capture larger than the
+        // encoder takes is resampled, and there the nearest-neighbour kernel
+        // would drop whole rows and columns out of the text on screen.
+        let resamples = src_size != (self.params.width, self.params.height);
+        let kernel = if resamples { ff::SWS_BILINEAR } else { ff::SWS_POINT };
         self.sws = ff::sws_alloc_context();
         if self.sws.is_null() {
             return Err("sws_alloc_context returned null".to_owned());
         }
         let dst_format = self.backend.upload_format();
         let options: [(&CStr, i64); 8] = [
-            (c"srcw", self.params.width as i64),
-            (c"srch", self.params.height as i64),
+            (c"srcw", src_size.0 as i64),
+            (c"srch", src_size.1 as i64),
             (c"src_format", src_format as i64),
             (c"dstw", self.params.width as i64),
             (c"dsth", self.params.height as i64),
             (c"dst_format", dst_format as i64),
-            (c"sws_flags", ff::SWS_POINT as i64),
+            (c"sws_flags", kernel as i64),
             (c"threads", sws_thread_count() as i64),
         ];
         for (name, value) in options {
@@ -1028,6 +1163,7 @@ impl VideoEncoder {
             self.sws_threads = granted;
         }
         self.sws_src_format = src_format;
+        self.sws_src_size = src_size;
         Ok(())
     }
 
@@ -1570,6 +1706,163 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_size_a_backend_takes_is_left_alone() {
+        // Every recording that worked before the fit existed has to come out the
+        // size it did then, the largest picture of each limit included.
+        for backend in LADDER {
+            for size in [(320, 240), (1920, 1080), (3840, 2160), (2160, 3840), (4096, 2304), (2304, 4096)] {
+                assert_eq!(backend.encodable_size(size.0, size.1), size, "{}", backend.as_str());
+            }
+        }
+        // Past libopenh264's level and inside the GPU's 4096: a 3:2 monitor, a
+        // tall window streamed at 2x, the largest square. The hardware encoders
+        // took these all along, and scaling them for the software limit would
+        // soften every one of those takes for a rung that is never reached.
+        for backend in [Backend::Vaapi, Backend::Vulkan] {
+            for size in [(3840, 2560), (3400, 2832), (4096, 4096)] {
+                assert_eq!(backend.encodable_size(size.0, size.1), size, "{}", backend.as_str());
+            }
+        }
+    }
+
+    #[test]
+    fn a_capture_larger_than_a_backend_takes_is_scaled_to_fit() {
+        for backend in LADDER {
+            // The window this was written for: maximised on a 3840x2160 monitor
+            // at 150%, which mutter streams at twice the logical size.
+            assert_eq!(backend.encodable_size(5120, 2832), (4096, 2266), "{}", backend.as_str());
+            assert_eq!(backend.encodable_size(2832, 5120), (2266, 4096), "{}", backend.as_str());
+            // A 5K monitor lands exactly on libopenh264's macroblock limit.
+            assert_eq!(backend.encodable_size(5120, 2880), (4096, 2304), "{}", backend.as_str());
+        }
+        // Inside 4096 on both sides, and too many macroblocks for libopenh264 only.
+        assert_eq!(Backend::Software.encodable_size(4096, 4096), (3072, 3072));
+        assert_eq!(Backend::Software.encodable_size(3840, 2560), (3746, 2496));
+    }
+
+    #[test]
+    fn every_fitted_size_is_even_encodable_and_the_shape_of_its_source() {
+        for backend in LADDER {
+            for width in (16..=8192).step_by(94) {
+                for height in (16..=8192).step_by(62) {
+                    let (fitted_width, fitted_height) = backend.encodable_size(width, height);
+                    let case = format!(
+                        "{}: {width}x{height} became {fitted_width}x{fitted_height}",
+                        backend.as_str()
+                    );
+                    assert!(backend.takes(fitted_width, fitted_height), "{case}");
+                    assert_eq!((fitted_width % 2, fitted_height % 2), (0, 0), "{case}");
+                    assert!(fitted_width <= width && fitted_height <= height, "{case}");
+                    // The height is the width's, rounded down to even: under two
+                    // rows off the exact shape.
+                    let drift = (i64::from(fitted_height) * i64::from(width)
+                        - i64::from(fitted_width) * i64::from(height))
+                    .abs();
+                    assert!(drift < 2 * i64::from(width), "{case}");
+                    // Fitted ahead of the encoder (the dmabuf importer does), it
+                    // must not be fitted a second time to something else.
+                    assert_eq!(
+                        backend.encodable_size(fitted_width, fitted_height),
+                        (fitted_width, fitted_height),
+                        "{case}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// The limit the fit holds libopenh264 to has to be the one it has: it opens
+    /// at level 5.2 and, asked through ffmpeg for one macroblock row more,
+    /// refuses. The second half is what says the constant can be raised.
+    #[test]
+    fn the_software_limit_is_where_libopenh264_stops() {
+        assert!(Backend::Software.takes(4096, 2304));
+        assert!(!Backend::Software.takes(4096, 2320));
+        let at_the_limit = VideoEncoder::open(
+            VideoParams { width: 4096, height: 2304, fps: 60, bitrate: None },
+            Some(Backend::Software),
+            |_, _| {},
+        )
+        .expect("libopenh264 must open at the macroblock limit");
+        assert_eq!(at_the_limit.size(), (4096, 2304));
+
+        // SAFETY: a codec context opened and freed inside the block, on a codec
+        // the build is known to have.
+        let refused = unsafe {
+            let codec = ff::avcodec_find_encoder_by_name(Backend::Software.codec_name().as_ptr());
+            let mut context = ff::avcodec_alloc_context3(codec);
+            (*context).width = 4096;
+            (*context).height = 2320;
+            (*context).time_base = ff::AVRational { num: 1, den: 60 };
+            (*context).pix_fmt = Backend::Software.codec_pixel_format();
+            (*context).bit_rate = 20_000_000;
+            let opened = ff::avcodec_open2(context, codec, ptr::null_mut());
+            ff::avcodec_free_context(&mut context);
+            opened < 0
+        };
+        assert!(refused, "libopenh264 now opens past level 5.2: MAX_SOFTWARE_MACROBLOCKS can be raised");
+    }
+
+    /// The whole point of handing the encoder the CAPTURE's size: a capture
+    /// larger than a backend takes opens, at the size that backend takes.
+    #[test]
+    fn a_capture_larger_than_the_backend_takes_opens_at_the_fitted_size() {
+        let encoder = VideoEncoder::open(
+            VideoParams { width: 5120, height: 2832, fps: 60, bitrate: None },
+            Some(Backend::Software),
+            |_, _| {},
+        )
+        .expect("a 5120x2832 capture must open");
+        assert_eq!(encoder.size(), (4096, 2266));
+        // The bitrate is the fitted picture's, not the capture's.
+        assert_eq!(encoder.params.bitrate, default_bitrate(4096, 2266, 60));
+    }
+
+    /// A source larger than the encoded size has to reach the encoder WHOLE. Read
+    /// at the encoded size instead, it would be the top-left corner of the window
+    /// at full scale: a file that plays and shows the wrong picture.
+    #[test]
+    fn a_larger_source_is_scaled_into_the_staged_picture_not_cropped() {
+        let (src_width, src_height) = (4400i32, 256i32);
+        let mut encoder = VideoEncoder::open(
+            VideoParams { width: src_width, height: src_height, fps: 30, bitrate: Some(2_000_000) },
+            Some(Backend::Software),
+            |_, _| {},
+        )
+        .expect("the software encoder always opens");
+        assert_eq!(encoder.size(), (4096, 238));
+
+        // Black, with a white band down the right edge and along the bottom,
+        // both entirely past where a read at the encoded size would stop.
+        let stride = src_width as usize * 4;
+        let mut frame = vec![0u8; stride * src_height as usize];
+        for y in 0..src_height as usize {
+            for x in 0..src_width as usize {
+                if x >= 4250 || y >= 246 {
+                    frame[y * stride + x * 4..y * stride + x * 4 + 4].fill(0xff);
+                }
+            }
+        }
+        encoder
+            .stage(&frame, stride, (src_width, src_height), ff::AV_PIX_FMT_BGRA)
+            .expect("stage");
+
+        // SAFETY: `sw_frame` was just filled by `stage`; every read is inside the
+        // encoded picture.
+        let luma = |x: usize, y: usize| unsafe {
+            let plane = (*encoder.sw_frame).data[0];
+            let linesize = (*encoder.sw_frame).linesize[0] as usize;
+            *plane.add(y * linesize + x)
+        };
+        assert!(luma(2000, 100) < 32, "the middle is black, got {}", luma(2000, 100));
+        // 4250 of 4400 columns is 3956 of 4096, and 246 of 256 rows is 229 of 238.
+        assert!(luma(3900, 100) < 32, "left of the band is black, got {}", luma(3900, 100));
+        assert!(luma(4080, 100) > 200, "the right edge is the band, got {}", luma(4080, 100));
+        assert!(luma(2000, 220) < 32, "above the band is black, got {}", luma(2000, 220));
+        assert!(luma(2000, 235) > 200, "the bottom edge is the band, got {}", luma(2000, 235));
+    }
+
+    #[test]
     fn every_ladder_entry_names_a_codec_this_build_has() {
         // Catches a vendored-ffmpeg swap that drops an encoder we depend on:
         // without this the loss shows up only as a silent fall through to
@@ -1590,7 +1883,7 @@ mod tests {
         // The bottom of the ladder is the one rung that must never fail, on any
         // machine, with no GPU at all.
         let encoder = VideoEncoder::open(
-            VideoParams { width: 320, height: 240, fps: 30, bitrate: 1_000_000 },
+            VideoParams { width: 320, height: 240, fps: 30, bitrate: Some(1_000_000) },
             Some(Backend::Software),
             |_, _| {},
         )
@@ -1601,7 +1894,7 @@ mod tests {
     #[test]
     fn software_encodes_a_frame_into_packets() {
         let mut encoder = VideoEncoder::open(
-            VideoParams { width: 320, height: 240, fps: 30, bitrate: 1_000_000 },
+            VideoParams { width: 320, height: 240, fps: 30, bitrate: Some(1_000_000) },
             Some(Backend::Software),
             |_, _| {},
         )
@@ -1635,7 +1928,7 @@ mod tests {
         assert_eq!(Backend::Vulkan.max_qp(), None);
         assert_eq!(Backend::Software.max_qp(), None);
 
-        let params = || VideoParams { width: 320, height: 240, fps: 60, bitrate: 2_000_000 };
+        let params = || VideoParams { width: 320, height: 240, fps: 60, bitrate: Some(2_000_000) };
         let software = VideoEncoder::open(params(), Some(Backend::Software), |_, _| {})
             .expect("libopenh264 must open");
         // SAFETY: the context is owned by `software`, alive for this read.
@@ -1657,7 +1950,7 @@ mod tests {
     #[test]
     fn a_truncated_frame_is_refused_rather_than_read_past() {
         let mut encoder = VideoEncoder::open(
-            VideoParams { width: 320, height: 240, fps: 30, bitrate: 1_000_000 },
+            VideoParams { width: 320, height: 240, fps: 30, bitrate: Some(1_000_000) },
             Some(Backend::Software),
             |_, _| {},
         )
@@ -1697,7 +1990,7 @@ mod tests {
         let _ = std::fs::remove_file(&output);
 
         let mut encoder = VideoEncoder::open(
-            VideoParams { width, height, fps, bitrate: 8_000_000 },
+            VideoParams { width, height, fps, bitrate: Some(8_000_000) },
             forced_backend_from_env().expect("valid encoder override"),
             |backend, error| eprintln!("  {} unavailable: {error}", backend.as_str()),
         )
@@ -1748,7 +2041,7 @@ mod tests {
         // default is BT.601, which puts pure red at Y 81, Cb 90 (#926).
         let (width, height) = (64, 32);
         let mut encoder = VideoEncoder::open(
-            VideoParams { width, height, fps: 30, bitrate: 2_000_000 },
+            VideoParams { width, height, fps: 30, bitrate: Some(2_000_000) },
             Some(Backend::Software),
             |_, _| {},
         )
@@ -1758,7 +2051,7 @@ mod tests {
         for pixel in frame.chunks_exact_mut(4) {
             pixel.copy_from_slice(&[0, 0, 255, 255]); // BGRA pure red
         }
-        encoder.stage(&frame, stride, ff::AV_PIX_FMT_BGRA).expect("stage");
+        encoder.stage(&frame, stride, (width, height), ff::AV_PIX_FMT_BGRA).expect("stage");
         // SAFETY: `stage` just filled `sw_frame`, a YUV420P frame of this size.
         let (y, cb, cr, ctx) = unsafe {
             let staged = encoder.sw_frame;
@@ -1782,7 +2075,7 @@ mod tests {
             .join(format!("openscreen-killed-muxer-{}.mp4", std::process::id()));
         let _ = std::fs::remove_file(&output);
         let mut video = VideoEncoder::open(
-            VideoParams { width, height, fps, bitrate: 1_000_000 },
+            VideoParams { width, height, fps, bitrate: Some(1_000_000) },
             Some(Backend::Software),
             |_, _| {},
         )

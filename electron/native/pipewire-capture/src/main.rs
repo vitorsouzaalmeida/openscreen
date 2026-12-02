@@ -1017,6 +1017,12 @@ fn run<W: Write>(
                                         video: selection.backend.as_str().to_owned(),
                                         rejected: selection.rejected,
                                     });
+                                    if let Some(message) = started.scaled_notice() {
+                                        let _ = emitter.emit(&Event::Warning {
+                                            code: "capture-scaled".to_owned(),
+                                            message,
+                                        });
+                                    }
                                     capture = Some(started);
                                     if paused {
                                         // A `pause` that arrived while the portal
@@ -1065,7 +1071,9 @@ fn run<W: Write>(
 
                     let first = !capture.started();
                     let staged = capture.stage(&frame);
-                    let (width, height) = (frame.crop.width, frame.crop.height);
+                    // The file's picture, which is what `capture-started` is
+                    // about: not the crop, which it can be scaled down from.
+                    let (width, height) = capture.encoded_size();
                     mailbox.recycle(frame.pixels);
                     match staged {
                         // A real frame, or a pause-freeze — neither is an import
