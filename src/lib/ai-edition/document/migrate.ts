@@ -23,6 +23,7 @@ import type {
 } from "@/components/video-editor/types";
 import { readBackgroundBlur } from "@/lib/projectDefaults";
 import type { ProjectMedia } from "@/lib/recordingSession";
+import { normalizeWindowRect } from "@/lib/windowMargin";
 import {
 	type AxcutAnnotationRegion,
 	type AxcutDocument,
@@ -72,6 +73,7 @@ function toLegacyMedia(input: ProjectMedia | undefined): ProjectMedia | null {
 	if (input.webcamVideoPath) media.webcamVideoPath = input.webcamVideoPath;
 	if (typeof input.webcamOffsetMs === "number") media.webcamOffsetMs = input.webcamOffsetMs;
 	if (input.cursorCaptureMode) media.cursorCaptureMode = input.cursorCaptureMode;
+	if (input.windowRect) media.windowRect = input.windowRect;
 	return media;
 }
 
@@ -123,6 +125,12 @@ export function migrateProjectDataToAxcutDocument(
 	// value would fail to parse — losing the whole document, not just its camera.
 	const webcamOffsetMs = Math.round(input.media?.webcamOffsetMs ?? 0);
 
+	// A window take recorded with a margin around its window (windowMargin.ts): a
+	// project written by `openscreen record --project` carries where the window is.
+	// Read through the same validator as every other reader of it, since this is a
+	// file.
+	const windowRect = normalizeWindowRect(input.media?.windowRect);
+
 	const assets = screenPath
 		? [
 				{
@@ -133,6 +141,7 @@ export function migrateProjectDataToAxcutDocument(
 					cameraTrack: webcamVideoPath
 						? { sourcePath: webcamVideoPath, startMs: 0, offsetMs: webcamOffsetMs, visible: true }
 						: null,
+					...(windowRect ? { windowRect } : {}),
 				},
 			]
 		: [];
@@ -152,7 +161,9 @@ export function migrateProjectDataToAxcutDocument(
 		? input.editor.annotationRegions
 		: [];
 
-	const migratedCropRegion = toClipCropRegion(input.editor?.cropRegion);
+	// A crop the project states wins: it is the user's. Without one, a window take's
+	// clip is framed on its window, as the editor frames a fresh take (`adoptWindowRect`).
+	const migratedCropRegion = toClipCropRegion(input.editor?.cropRegion) ?? windowRect;
 
 	const clip = primaryAssetId
 		? {
@@ -306,6 +317,7 @@ export function migrateAxcutDocumentToProjectData(input: AxcutDocument): EditorP
 				...(primary.cameraTrack?.sourcePath
 					? { webcamVideoPath: primary.cameraTrack.sourcePath }
 					: {}),
+				...(primary.windowRect ? { windowRect: primary.windowRect } : {}),
 			})
 		: null;
 

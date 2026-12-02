@@ -170,6 +170,20 @@ extern "C" {
         out: *mut i32,
         out_len: i32,
     ) -> i32;
+    /// Defined in csrc/egl_import.c; see `read_back`.
+    fn osc_egl_readback(
+        width: i32,
+        height: i32,
+        fourcc: u32,
+        modifier: u64,
+        n_planes: i32,
+        fds: *const i32,
+        offsets: *const i32,
+        strides: *const i32,
+        dst: *mut u8,
+        err: *mut c_char,
+        err_len: usize,
+    ) -> i32;
     fn osc_pw_start(
         fd: i32,
         node_id: u32,
@@ -293,6 +307,71 @@ impl std::fmt::Debug for DmabufDesc {
             .field("planes", &self.planes)
             .finish_non_exhaustive()
     }
+}
+
+impl DmabufDesc {
+    /// Whether the buffer's format carries an alpha channel: DRM's ARGB8888
+    /// ("AR24") and ABGR8888 ("AB24"), as against their X variants.
+    pub fn has_alpha(&self) -> bool {
+        const ARGB8888: u32 = 0x3432_5241;
+        const ABGR8888: u32 = 0x3432_4241;
+        self.drm_fourcc == ARGB8888 || self.drm_fourcc == ABGR8888
+    }
+}
+
+/// Reads a dmabuf frame back into system memory through EGL: four bytes a pixel
+/// with alpha LAST, `width * 4` bytes a row, top row first.
+///
+/// NOT A CAPTURE PATH. The zero-copy route exists so that no frame is ever read
+/// back (see dmabuf_import.rs), and this does not change that: it is for the one
+/// frame whose alpha channel says where the window is (window_bounds.rs), before
+/// the encoder is opened. It goes through EGL and not VAAPI because a VAAPI
+/// download reaches `vaMapBuffer2`, which aborts the process on a libva that
+/// lacks it.
+///
+/// The C side runs one readback at a time and releases its context before it
+/// returns. On the route this is called from, the PipeWire thread hands dmabufs
+/// up untouched and never reads one back itself, so the two cannot overlap.
+pub fn read_back(desc: &DmabufDesc) -> Result<Vec<u8>, String> {
+    use std::os::fd::AsRawFd;
+
+    if desc.width <= 0 || desc.height <= 0 || desc.planes.is_empty() {
+        return Err(format!(
+            "a {}x{} dmabuf with {} planes cannot be read back",
+            desc.width,
+            desc.height,
+            desc.planes.len()
+        ));
+    }
+    let fds: Vec<i32> = desc.planes.iter().map(|plane| plane.fd.as_raw_fd()).collect();
+    let offsets: Vec<i32> = desc.planes.iter().map(|plane| plane.offset).collect();
+    let strides: Vec<i32> = desc.planes.iter().map(|plane| plane.stride).collect();
+    let mut pixels = vec![0u8; desc.width as usize * desc.height as usize * 4];
+    let mut error = [0 as c_char; 256];
+    // SAFETY: the three plane arrays are `fds.len()` long, `pixels` is exactly
+    // the width * height * 4 bytes the C side writes, and `error` is a buffer of
+    // the length passed that it NUL-terminates.
+    let read = unsafe {
+        osc_egl_readback(
+            desc.width,
+            desc.height,
+            desc.drm_fourcc,
+            desc.modifier,
+            fds.len() as i32,
+            fds.as_ptr(),
+            offsets.as_ptr(),
+            strides.as_ptr(),
+            pixels.as_mut_ptr(),
+            error.as_mut_ptr(),
+            error.len(),
+        )
+    };
+    if read != 1 {
+        // SAFETY: NUL-terminated by the C side, or still all zeroes.
+        let reason = unsafe { CStr::from_ptr(error.as_ptr()) }.to_string_lossy().into_owned();
+        return Err(if reason.is_empty() { "the EGL readback failed".to_owned() } else { reason });
+    }
+    Ok(pixels)
 }
 
 impl Drop for DmabufDesc {

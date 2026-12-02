@@ -85,6 +85,12 @@ export type PipeWireHelperEvent =
 			width: number;
 			height: number;
 			fps: number;
+			/**
+			 * The visible window inside the recorded picture, as fractions of it,
+			 * when the take is a window with a shadow margin the helper could
+			 * measure. See src/lib/windowMargin.ts.
+			 */
+			windowRect?: { x: number; y: number; width: number; height: number };
 	  }
 	| {
 			event: "capture-stopped";

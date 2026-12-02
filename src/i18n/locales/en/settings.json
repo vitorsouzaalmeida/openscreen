@@ -121,6 +121,8 @@
 		"depthOfField": "Depth of field",
 		"depthOfFieldTip": "Blurs the far side of a tilted screen",
 		"roundness": "Roundness",
+		"windowMargin": "Window margin",
+		"windowMarginHelp": "How much of the margin recorded around the window is kept. It holds the window's shadow, which a recording shows as a black band.",
 		"frameStyle": "Style",
 		"windowNone": "None",
 		"frameWindow": "Window",

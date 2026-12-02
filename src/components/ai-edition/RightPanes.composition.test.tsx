@@ -241,3 +241,54 @@ describe("the format row", () => {
 		).not.toBeInTheDocument();
 	});
 });
+
+// A window take is recorded with a margin around the window, a black band in the file
+// (src/lib/windowMargin.ts). The row is the clips' crop and not a setting, so it only
+// exists where there is a measured window to act on.
+describe("the window margin row", () => {
+	const WINDOW = { x: 0.02, y: 0.02, width: 0.96, height: 0.95 };
+	const windowTake = () => {
+		const doc = documentWithShapes([[1920, 1080]]);
+		return {
+			...doc,
+			assets: doc.assets.map((asset) => ({ ...asset, windowRect: WINDOW })),
+			timeline: {
+				...doc.timeline,
+				clips: doc.timeline.clips.map((clip) => ({ ...clip, cropRegion: WINDOW })),
+			},
+		};
+	};
+	const slider = () => screen.getByRole("slider", { name: "Window margin" }) as HTMLInputElement;
+	const crop = () => useProjectStore.getState().document?.timeline.clips[0].cropRegion;
+
+	it("is not offered for footage with no measured window", () => {
+		mount(documentWithShapes([[1920, 1080]]));
+		expect(screen.queryByRole("slider", { name: "Window margin" })).not.toBeInTheDocument();
+	});
+
+	it("opens at none of the margin, and a drag is the clip's crop", () => {
+		mount(windowTake());
+		expect(slider().value).toBe("0");
+
+		fireEvent.change(slider(), { target: { value: "100" } });
+		// All of the margin is the whole picture, which a clip stores as no crop.
+		expect(crop()).toBeUndefined();
+		expect(slider().value).toBe("100");
+
+		fireEvent.change(slider(), { target: { value: "0" } });
+		expect(crop()).toEqual(WINDOW);
+	});
+
+	it("is gone once the clip is cropped by hand to something else", () => {
+		const doc = windowTake();
+		const mine = { x: 0.2, y: 0.2, width: 0.5, height: 0.5 };
+		mount({
+			...doc,
+			timeline: {
+				...doc.timeline,
+				clips: doc.timeline.clips.map((clip) => ({ ...clip, cropRegion: mine })),
+			},
+		});
+		expect(screen.queryByRole("slider", { name: "Window margin" })).not.toBeInTheDocument();
+	});
+});

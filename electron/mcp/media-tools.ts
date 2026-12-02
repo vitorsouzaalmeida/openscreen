@@ -34,6 +34,7 @@ import {
 	projectRawTimelineSecToPlayback,
 	readSpeedRegions,
 } from "../../src/lib/ai-edition/document/timeline";
+import { adoptWindowRect } from "../../src/lib/ai-edition/document/windowMargin";
 import {
 	type AxcutCursorOverride,
 	type AxcutCursorOverridePoint,
@@ -59,6 +60,7 @@ import {
 	MP4_FRAME_RATES,
 	VALID_GIF_FRAME_RATES,
 } from "../../src/lib/exporter/types";
+import { normalizeWindowRect, type WindowRect } from "../../src/lib/windowMargin";
 import type { CompositorClipInput } from "../../src/native/contracts";
 import { buildNativeClipList, buildSceneDescription } from "../../src/native/sceneDescription";
 import type { DocumentService } from "../ai-edition/document-service";
@@ -502,6 +504,8 @@ async function createProjectFromVideo(
 	videoPath: string,
 	title: string,
 	camera: TakeCamera | null,
+	/** Where the window is in a window take, as the helper measured it. */
+	windowRect?: WindowRect,
 ) {
 	const video = await deps.openVideo(videoPath);
 	video.close();
@@ -563,11 +567,12 @@ async function createProjectFromVideo(
 		{},
 	);
 	if (!seeded.ok || !seeded.document) throw new Error(seeded.resultJson);
+	// Framed on its window, as the editor frames a fresh window take (recordingImport.ts).
+	const framed =
+		windowRect && assetId ? adoptWindowRect(seeded.document, assetId, windowRect) : seeded.document;
 	// The zooms a recording made in the app starts with, planned from its clicks (zoom-suggestions.ts).
-	const suggestions = await collectAutoZoomSuggestionsForDocument(seeded.document, deps.readCursor);
-	const saved = await deps.documents.saveProject(
-		appendAutoZoomSuggestions(seeded.document, suggestions),
-	);
+	const suggestions = await collectAutoZoomSuggestionsForDocument(framed, deps.readCursor);
+	const saved = await deps.documents.saveProject(appendAutoZoomSuggestions(framed, suggestions));
 	return { document: saved, durationSec, autoZooms: suggestions.length };
 }
 
@@ -623,6 +628,7 @@ function runnerRecorder(deps: MediaToolDeps): TakeRecorder {
 							result.webcamVideoPath
 								? { path: result.webcamVideoPath, offsetMs: result.webcamOffsetMs ?? 0 }
 								: null,
+							normalizeWindowRect(result.windowRect),
 						);
 						return {
 							projectId: project.document.project.id,

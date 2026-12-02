@@ -1,3 +1,5 @@
+import { normalizeWindowRect, type WindowRect } from "./windowMargin";
+
 export interface ProjectMedia {
 	screenVideoPath: string;
 	webcamVideoPath?: string;
@@ -11,6 +13,12 @@ export interface ProjectMedia {
 	 */
 	webcamOffsetMs?: number;
 	cursorCaptureMode?: CursorCaptureMode;
+	/**
+	 * Where the visible window is in the screen recording, as fractions of its
+	 * picture, for a window take recorded with a shadow margin around it. See
+	 * windowMargin.ts.
+	 */
+	windowRect?: WindowRect;
 }
 
 export type CursorCaptureMode = "editable-overlay" | "system";
@@ -71,12 +79,14 @@ export function normalizeProjectMedia(candidate: unknown): ProjectMedia | null {
 		typeof raw.webcamOffsetMs === "number" && Number.isFinite(raw.webcamOffsetMs)
 			? raw.webcamOffsetMs
 			: undefined;
+	const windowRect = normalizeWindowRect(raw.windowRect);
 
 	return {
 		screenVideoPath,
 		...(webcamVideoPath ? { webcamVideoPath } : {}),
 		...(webcamOffsetMs !== undefined ? { webcamOffsetMs } : {}),
 		...(cursorCaptureMode ? { cursorCaptureMode } : {}),
+		...(windowRect ? { windowRect } : {}),
 	};
 }
 

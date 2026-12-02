@@ -36,6 +36,8 @@ class FakeRunners {
 	recordStartError: string | undefined;
 	/** The webcam the next take records beside the screen, if any. */
 	webcam: { path: string; offsetMs: number } | null = null;
+	/** What the next take's `run.done` says of the window in its picture, as the helper would. */
+	windowRect: unknown = undefined;
 	results: Partial<Record<CliRequest["kind"], CliDoneResult>> = {};
 	/** Set: exports stay running until `releaseExport` is called. */
 	holdExport = false;
@@ -81,6 +83,9 @@ class FakeRunners {
 							...(this.webcam
 								? { webcamVideoPath: this.webcam.path, webcamOffsetMs: this.webcam.offsetMs }
 								: {}),
+							...(this.windowRect === undefined
+								? {}
+								: { windowRect: this.windowRect as CliDoneResult["windowRect"] }),
 						});
 					}
 				},
@@ -408,6 +413,34 @@ describe("recording", () => {
 			width: 1920,
 			height: 1080,
 		});
+	});
+
+	// A window take is recorded with a margin around the window, a black band in the
+	// file (src/lib/windowMargin.ts). The project made here has to open as the editor's
+	// own does: framed on the window, and saying where it is.
+	it("frames a window take on its window, and says where the window is", async () => {
+		const windowRect = { x: 0.02, y: 0.02, width: 0.96, height: 0.95 };
+		runners.windowRect = windowRect;
+		await call("startRecording", { window: "My App" });
+		const take = JSON.parse(textOf(await call("stopRecording")));
+		const document = await documents.getProject(take.projectId);
+		expect(document.assets[0].windowRect).toEqual(windowRect);
+		expect(document.timeline.clips).toHaveLength(1);
+		expect(document.timeline.clips[0].cropRegion).toEqual(windowRect);
+
+		const current = JSON.parse(
+			textOf(await call("getCurrentDocument", { projectId: take.projectId })),
+		);
+		expect(JSON.stringify(current)).toContain('"windowRect"');
+	});
+
+	it("leaves a take framed on the whole picture when the rectangle is not one", async () => {
+		runners.windowRect = { x: 0.5, y: 0, width: 0.9, height: 1 };
+		await call("startRecording", { window: "My App" });
+		const take = JSON.parse(textOf(await call("stopRecording")));
+		const document = await documents.getProject(take.projectId);
+		expect(document.assets[0].windowRect).toBeUndefined();
+		expect(document.timeline.clips[0].cropRegion).toBeUndefined();
 	});
 
 	it("says so when the webcam asked for recorded no picture", async () => {

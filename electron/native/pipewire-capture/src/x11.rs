@@ -628,6 +628,9 @@ pub fn run<W: Write>(request: &Request, emitter: &mut Emitter<W>) -> Result<(), 
                                 path: request.output_path.clone().unwrap_or_default(),
                                 width,
                                 height,
+                                // X11 has no stream to read a window out of: the
+                                // capture is the root, or a display's part of it.
+                                window_rect: None,
                                 fps: request.fps(),
                             })
                             .map_err(|e| e.to_string())?;

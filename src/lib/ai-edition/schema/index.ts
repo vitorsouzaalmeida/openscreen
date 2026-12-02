@@ -173,6 +173,18 @@ export const assetTranscriptionFailureSchema = z.object({
 	at: isoDateSchema.optional(),
 });
 
+// Where the visible window is inside a window recording, as fractions (0-1) of
+// its picture: the picture less the margin the window's own shadow was drawn in,
+// which is recorded as a black band. Measured by the capture helper and never
+// guessed, so an asset without one is a monitor, a window without a margin, or a
+// take from before this was measured. See src/lib/windowMargin.ts.
+export const windowRectSchema = z.object({
+	x: z.number().min(0).max(1),
+	y: z.number().min(0).max(1),
+	width: z.number().gt(0).max(1),
+	height: z.number().gt(0).max(1),
+});
+
 export const assetSchema = z.object({
 	id: z.string().min(1),
 	// Widened from a `"video"` literal when external-audio import landed (issue
@@ -194,6 +206,9 @@ export const assetSchema = z.object({
 	// no schema-version bump (an older build simply drops the key on save).
 	transcriptionFailure: assetTranscriptionFailureSchema.nullish(),
 	cameraTrack: cameraTrackSchema,
+	// Additive like `transcriptionFailure`: an older build drops the key on save,
+	// and the clips keep the crop they were given.
+	windowRect: windowRectSchema.optional(),
 });
 
 // A crop is a sub-rectangle of the source video, expressed as fractions

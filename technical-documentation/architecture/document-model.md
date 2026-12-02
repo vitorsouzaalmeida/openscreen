@@ -21,7 +21,7 @@ and anything unknown is rejected by the `z.literal(axcutSchemaVersion)` check in
 |---|---|---|
 | `schemaVersion` | `9` | Bumping requires a migration; see the chain below. |
 | `project` | `{ id, title, createdAt, updatedAt, primaryAssetId? }` | One project per file. |
-| `assets[]` | `AxcutAsset` (one per recorded/imported media file) | Carries `originalPath`, `cameraTrack`, `durationSec` (renderer probes). |
+| `assets[]` | `AxcutAsset` (one per recorded/imported media file) | Carries `originalPath`, `cameraTrack`, `durationSec` (renderer probes), and for a window take `windowRect`: see [A window take's margin](#a-window-takes-margin). |
 | `transcript` | `AxcutTranscript \| null` | Legacy primary transcript; left for back-compat, no longer the source of truth. |
 | `transcripts[]` | `AxcutTranscript[]` | Per-asset transcripts; what the captions layer actually reads. |
 | `timeline` | `{ clips[], gaps[], trimRanges[], muteRanges[], speedRanges[], captionRanges[] }` | Clips carry their own in/out (`sourceStartSec`/`sourceEndSec`); trims are anchored to a clip (`clipId?`) since v7. See [timeline-model.md](timeline-model.md). |
@@ -35,6 +35,21 @@ and anything unknown is rejected by the `z.literal(axcutSchemaVersion)` check in
 | `preview` | `{ strategy: "seek" \| "mse-proxy", revision: number }` | `revision` is the bump used to invalidate cached frames after an edit. |
 | `export` | `{ preset, lastJobId }` | The last export run. |
 | `history` | `{ revisions: AxcutRevision[] }` | Append-only revision log; declared by the schema (line 506) and currently populated only by tests. Undo/redo in the editor uses the in-memory `pushHistory` snapshot stack in `src/lib/ai-edition/store/undo.ts` rather than the persisted revision list — see [Undo / history](#undo--history). |
+
+## A window take's margin
+
+A window recording holds a black band around the window, where the window's own shadow was ([recording.md](recording.md#a-window-is-recorded-with-its-shadow-margin-and-the-helper-says-where-the-window-is)). The capture helper measures where the visible window is, and the asset carries it as `windowRect`: `{ x, y, width, height }` in 0–1 fractions of the recorded picture. It is optional and additive, with no schema-version bump: an asset without one is a monitor, a window with no margin, a window that could not be measured, or a take from before this was measured. An older build drops the key on save and the clips keep their crops.
+
+There is no margin setting. How much of the margin a clip shows is its ordinary `cropRegion`, anywhere between the window alone and the whole picture (`src/lib/windowMargin.ts`: `cropForWindowMargin`, and `windowMarginOfCrop` to read it back). Every reader of a crop therefore already shows it: the preview, the export, the output format, the agent's tools. A crop that is not one of those is the user's own framing, and nothing here touches it.
+
+| Where a clip of a window take comes from | How it is framed |
+|---|---|
+| A fresh take in the editor (`recordingImport.ts`) | `adoptWindowRect` records the rectangle on the asset. The take has no clip yet, because the import knows no duration: the clip `documentAfterProbedDuration` builds once the video reports its length is framed on the window by `replaceTimeline`. |
+| `startRecording` / `stopRecording` over MCP, and `openscreen record --project` | The same, through `adoptWindowRect` (`media-tools.ts`) and `migrateProjectDataToAxcutDocument`, which reads `media.windowRect` from the project file. |
+| A clip placed later (`insertAssetClip`: the media panel's drop, the agent's `insertClip`) | The margin the take's clips already keep, read from the first of them framed on the window; the window alone when there is none. |
+| A rebuilt timeline (`replaceTimeline`) | A clip that survives keeps its crop and rotation. A new one takes the crop every clip of the asset shares, and none when they differ. |
+
+The Effects pane's **Window margin** slider is the same crops (`document/windowMargin.ts`, `store/useWindowMargin.ts`): 0% is the window alone, which is how a take opens, and 100% is everything recorded, stored as no crop at all. It moves every clip framed on its window and leaves a clip cropped by hand alone; with no measured window in the project, or every clip of one cropped by hand, it is not shown. A drag is live writes and one save on release, so one undo step.
 
 ## Migrations
 

@@ -12,6 +12,7 @@ import type { CliRecordRequest } from "@/lib/cliContracts";
 import { pickRecordingSource } from "@/lib/cliSourcePick";
 import { portalOwnsSourceSelection } from "@/lib/nativeLinuxRecording";
 import { DEFAULT_PROJECT_APPEARANCE } from "@/lib/projectDefaults";
+import type { WindowRect } from "@/lib/windowMargin";
 
 type Phase = "init" | "recording" | "stopping" | "done";
 
@@ -95,6 +96,7 @@ function buildDefaultProject(session: {
 	webcamVideoPath?: string;
 	webcamOffsetMs?: number;
 	cursorCaptureMode?: string;
+	windowRect?: WindowRect;
 }) {
 	return {
 		version: PROJECT_VERSION,
@@ -105,6 +107,9 @@ function buildDefaultProject(session: {
 				? { webcamOffsetMs: session.webcamOffsetMs }
 				: {}),
 			...(session.cursorCaptureMode ? { cursorCaptureMode: session.cursorCaptureMode } : {}),
+			// Where the window is in a window take: `migrateProjectDataToAxcutDocument`
+			// frames the project's clip on it, as the editor frames a fresh take.
+			...(session.windowRect ? { windowRect: session.windowRect } : {}),
 		},
 		// A new project: it takes the current default format rather than the v2 reading of none.
 		editor: normalizeProjectEditor({ aspectRatio: DEFAULT_PROJECT_APPEARANCE.aspectRatio }),
@@ -392,6 +397,7 @@ export function CliRecordRunner() {
 					screenVideoPath: session.screenVideoPath,
 					webcamVideoPath: session.webcamVideoPath,
 					webcamOffsetMs: session.webcamOffsetMs,
+					...(session.windowRect ? { windowRect: session.windowRect } : {}),
 					cursorDataPath: `${session.screenVideoPath}.cursor.json`,
 					durationMs,
 					...(request?.projectOut ? { projectData: buildDefaultProject(session) } : {}),

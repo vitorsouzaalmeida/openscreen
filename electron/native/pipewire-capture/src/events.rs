@@ -145,6 +145,13 @@ pub enum Event {
         width: i32,
         height: i32,
         fps: i32,
+        /// Where the visible window is inside the recorded picture, as fractions
+        /// of it: the picture less the margin the window's own shadow is drawn
+        /// in, which is recorded as a black band (window_bounds.rs). Absent for
+        /// a monitor, for a window with no such margin, and whenever it could
+        /// not be measured — an absent rectangle is never a guess.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        window_rect: Option<crate::window_bounds::FractionRect>,
     },
     /// The trailer is written and the file is closed and playable.
     #[serde(rename_all = "camelCase")]
@@ -247,6 +254,33 @@ mod tests {
 
     fn parse_one(event: &Event) -> serde_json::Value {
         serde_json::from_str(&emit_one(event, true)).expect("valid json")
+    }
+
+    /// The parent reads the rectangle off `capture-started` by this exact key
+    /// and these four names (`normalizeWindowRect`, linuxNativeCaptureSession.ts).
+    /// Spelled any other way the take still records, and silently opens with its
+    /// black band: nothing else would say so.
+    #[test]
+    fn capture_started_carries_the_window_rectangle_under_the_key_the_parent_reads() {
+        let started = |window_rect| Event::CaptureStarted {
+            timestamp_ms: 1,
+            path: "/tmp/take.mp4".to_owned(),
+            width: 1150,
+            height: 832,
+            fps: 60,
+            window_rect,
+        };
+        let rect = crate::window_bounds::FractionRect { x: 0.02, y: 0.03, width: 0.95, height: 0.94 };
+        let with = parse_one(&started(Some(rect)));
+        assert_eq!(with["event"], "capture-started");
+        assert_eq!(
+            with["windowRect"],
+            serde_json::json!({ "x": 0.02, "y": 0.03, "width": 0.95, "height": 0.94 })
+        );
+        // No rectangle is no key at all, never a null the parent has to tell apart.
+        let without = parse_one(&started(None));
+        assert!(without.get("windowRect").is_none(), "{without}");
+        assert_eq!(without["width"], 1150);
     }
 
     #[test]

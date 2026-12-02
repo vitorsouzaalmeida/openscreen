@@ -1442,6 +1442,10 @@ export function documentSnapshotForModel(
 			hasCursorTelemetry: availability?.[a.id] ?? null,
 			// Whether getTranscriptWords can read it; transcribe makes one when it is false.
 			hasTranscript: document.transcripts.some((t) => t.assetId === a.id),
+			// A window take recorded with a margin around the window (its shadow, a
+			// black band in the file): where the window itself is. The crop that
+			// removes the band is this rectangle, and setClipRange takes it as is.
+			...(a.windowRect ? { windowRect: a.windowRect } : {}),
 			// A verdict a past run left on the media ("no-audio", "unsupported-audio").
 			...(a.transcriptionFailure
 				? {
@@ -2742,6 +2746,9 @@ export function executeAgentTool(
 						? { timelineStartSec: placed.timelineStartSec, timelineEndSec: placed.timelineEndSec }
 						: // Its media continues the clip before it, with the same framing: one clip.
 							{ joinedIntoNeighbour: true }),
+					// A window take's clip arrives framed on its window (insertAssetClip): said
+					// here so the crop is not a surprise in the next getCurrentDocument.
+					...(placed?.cropRegion ? { cropRegion: placed.cropRegion } : {}),
 					clipOrder: next.timeline.clips.map((c) => c.id),
 				}),
 				summary:

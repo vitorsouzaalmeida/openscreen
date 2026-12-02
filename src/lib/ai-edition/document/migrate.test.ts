@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
-import type { EditorProjectData } from "@/components/video-editor/projectPersistence";
+import {
+	type EditorProjectData,
+	resolveProjectMedia,
+} from "@/components/video-editor/projectPersistence";
 import { getEditorSettings } from "@/lib/ai-edition/store/editorSettings";
 import { documentSchema } from "../schema";
 import {
@@ -7,6 +10,7 @@ import {
 	migrateProjectDataToAxcutDocument,
 	migrateRawDocumentToCurrent,
 } from "./migrate";
+import { applyProbedDuration } from "./timeline";
 
 function makeV2Project(overrides: Partial<EditorProjectData> = {}): EditorProjectData {
 	return {
@@ -202,6 +206,63 @@ describe("migrateProjectDataToAxcutDocument", () => {
 			y: 0.25,
 			width: 0.5,
 			height: 0.5,
+		});
+	});
+
+	// A project `openscreen record --project` wrote around a window take: the take is
+	// recorded with a margin around its window (windowMargin.ts), and the project says
+	// where the window is.
+	describe("a window take recorded with a margin", () => {
+		const WINDOW = { x: 0.02, y: 0.02, width: 0.96, height: 0.95 };
+		const windowProject = (windowRect: unknown = WINDOW) =>
+			makeV2Project({
+				media: {
+					screenVideoPath: "/recordings/screen.webm",
+					windowRect: windowRect as typeof WINDOW,
+				},
+			});
+
+		it("frames the clip on the window and records the window on the asset", () => {
+			const doc = migrateProjectDataToAxcutDocument(windowProject());
+			expect(doc.assets[0]?.windowRect).toEqual(WINDOW);
+			expect(doc.timeline.clips[0]?.cropRegion).toEqual(WINDOW);
+		});
+
+		it("keeps a crop the project states over the window's", () => {
+			const v2 = windowProject();
+			v2.editor.cropRegion = { x: 0.25, y: 0.25, width: 0.5, height: 0.5 };
+			const doc = migrateProjectDataToAxcutDocument(v2);
+			expect(doc.assets[0]?.windowRect).toEqual(WINDOW);
+			expect(doc.timeline.clips[0]?.cropRegion).toEqual(v2.editor.cropRegion);
+		});
+
+		it("drops a rectangle that is not one rather than cropping to it", () => {
+			const doc = migrateProjectDataToAxcutDocument(
+				windowProject({ x: 0.5, y: 0, width: 0.9, height: 1 }),
+			);
+			expect(doc.assets[0]?.windowRect).toBeUndefined();
+			expect(doc.timeline.clips[0]?.cropRegion).toBeUndefined();
+		});
+
+		// `openscreen record --project` writes the project as JSON and `openscreen export`
+		// reads its media back through `resolveProjectMedia`: a field that reader does
+		// not name never reaches the migration above.
+		it("is still there after the project file is written and read back", () => {
+			const onDisk = JSON.parse(JSON.stringify(windowProject())) as EditorProjectData;
+			const media = resolveProjectMedia(onDisk);
+			expect(media?.windowRect).toEqual(WINDOW);
+			const doc = migrateProjectDataToAxcutDocument({ ...onDisk, media: media ?? undefined });
+			expect(doc.timeline.clips[0]?.cropRegion).toEqual(WINDOW);
+			// The clip has no length until the video is probed, and keeps its crop when it gets one.
+			const probed = applyProbedDuration(doc, doc.assets[0].id, 42);
+			expect(probed.timeline.clips[0]).toMatchObject({ sourceEndSec: 42, cropRegion: WINDOW });
+		});
+
+		it("hands the window back to a v2 project's media", () => {
+			const back = migrateAxcutDocumentToProjectData(
+				migrateProjectDataToAxcutDocument(windowProject()),
+			);
+			expect(back.media?.windowRect).toEqual(WINDOW);
 		});
 	});
 
