@@ -3731,6 +3731,27 @@ describe("clip structure (#1180)", () => {
 		expect(clips[1]).toMatchObject({ timelineStartSec: 8, timelineEndSec: 18 });
 	});
 
+	// A window take is recorded with a margin around its window, and its clips are
+	// framed on the window (src/lib/windowMargin.ts). One placed afterwards has to be
+	// too, and the result says so, since the agent did not ask for a crop.
+	it("insertClip frames a window take's clip on its window, and says so", () => {
+		const windowRect = { x: 0.02, y: 0.02, width: 0.96, height: 0.95 };
+		const takes = twoTakes();
+		const document = {
+			...takes,
+			assets: takes.assets.map((a) => (a.id === "asset_2" ? { ...a, windowRect } : a)),
+		};
+		const result = run(document, "insertClip", { assetId: "asset_2", beforeClipId: "clip_1" });
+		expect(result.ok).toBe(true);
+		const { clipId, cropRegion } = JSON.parse(result.resultJson);
+		expect(cropRegion).toEqual(windowRect);
+		const placed = (result.document as AxcutDocument).timeline.clips.find((c) => c.id === clipId);
+		expect(placed?.cropRegion).toEqual(windowRect);
+		// A take that is not one is placed as it always was, with nothing said of a crop.
+		const plain = run(takes, "insertClip", { assetId: "asset_2", beforeClipId: "clip_1" });
+		expect(JSON.parse(plain.resultJson).cropRegion).toBeUndefined();
+	});
+
 	it("insertClip folds footage that continues the clip before it into that clip", () => {
 		const result = run(twoTakes(), "insertClip", {
 			assetId: "asset_1",

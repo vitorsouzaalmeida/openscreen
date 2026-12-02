@@ -87,9 +87,23 @@ describe("buildClickCues", () => {
 		expect(press.gain).toBeCloseTo(0.85);
 	});
 
-	it("falls back to a synthetic release when the recorded one is too far away", () => {
+	it("lets a held drag go where its release is, however long it was held", () => {
 		const cues = buildClickCues([point(1000, "click"), point(3000, "mouseup")]);
-		expect(cues[1]).toEqual({ timeSec: 1.11, gain: 0.7, release: true, clickMs: 1000 });
+		expect(cues[1]).toEqual({ timeSec: 3, gain: 0.7, release: true, clickMs: 1000 });
+	});
+
+	it("falls back to a synthetic release when the next press comes first", () => {
+		const cues = buildClickCues([
+			point(1000, "click"),
+			point(2000, "click"),
+			point(2070, "mouseup"),
+		]);
+		expect(cues.map((c) => [c.timeSec, c.release])).toEqual([
+			[1, false],
+			[1.11, true],
+			[2, false],
+			[2.07, true],
+		]);
 	});
 
 	it("pairs the release even when the samples arrive out of order", () => {

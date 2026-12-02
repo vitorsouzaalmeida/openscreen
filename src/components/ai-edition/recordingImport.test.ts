@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { CursorTelemetryPoint } from "@/components/video-editor/types";
-import { replaceTimeline as replaceTimelineOp } from "@/lib/ai-edition/document/timeline";
+import {
+	documentAfterProbedDuration,
+	replaceTimeline as replaceTimelineOp,
+} from "@/lib/ai-edition/document/timeline";
 import { type AxcutDocument, createEmptyDocument } from "@/lib/ai-edition/schema";
 import { useProjectStore } from "@/lib/ai-edition/store/projectStore";
 import { undo } from "@/lib/ai-edition/store/undo";
@@ -56,12 +59,16 @@ function stubElectronApi(
 	screenVideoPath: string | null,
 	cursorCaptureMode: "editable-overlay" | "system" = "editable-overlay",
 	warning?: string,
+	windowRect?: { x: number; y: number; width: number; height: number },
 ) {
 	let session: {
 		screenVideoPath: string;
 		createdAt: number;
 		cursorCaptureMode: "editable-overlay" | "system";
-	} | null = screenVideoPath ? { screenVideoPath, createdAt: 0, cursorCaptureMode } : null;
+		windowRect?: { x: number; y: number; width: number; height: number };
+	} | null = screenVideoPath
+		? { screenVideoPath, createdAt: 0, cursorCaptureMode, ...(windowRect ? { windowRect } : {}) }
+		: null;
 	const api = {
 		getCurrentRecordingSession: vi.fn(async () =>
 			session ? { success: true, session, ...(warning ? { warning } : {}) } : { success: false },
@@ -260,6 +267,60 @@ describe("what the recording import leaves on the undo stack", () => {
 		undo();
 
 		expect(useProjectStore.getState().document?.timeline.clips).toHaveLength(1);
+	});
+
+	// A window take is recorded with a margin around the window, a black band in the
+	// file (windowMargin.ts). The import frames the take on its window, and that has
+	// to be as unattended as the seed it follows.
+	describe("a window take recorded with a margin", () => {
+		const WINDOW = { x: 0.02, y: 0.02, width: 0.96, height: 0.95 };
+		const clip = () => useProjectStore.getState().document?.timeline.clips[0];
+
+		beforeEach(() => {
+			stubElectronApi(SCREEN_PATH, "editable-overlay", undefined, WINDOW);
+		});
+
+		it("records where the window is, with nothing to undo", async () => {
+			await importPendingRecording();
+
+			const document = useProjectStore.getState().document;
+			expect(document?.assets[0].windowRect).toEqual(WINDOW);
+			expect(past).toHaveLength(0);
+			// And it is what was saved, not only what is on screen.
+			expect(bridge.save).toHaveBeenLastCalledWith(document);
+		});
+
+		// The import knows no duration, so the take has no clip yet: the one the user
+		// sees is made when the `<video>` reports its length. Cropping at import alone
+		// framed nothing, and the take opened with its black band.
+		it("opens framed on its window once the video's length gives it a clip", async () => {
+			await importPendingRecording();
+
+			const loaded = useProjectStore.getState().document as AxcutDocument;
+			const probed = documentAfterProbedDuration(loaded, "asset_1", 42, PROJECT_ID);
+			expect(probed).not.toBeNull();
+			await useProjectStore.getState().saveDocument(probed as AxcutDocument, { history: false });
+
+			expect(clip()).toMatchObject({ sourceEndSec: 42, cropRegion: WINDOW });
+		});
+
+		it("leaves a take whose rectangle is not one showing the whole picture", async () => {
+			stubElectronApi(SCREEN_PATH, "editable-overlay", undefined, {
+				x: 0.5,
+				y: 0,
+				width: 0.9,
+				height: 1,
+			});
+
+			await importPendingRecording();
+
+			const loaded = useProjectStore.getState().document as AxcutDocument;
+			expect(loaded.assets[0].windowRect).toBeUndefined();
+			const probed = documentAfterProbedDuration(loaded, "asset_1", 42, PROJECT_ID);
+			await useProjectStore.getState().saveDocument(probed as AxcutDocument, { history: false });
+			expect(clip()).toMatchObject({ sourceEndSec: 42 });
+			expect(clip()?.cropRegion).toBeUndefined();
+		});
 	});
 });
 

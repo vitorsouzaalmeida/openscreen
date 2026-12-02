@@ -7,7 +7,7 @@
 //! temporel et la géométrie, pas le rendu GPU).
 
 use crate::camera::Follow;
-use crate::cursor::{CursorTrack, WHOLE_FRAME};
+use crate::cursor::{tap, CursorTrack, WHOLE_FRAME};
 use crate::scene::{SceneCameraFullscreenRegion, SceneSpeedRegion, SceneZoomRegion};
 
 /// Quantification commune vidéo/audio, sur UNE grille pour toute la timeline : la frame de sortie
@@ -1535,31 +1535,33 @@ pub fn tilt_gate(strength: f32) -> f32 {
     smoothstep(PARALLAX_GATE_START, 1.0, strength)
 }
 
-/// Durée de l'impact du clic : la fenêtre de `CursorTrack::bounce`, pour que le plan et le
-/// pointeur lisent comme un seul contact.
-pub const CLICK_IMPACT_WINDOW_S: f32 = 0.26;
 /// Amplitude `A` de l'impact, en degrés, au creux de `tap` pour un clic au bord de la coupe.
 /// Calée sur le budget X (`DYNAMIC_TILT_BUDGET`, le plus serré) : un clic dans un coin pèse
 /// autant sur les deux axes sans que X sature seul et ne tourne l'axe du pivot. Ce n'est PAS
 /// le réglage `clickBounce` du curseur (brut sur [0, 5], 2,5 par défaut) : il rendrait le plan
 /// 2,5 fois trop fort. Cf. `a_corner_click_moves_the_plane_visibly_at_a_frozen_scale`.
 pub const CLICK_IMPACT_DEG: f32 = 1.9;
-/// Valeur du pic de `sin(2πe)·(1−e)²` (en e ≈ 0,1904), pour que le creux de `tap` vaille −1.
-const TAP_NORM: f32 = 0.610;
 
-/// L'enveloppe de l'impact, `e` = temps depuis le clic / `CLICK_IMPACT_WINDOW_S`.
+/// Les clics dont le geste est en cours à `t` et que l'écran montre, avec leur point dans la
+/// coupe : ceux de `click_impact` et de `click_press`.
 ///
-/// Courbe sœur de `CursorTrack::bounce`, qui reste intouchée : même instant de contact (creux
-/// −1 à 49,5 ms) et même fenêtre (260 ms), mais sans la cassure de pente de `bounce` à 98,8 ms
-/// (×2,45) — invisible sur un sprite de 30 px, brutale sur un plan entier. Rebond plus mou
-/// (+0,164 à 165 ms contre 0,67) : un écran pèse plus qu'un pointeur. Retour à zéro avec une
-/// pente nulle à 260 ms. Nulle hors de `[0, 1)`.
-pub fn tap(e: f32) -> f32 {
-    if !(0.0..1.0).contains(&e) {
-        return 0.0;
-    }
-    let o = 1.0 - e;
-    -(std::f32::consts::TAU * e).sin() * o * o / TAP_NORM
+/// - `window` : la fenêtre source `[début, fin)` du clip actif. Un clic hors fenêtre est sur
+///   une portion coupée : son geste déborderait sur les frames gardées.
+/// - `aim` : où tombe une position curseur dans la coupe VISIBLE (0..1 par axe), `None` hors
+///   coupe — `frame_geometry::cursor_plane_point`, le test même de `plan_cursor`. Un clic hors
+///   de ce qu'on voit ne bascule rien. Visé à `at(t_c)` sur la piste brute (pas `at(t)` : un
+///   glisser ferait vaciller l'axe en plein impact).
+fn shown_taps<'a>(
+    t: f32,
+    track: &'a CursorTrack,
+    window: [f32; 2],
+    aim: impl Fn((f32, f32)) -> Option<[f32; 2]> + 'a,
+) -> impl Iterator<Item = (f32, [f32; 2])> + 'a {
+    track
+        .clicks_tapping(t)
+        .iter()
+        .filter(move |&&tc| tc >= window[0] && tc < window[1])
+        .filter_map(move |&tc| Some((tap(t - tc), track.at(tc).and_then(&aim)?)))
 }
 
 /// L'impact des clics au temps `t`, en degrés X/Y/Z, SANS ses portes (préset installé,
@@ -1567,19 +1569,12 @@ pub fn tap(e: f32) -> f32 {
 ///
 /// Un pivot RIGIDE autour du centre : le côté cliqué recule, le plan ne se déforme pas
 /// localement — la géométrie ne sait pas dessiner une bosse (`project_corner` part d'un point
-/// z = 0, le warp est bilinéaire).
+/// z = 0, le warp est bilinéaire). Les clics sont ceux de `shown_taps`.
 ///
-/// - `window` : la fenêtre source `[début, fin)` du clip actif. Un clic hors fenêtre est sur
-///   une portion coupée : ses 260 ms déborderaient sur les frames gardées.
-/// - `aim` : où tombe une position curseur dans la coupe VISIBLE (0..1 par axe), `None` hors
-///   coupe — `frame_geometry::cursor_plane_point`, le test même de `plan_cursor`. Un clic hors
-///   de ce qu'on voit ne bascule rien.
-///
-/// Loi : `A · Σ tap((t − t_c) / 0,26) · [+dy, −dx, 0]`, chaque composante de la somme bornée à
+/// Loi : `A · Σ tap(t − t_c) · [+dy, −dx, 0]`, chaque composante de la somme bornée à
 /// [−1, 1] avant `A` — un double clic à 33 ms d'écart atteindrait 1,81. `dx`, `dy` ∈ [−1, 1] :
-/// le décalage du clic au centre de la coupe, y vers le bas, visé à `at(t_c)` sur la piste
-/// brute (pas `at(t)` : un glisser ferait vaciller l'axe en plein impact). `tap` vaut −1 au
-/// contact : clic à droite → +Y → le bord droit recule ; clic en bas → −X → le bord bas recule.
+/// le décalage du clic au centre de la coupe, y vers le bas. `tap` vaut −1 au contact, au clic
+/// même : clic à droite → +Y → le bord droit recule ; clic en bas → −X → le bord bas recule.
 pub fn click_impact(
     t: f32,
     track: &CursorTrack,
@@ -1587,18 +1582,11 @@ pub fn click_impact(
     aim: impl Fn((f32, f32)) -> Option<[f32; 2]>,
 ) -> [f32; 3] {
     let mut sum = [0.0f32; 2];
-    for &tc in track.clicks_between(t - CLICK_IMPACT_WINDOW_S, t) {
-        if tc < window[0] || tc >= window[1] {
-            continue;
-        }
-        let Some([fx, fy]) = track.at(tc).and_then(&aim) else {
-            continue;
-        };
+    for (k, [fx, fy]) in shown_taps(t, track, window, aim) {
         let (dx, dy) = (
             (2.0 * fx - 1.0).clamp(-1.0, 1.0),
             (2.0 * fy - 1.0).clamp(-1.0, 1.0),
         );
-        let k = tap((t - tc) / CLICK_IMPACT_WINDOW_S);
         sum[0] += k * dy;
         sum[1] -= k * dx;
     }
@@ -1610,19 +1598,16 @@ pub fn click_impact(
 }
 
 /// Le recul au temps `t`, celui de l'œil sous la caméra réelle ou celui de l'écran droit : la somme
-/// des `tap` des mêmes clics que `click_impact` (dans la fenêtre du clip, visibles), bornée à
-/// [−1, 1], −1 au contact. Sans leur position : rien ne bascule, tout recule droit.
+/// des `tap` des clics de `shown_taps`, bornée à [−1, 1], −1 au contact. Sans leur position :
+/// rien ne bascule, tout recule droit.
 pub fn click_press(
     t: f32,
     track: &CursorTrack,
     window: [f32; 2],
     aim: impl Fn((f32, f32)) -> Option<[f32; 2]>,
 ) -> f32 {
-    track
-        .clicks_between(t - CLICK_IMPACT_WINDOW_S, t)
-        .iter()
-        .filter(|&&tc| tc >= window[0] && tc < window[1] && track.at(tc).and_then(&aim).is_some())
-        .map(|&tc| tap((t - tc) / CLICK_IMPACT_WINDOW_S))
+    shown_taps(t, track, window, aim)
+        .map(|(k, _)| k)
         .sum::<f32>()
         .clamp(-1.0, 1.0)
 }
@@ -2945,48 +2930,6 @@ mod tilt_tests {
 
     // ---- Impact du clic ----------------------------------------------------------------
 
-    const MS: f32 = 1.0 / 260.0;
-
-    /// Creux −1 à 49,5 ms, rebond +0,164 à 165 ms, zéro à pente nulle à 260 ms, rien hors
-    /// fenêtre.
-    #[test]
-    fn the_tap_envelope_has_its_contact_rebound_and_flat_landing() {
-        let (mut lo, mut lo_ms) = (f32::MAX, 0.0);
-        let (mut hi, mut hi_ms) = (f32::MIN, 0.0);
-        for i in 0..2600 {
-            let ms = i as f32 * 0.1;
-            let v = tap(ms * MS);
-            if v < lo {
-                (lo, lo_ms) = (v, ms);
-            }
-            if v > hi {
-                (hi, hi_ms) = (v, ms);
-            }
-        }
-        assert!(
-            (lo + 1.0).abs() < 1e-3 && (lo_ms - 49.5).abs() < 0.3,
-            "creux {lo} à {lo_ms} ms"
-        );
-        assert!(
-            (hi - 0.164).abs() < 1e-3 && (hi_ms - 165.3).abs() < 0.5,
-            "rebond {hi} à {hi_ms} ms"
-        );
-        assert_eq!(tap(1.0), 0.0);
-        assert_eq!(tap(-1e-4), 0.0);
-        assert_eq!(tap(0.0), 0.0);
-        // Pente nulle à l'atterrissage : à 1 ms de la fin, la valeur est déjà sous 1e-4.
-        assert!(tap(259.0 * MS).abs() < 1e-4, "{}", tap(259.0 * MS));
-        // Pas de cassure de pente (celle de `bounce` à 98,8 ms) : dérivée seconde bornée partout.
-        let d2 = |e: f32| (tap(e + 1e-3) - 2.0 * tap(e) + tap(e - 1e-3)) / 1e-6;
-        for i in 2..998 {
-            assert!(
-                d2(i as f32 / 1000.0).abs() < 60.0,
-                "cassure à e = {}",
-                i as f32 / 1000.0
-            );
-        }
-    }
-
     /// Une piste immobile au point `(x, y)`, avec des clics.
     fn still(x: f32, y: f32, clicks: Vec<f32>) -> CursorTrack {
         CursorTrack::new(
@@ -3003,10 +2946,11 @@ mod tilt_tests {
 
     const WHOLE: [f32; 2] = [0.0, 100.0];
 
-    /// Clic à droite → +Y ; en bas → −X ; au contact, le côté cliqué recule (z diminue).
+    /// Clic à droite → +Y ; en bas → −X ; au contact, au clic même, le côté cliqué recule (z
+    /// diminue).
     #[test]
     fn the_clicked_side_recedes() {
-        let t = 1.0 + 49.5 / 1000.0;
+        let t = 1.0;
         let right = click_impact(t, &still(1.0, 0.5, vec![1.0]), WHOLE, full_aim);
         assert!(
             (right[1] - CLICK_IMPACT_DEG).abs() < 1e-2 && right[0].abs() < 1e-6,
@@ -3070,15 +3014,21 @@ mod tilt_tests {
     #[test]
     fn clicks_outside_the_window_the_clip_or_the_crop_do_nothing() {
         let track = still(1.0, 0.5, vec![1.0]);
+        let (lead, window) = (crate::cursor::CLICK_LEAD_S, crate::cursor::CLICK_WINDOW_S);
         assert_eq!(
-            click_impact(0.99, &track, WHOLE, full_aim),
+            click_impact(1.0 - lead - 1e-3, &track, WHOLE, full_aim),
             [0.0; 3],
-            "avant le clic"
+            "avant le geste"
+        );
+        assert_ne!(
+            click_impact(1.0 - lead + 0.01, &track, WHOLE, full_aim),
+            [0.0; 3],
+            "la pression commence avant le clic"
         );
         assert_eq!(
-            click_impact(1.26, &track, WHOLE, full_aim),
+            click_impact(1.0 + window - lead + 1e-3, &track, WHOLE, full_aim),
             [0.0; 3],
-            "après 260 ms"
+            "après le geste"
         );
         let t = 1.05;
         assert_eq!(

@@ -173,6 +173,18 @@ export const assetTranscriptionFailureSchema = z.object({
 	at: isoDateSchema.optional(),
 });
 
+// Where the visible window is inside a window recording, as fractions (0-1) of
+// its picture: the picture less the margin the window's own shadow was drawn in,
+// which is recorded as a black band. Measured by the capture helper and never
+// guessed, so an asset without one is a monitor, a window without a margin, or a
+// take from before this was measured. See src/lib/windowMargin.ts.
+export const windowRectSchema = z.object({
+	x: z.number().min(0).max(1),
+	y: z.number().min(0).max(1),
+	width: z.number().gt(0).max(1),
+	height: z.number().gt(0).max(1),
+});
+
 export const assetSchema = z.object({
 	id: z.string().min(1),
 	// Widened from a `"video"` literal when external-audio import landed (issue
@@ -194,6 +206,9 @@ export const assetSchema = z.object({
 	// no schema-version bump (an older build simply drops the key on save).
 	transcriptionFailure: assetTranscriptionFailureSchema.nullish(),
 	cameraTrack: cameraTrackSchema,
+	// Additive like `transcriptionFailure`: an older build drops the key on save,
+	// and the clips keep the crop they were given.
+	windowRect: windowRectSchema.optional(),
 });
 
 // A crop is a sub-rectangle of the source video, expressed as fractions
@@ -791,8 +806,12 @@ export const cursorOverridePointSchema = z.object({
 	timeMs: z.number().nonnegative(),
 	cx: z.number().min(0).max(1),
 	cy: z.number().min(0).max(1),
-	/** A left click on arrival. */
+	/** A left click on arrival: the button goes down here, and comes back up shortly after unless
+	 *  a later `release` point lifts it. */
 	click: z.boolean().optional(),
+	/** The left button comes back up on arrival, ending the press of the last clicked point:
+	 *  the points between are a drag. Without a press to end, a plain point. */
+	release: z.boolean().optional(),
 	/** The position was read from the recording at this instant, to join the override to it.
 	 *  It is read again when the span's edge moves; a point the user placed never is. */
 	recorded: z.boolean().optional(),

@@ -88,6 +88,88 @@ describe("cursorOverrideSamples", () => {
 		]);
 	});
 
+	it("holds the button through a drag and lets it go on the release point", () => {
+		const samples = cursorOverrideSamples(
+			override({
+				points: [
+					{ timeMs: 11_000, cx: 0.2, cy: 0.5, click: true },
+					{ timeMs: 11_400, cx: 0.4, cy: 0.5 },
+					{ timeMs: 12_000, cx: 0.6, cy: 0.5, release: true },
+				],
+			}),
+		);
+		expect(
+			samples.filter((s) => s.interactionType !== "move").map((s) => [s.timeMs, s.interactionType]),
+		).toEqual([
+			[11_000, "click"],
+			[12_000, "mouseup"],
+		]);
+		// Straight along the logged path from the press on: no rest, no easing.
+		expect(at(samples, 11_200)?.cx).toBeCloseTo(0.3, 2);
+		expect(at(samples, 11_100)?.cx).toBeCloseTo(0.25, 2);
+		expect(at(samples, 11_700)?.cx).toBeCloseTo(0.5, 2);
+		// Free again after the release: a glide that arrives on the next point, after a rest.
+		const after = cursorOverrideSamples(
+			override({
+				points: [
+					{ timeMs: 11_000, cx: 0.2, cy: 0.5, click: true },
+					{ timeMs: 11_500, cx: 0.6, cy: 0.5, release: true },
+					{ timeMs: 13_500, cx: 0.9, cy: 0.5 },
+				],
+			}),
+		);
+		expect(at(after, 12_800)).toEqual({ cx: 0.6, cy: 0.5 });
+	});
+
+	it("still reports a press held in place, as a pointer at rest", () => {
+		const samples = cursorOverrideSamples(
+			override({
+				points: [
+					{ timeMs: 10_500, cx: 0.2, cy: 0.5, click: true },
+					{ timeMs: 13_000, cx: 0.2, cy: 0.5, release: true },
+				],
+			}),
+		);
+		const held = samples.filter((s) => s.timeMs > 10_500 && s.timeMs < 13_000);
+		expect(held.map((s) => s.timeMs)).toEqual([11_000, 11_500, 12_000, 12_500]);
+		expect(held.every((s) => s.cx === 0.2 && s.interactionType === "move")).toBe(true);
+	});
+
+	it("draws points logged close together as the path they trace", () => {
+		const samples = cursorOverrideSamples(
+			override({
+				points: [
+					{ timeMs: 11_000, cx: 0.2, cy: 0.5 },
+					{ timeMs: 11_050, cx: 0.3, cy: 0.5 },
+					{ timeMs: 11_100, cx: 0.4, cy: 0.5 },
+				],
+			}),
+		);
+		expect(at(samples, 11_025)?.cx).toBeCloseTo(0.25, 2);
+		expect(at(samples, 11_075)?.cx).toBeCloseTo(0.35, 2);
+	});
+
+	it("lets a click go shortly after when the next press comes before any release", () => {
+		const samples = cursorOverrideSamples(
+			override({
+				points: [
+					{ timeMs: 11_000, cx: 0.2, cy: 0.5, click: true },
+					{ timeMs: 12_000, cx: 0.6, cy: 0.5, click: true },
+					{ timeMs: 13_000, cx: 0.6, cy: 0.5, release: true },
+					{ timeMs: 13_500, cx: 0.7, cy: 0.5, release: true },
+				],
+			}),
+		);
+		expect(
+			samples.filter((s) => s.interactionType !== "move").map((s) => [s.timeMs, s.interactionType]),
+		).toEqual([
+			[11_000, "click"],
+			[11_080, "mouseup"],
+			[12_000, "click"],
+			[13_000, "mouseup"],
+		]);
+	});
+
 	it("keeps a click that lands on the last millisecond of the span", () => {
 		const samples = cursorOverrideSamples(
 			override({ points: [{ timeMs: 14_000, cx: 0.5, cy: 0.5, click: true }] }),

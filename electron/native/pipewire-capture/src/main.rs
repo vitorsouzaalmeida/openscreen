@@ -36,6 +36,7 @@ mod ffmpeg;
 mod input;
 mod portal;
 mod shim;
+mod window_bounds;
 mod x11;
 
 use std::collections::HashSet;
@@ -758,6 +759,11 @@ fn run<W: Write>(
     let mut held_frame: Option<shim::Frame> = None;
     // A crop change is reported once, not once per frame.
     let mut crop_change_reported = false;
+    // What the first frame of a window said about it (window_bounds.rs): how far
+    // the paint runs past the reported crop, when it does, and where the visible
+    // window sits in the recorded picture. Both are read once per encoder.
+    let mut crop_scale: Option<window_bounds::CropScale> = None;
+    let mut window_rect: Option<window_bounds::FractionRect> = None;
     // A `deferStart` grant held while the caller runs its countdown.
     let mut pending_portal: Option<portal::PortalStream> = None;
     // Retain the portal grant while the preferred DMA-BUF format is starting,
@@ -933,7 +939,13 @@ fn run<W: Write>(
                     }
                     None => held_frame.take(),
                 };
-                if let Some(frame) = next {
+                if let Some(mut frame) = next {
+                    // Read every later frame's crop the way the first one had to
+                    // be read, or a window whose paint ran past its crop would be
+                    // reported as resized on the second frame.
+                    if let (Some(scale), true) = (crop_scale, capture.is_some()) {
+                        frame.crop = scale.apply(frame.crop, frame.width, frame.height);
+                    }
                     // Opening the encoder is deferred to here because only a
                     // frame carries the crop, and the crop — not the negotiated
                     // format — is the size of a window.
@@ -967,11 +979,44 @@ fn run<W: Write>(
                                 });
                             }
 
-                            // H.264 chroma is subsampled 2x2, so odd dimensions
-                            // are a per-encoder lottery. A window's rect is its
-                            // own pixel size and is routinely odd.
-                            let width = frame.crop.width & !1;
-                            let height = frame.crop.height & !1;
+                            // What the alpha channel says about a window, read
+                            // from this one frame before anything is committed to
+                            // it. Nothing here can end the recording: a frame
+                            // that cannot be measured is recorded as it always was.
+                            let reported_crop = frame.crop;
+                            let measures_window =
+                                granted_kind == Some(portal::SourceKind::Window) && frame.has_crop;
+                            let settled = if measures_window {
+                                window_bounds::Settled::for_window(&frame).unwrap_or_else(|reason| {
+                                    let _ = emitter.emit(&Event::Warning {
+                                        code: "window-bounds-unreadable".to_owned(),
+                                        message: format!(
+                                            "the window's edges could not be read from its first \
+                                             frame, so the take keeps its shadow margin: {reason}"
+                                        ),
+                                    });
+                                    window_bounds::Settled::as_reported(&frame)
+                                })
+                            } else {
+                                window_bounds::Settled::as_reported(&frame)
+                            };
+                            crop_scale = settled.scale;
+                            window_rect = settled.window;
+                            if let Some(scale) = crop_scale {
+                                frame.crop = scale.apply(frame.crop, frame.width, frame.height);
+                                let _ = emitter.emit(&Event::Warning {
+                                    code: "window-crop-corrected".to_owned(),
+                                    message: format!(
+                                        "the compositor painted the window {}x{} and reported a \
+                                         {}x{} crop; recording what was painted",
+                                        frame.crop.width,
+                                        frame.crop.height,
+                                        reported_crop.width,
+                                        reported_crop.height
+                                    ),
+                                });
+                            }
+                            let (width, height) = (settled.recorded.width, settled.recorded.height);
                             if width <= 0 || height <= 0 {
                                 let _ = emitter.emit(&Event::Error {
                                     code: "encoder-unavailable".to_owned(),
@@ -993,8 +1038,17 @@ fn run<W: Write>(
                                     ("cropY", frame.crop.y.into()),
                                     ("cropWidth", frame.crop.width.into()),
                                     ("cropHeight", frame.crop.height.into()),
-                                    ("encodedWidth", width.into()),
-                                    ("encodedHeight", height.into()),
+                                    // What is read from the stream. The size
+                                    // it is ENCODED at is the backend's to say,
+                                    // and is on `capture-started`.
+                                    ("captureWidth", width.into()),
+                                    ("captureHeight", height.into()),
+                                    ("reportedCropWidth", reported_crop.width.into()),
+                                    ("reportedCropHeight", reported_crop.height.into()),
+                                    ("windowX", window_rect.map(|rect| rect.x).into()),
+                                    ("windowY", window_rect.map(|rect| rect.y).into()),
+                                    ("windowWidth", window_rect.map(|rect| rect.width).into()),
+                                    ("windowHeight", window_rect.map(|rect| rect.height).into()),
                                     ("hasCrop", frame.has_crop.into()),
                                     ("cropWaitMs", (waited.as_millis() as u64).into()),
                                 ]),
@@ -1017,6 +1071,12 @@ fn run<W: Write>(
                                         video: selection.backend.as_str().to_owned(),
                                         rejected: selection.rejected,
                                     });
+                                    if let Some(message) = started.scaled_notice() {
+                                        let _ = emitter.emit(&Event::Warning {
+                                            code: "capture-scaled".to_owned(),
+                                            message,
+                                        });
+                                    }
                                     capture = Some(started);
                                     if paused {
                                         // A `pause` that arrived while the portal
@@ -1065,7 +1125,9 @@ fn run<W: Write>(
 
                     let first = !capture.started();
                     let staged = capture.stage(&frame);
-                    let (width, height) = (frame.crop.width, frame.crop.height);
+                    // The file's picture, which is what `capture-started` is
+                    // about: not the crop, which it can be scaled down from.
+                    let (width, height) = capture.encoded_size();
                     mailbox.recycle(frame.pixels);
                     match staged {
                         // A real frame, or a pause-freeze — neither is an import
@@ -1127,6 +1189,7 @@ fn run<W: Write>(
                             width,
                             height,
                             fps: config.fps,
+                            window_rect,
                         });
                     }
                 }
@@ -2092,5 +2155,127 @@ mod capture_fallback_tests {
             false,
             true,
         ));
+    }
+}
+
+#[cfg(test)]
+mod live_window_tests {
+    use super::*;
+    use std::os::unix::net::UnixStream;
+
+    /// A real window from a real compositor, through the real pieces: the
+    /// stream, the first-frame measurement, the encoder, the file.
+    ///
+    /// Ignored by default because it needs a window stream to read. No portal is
+    /// needed for one: mutter's own `org.gnome.Mutter.ScreenCast` records a
+    /// window on request, and a headless mutter on a private bus
+    /// (`dbus-run-session -- mutter --headless --virtual-monitor 3840x2160`)
+    /// gives a compositor nobody is looking at, whose scale can be set through
+    /// `org.gnome.Mutter.DisplayConfig`. Put the stream's PipeWire node id in
+    /// `OPENSCREEN_PIPEWIRE_TEST_NODE`. `OPENSCREEN_PIPEWIRE_TEST_SHM=1` takes
+    /// the frames over shared memory instead of dmabuf, which is where mutter
+    /// paints a fractionally scaled window past its crop. The take is written
+    /// to `OPENSCREEN_PIPEWIRE_TEST_OUTPUT` when that is set.
+    ///
+    /// It prints what it found as `LIVE` lines; what is right depends on the
+    /// window, so the caller compares.
+    #[test]
+    #[ignore = "needs a live window stream and OPENSCREEN_PIPEWIRE_TEST_NODE"]
+    fn records_a_window_from_a_live_stream() {
+        let node_id: u32 = std::env::var("OPENSCREEN_PIPEWIRE_TEST_NODE")
+            .expect("set OPENSCREEN_PIPEWIRE_TEST_NODE to a window stream's node id")
+            .parse()
+            .expect("node id must be an integer");
+        let shared_memory = std::env::var("OPENSCREEN_PIPEWIRE_TEST_SHM").is_ok();
+        let output = std::env::var("OPENSCREEN_PIPEWIRE_TEST_OUTPUT")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| std::env::temp_dir().join("openscreen-live-window.mp4"));
+
+        shim::load().expect("libpipewire must load");
+        let runtime = std::env::var("XDG_RUNTIME_DIR").expect("XDG_RUNTIME_DIR");
+        let socket = UnixStream::connect(format!("{runtime}/pipewire-0")).expect("PipeWire socket");
+        let (sender, receiver) = mpsc::channel();
+        let mailbox = Arc::new(FrameMailbox::default());
+        let session = shim::Session::start(
+            socket.into(),
+            node_id,
+            Box::new(move |event| {
+                let _ = sender.send(event);
+            }),
+            Some(mailbox.clone()),
+            !shared_memory,
+            shared_memory,
+        )
+        .expect("stream must connect");
+
+        // A window that is not changing sends one frame and no more, so the
+        // first one with a crop is the whole test. A window that fills its
+        // monitor has no crop to wait for: its frame is taken once the wait the
+        // real loop allows (MAX_CROP_WAIT) has run out.
+        let began = Instant::now();
+        let mut uncropped: Option<shim::Frame> = None;
+        let mut frame = loop {
+            assert!(began.elapsed() < Duration::from_secs(8), "no frame arrived");
+            if let Ok(StreamEvent::FrameReady) = receiver.recv_timeout(Duration::from_millis(250)) {
+                if let Some(frame) = mailbox.take() {
+                    if frame.has_crop {
+                        break frame;
+                    }
+                    uncropped = Some(frame);
+                }
+            }
+            if began.elapsed() > MAX_CROP_WAIT && uncropped.is_some() {
+                break uncropped.take().expect("checked is_some above");
+            }
+        };
+        println!(
+            "LIVE stream {}x{} over {} crop {}x{} at ({}, {})",
+            frame.width,
+            frame.height,
+            if frame.dmabuf.is_some() { "dmabuf" } else { "shared memory" },
+            frame.crop.width,
+            frame.crop.height,
+            frame.crop.x,
+            frame.crop.y
+        );
+
+        println!("LIVE bounds {:?}", window_bounds::bounds_of_frame(&frame));
+        let settled = window_bounds::Settled::for_window(&frame).expect("the frame must be readable");
+        println!("LIVE settled {settled:?}");
+        if let Some(scale) = settled.scale {
+            frame.crop = scale.apply(frame.crop, frame.width, frame.height);
+        }
+        let recorded = settled.recorded;
+        let (mut capture, selection) = Capture::start(
+            &output,
+            recorded.width,
+            recorded.height,
+            30,
+            None,
+            if shared_memory { Some(encoder::Backend::Software) } else { None },
+            Vec::new(),
+            frame.dmabuf.as_ref(),
+        )
+        .expect("the encoder must open");
+        println!(
+            "LIVE encoder {} file {:?} notice {:?}",
+            selection.backend.as_str(),
+            capture.encoded_size(),
+            capture.scaled_notice()
+        );
+        assert!(!capture.crop_diverged(&frame), "the first frame is the size that was committed");
+        assert_eq!(capture.stage(&frame), Ok(capture::StageOutcome::Staged));
+        capture.advance().expect("advance");
+        std::thread::sleep(Duration::from_millis(120));
+        capture.advance().expect("advance");
+        let summary = capture.finish().expect("finish");
+        println!("LIVE wrote {} frames to {}", summary.frames, output.display());
+        assert!(summary.frames >= 1);
+
+        drop(frame);
+        for handle in mailbox.drain_requeue() {
+            session.requeue(handle);
+        }
+        drop(session);
     }
 }

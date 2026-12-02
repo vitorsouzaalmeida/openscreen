@@ -147,6 +147,8 @@ export interface CliDoneResult {
 	webcamVideoPath?: string;
 	/** Record: the webcam's shift against the screen, as `ProjectMedia.webcamOffsetMs`. */
 	webcamOffsetMs?: number;
+	/** Record: the visible window inside a window take, as `ProjectMedia.windowRect`. */
+	windowRect?: { x: number; y: number; width: number; height: number };
 	cursorDataPath?: string;
 	projectPath?: string;
 	durationMs?: number;

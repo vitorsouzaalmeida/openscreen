@@ -2,6 +2,7 @@ import { type ChildProcessByStdio, spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import type { Readable, Writable } from "node:stream";
 import type { NativeLinuxCaptureSource } from "../../../src/lib/nativeLinuxRecording";
+import { normalizeWindowRect, type WindowRect } from "../../../src/lib/windowMargin";
 import type { CursorRecordingData } from "../../../src/native/contracts";
 import { salvageNativeCapture } from "../../recording/nativeCaptureSalvage";
 import {
@@ -100,6 +101,11 @@ export interface LinuxCaptureResult {
 	sourceKind?: LinuxCaptureSourceKind;
 	videoEncoder?: string;
 	/**
+	 * Where the visible window is in the recorded picture, when the helper measured
+	 * a shadow margin around it. Absent for a monitor and for a window without one.
+	 */
+	windowRect?: WindowRect;
+	/**
 	 * Shown to the user when the editor opens the take. The session never sets it:
 	 * the helper's own warnings are English diagnostics, so main words this from
 	 * `audioLost` and `interrupted`.
@@ -157,6 +163,7 @@ export class LinuxNativeCaptureSession {
 	private sourceKind: LinuxCaptureSourceKind | undefined;
 	private negotiatedCursorMode: LinuxCaptureConfig["cursorMode"] | undefined;
 	private videoEncoder: string | undefined;
+	private windowRect: WindowRect | undefined;
 	private lastError: string | null = null;
 	/** Why the helper exited, once it has: its error, or its exit code and signal. */
 	private exitReason: string | null = null;
@@ -556,6 +563,7 @@ export class LinuxNativeCaptureSession {
 			cursor: this.stoppedCursorData(),
 			...(this.sourceKind ? { sourceKind: this.sourceKind } : {}),
 			...(this.videoEncoder ? { videoEncoder: this.videoEncoder } : {}),
+			...(this.windowRect ? { windowRect: this.windowRect } : {}),
 			...(this.audioLost ? { audioLost: true as const } : {}),
 			// A helper that fails while stopping on the user's Stop still keeps its take,
 			// but the user stopped it: no "stopped unexpectedly" warning.
@@ -692,9 +700,18 @@ export class LinuxNativeCaptureSession {
 				this.cursor.rebase(payload.timestampMs);
 				this.cursorRecordingStartMs = payload.timestampMs;
 				this.capturing = true;
+				// Validated here, where the other process's word enters the app. Set
+				// outright: a stream rebuilt over shared memory starts a new file, and
+				// the rectangle of the one before it describes nothing.
+				this.windowRect = normalizeWindowRect(payload.windowRect);
 				console.info(
 					"[capture-linux] capture started",
-					JSON.stringify({ width: payload.width, height: payload.height, fps: payload.fps }),
+					JSON.stringify({
+						width: payload.width,
+						height: payload.height,
+						fps: payload.fps,
+						...(this.windowRect ? { windowRect: this.windowRect } : {}),
+					}),
 				);
 				this.startedResolve?.();
 				this.startedResolve = null;
@@ -714,6 +731,7 @@ export class LinuxNativeCaptureSession {
 					cursor: this.stoppedCursorData(payload.timestampMs),
 					...(this.sourceKind ? { sourceKind: this.sourceKind } : {}),
 					...(this.videoEncoder ? { videoEncoder: this.videoEncoder } : {}),
+					...(this.windowRect ? { windowRect: this.windowRect } : {}),
 					...(this.audioLost ? { audioLost: true as const } : {}),
 				};
 				console.info(

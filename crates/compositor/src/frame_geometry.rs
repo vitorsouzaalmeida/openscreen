@@ -4005,7 +4005,7 @@ pub fn plan_cursor(g: &FrameGeometry, input: &CursorPlanInput) -> Option<CursorP
         let half_px = IMPACT_EXTENT * size_px * (0.75 + 0.25 * strength);
         input
             .track
-            .clicks_with_points(input.t - IMPACT_DELAY_S - IMPACT_S, input.t - IMPACT_DELAY_S)
+            .clicks_with_points(input.t - IMPACT_S, input.t)
             .filter_map(|(tc, p)| {
                 let impact = impact_at(input.t - tc, strength)?;
                 let mut cb = cursor_impact_cb(place(Some(p), g.s_dst)?, half_px, impact, alpha)?;
@@ -4231,14 +4231,28 @@ fn click_height(tau: f32, s: f32) -> f32 {
     MODEL_HOVER + (full - MODEL_HOVER) * s.min(1.0)
 }
 
+/// Le temps que `click_height` lit `tau` secondes après un clic tenu `hold` secondes
+/// (`CursorTrack::with_releases`) : posé tant que le bouton reste pressé, puis la remontée part du
+/// relâchement, comme au bout de l'appui d'un clic. Un clic (`hold` nul) se lit tel quel.
+fn held_tau(tau: f32, hold: f32) -> f32 {
+    if hold <= 0.0 || tau <= 0.0 {
+        tau
+    } else if tau < hold {
+        0.0
+    } else {
+        tau - hold + MODEL_HOLD_S
+    }
+}
+
 /// La pose à `t`. `click_bounce` est le réglage brut (0 à 2 : None, Light, Strong ; 1 par défaut),
 /// `pointing` la part « pointeur » du sprite (`pointing_factor`).
 ///
 /// - Hauteur : `MODEL_HOVER` au repos. Chaque clic est un geste en vraie profondeur
 ///   (`click_height`) : élan, plongée jusqu'à toucher le plan au clic même, appui, remontée,
-///   repos. Il enjambe l'instant où le plan, le rebond d'échelle et l'impact lisent le contact
-///   (49,5 ms). Le niveau règle le geste, comme le rebond d'échelle en 2D : « Strong » monte plus
-///   haut, plonge plus vite et rebondit deux fois plus ; « None » ne bouge pas. Deux clics proches
+///   repos. Il touche à l'instant où le plan et le rebond d'échelle creusent (`cursor::tap`) et
+///   où l'anneau d'impact part. Le niveau règle le geste, comme le rebond d'échelle en 2D : « Strong » monte plus
+///   haut, plonge plus vite et rebondit deux fois plus ; « None » ne bouge pas. Un appui maintenu
+///   (un glisser) reste posé jusqu'au relâchement et remonte de là (`held_tau`). Deux clics proches
 ///   se partagent le geste, l'appui l'emportant sur l'élan : un double clic ne remonte pas entre
 ///   eux. Tous les états.
 /// - Tangage : 18° au repos, et il suit la hauteur : relevé pendant l'élan, plongé vers la cible
@@ -4256,15 +4270,20 @@ pub fn cursor_pose(
     click_bounce: f32,
     pointing: f32,
 ) -> CursorPose {
-    use crate::regions::CLICK_IMPACT_WINDOW_S;
+    use crate::cursor::CLICK_WINDOW_S;
     let strength = (click_bounce / MODEL_CLICK_BOUNCE_REF).clamp(0.0, 2.0);
     // Le dernier clic et le suivant : l'élan le plus haut, l'appui le plus profond, et l'appui
     // l'emporte. Un clic seul garde exactement sa courbe ; un double clic reste posé entre les deux.
-    let near = track.last_click_at(t).into_iter();
-    let near = near.chain(track.clicks_between(t, t + MODEL_LEAD_S).first().copied());
+    let near = track.last_press_at(t).into_iter();
+    let near = near.chain(
+        track
+            .clicks_between(t, t + MODEL_LEAD_S)
+            .first()
+            .map(|&tc| (tc, 0.0)),
+    );
     let (mut lift, mut press) = (0.0f32, 0.0f32);
-    for tc in near {
-        let dh = click_height(t - tc, strength) - MODEL_HOVER;
+    for (tc, hold) in near {
+        let dh = click_height(held_tau(t - tc, hold), strength) - MODEL_HOVER;
         lift = lift.max(dh);
         press = press.max(-dh / MODEL_HOVER);
     }
@@ -4286,11 +4305,11 @@ pub fn cursor_pose(
     // La visée d'un clic fait partie de son geste : absente à « None », entière dès « Light ».
     let aim = strength.min(1.0);
     if let Some(here) = track.follow_at(t) {
-        for (tc, target) in track.clicks_with_points(t - CLICK_IMPACT_WINDOW_S, t + MODEL_AIM_S) {
+        for (tc, target) in track.clicks_with_points(t - CLICK_WINDOW_S, t + MODEL_AIM_S) {
             let w = if tc > t {
                 smooth(1.0 - (tc - t) / MODEL_AIM_S)
             } else {
-                1.0 - smooth((t - tc) / CLICK_IMPACT_WINDOW_S)
+                1.0 - smooth((t - tc) / CLICK_WINDOW_S)
             };
             v += aim * w * (target.0 - here.0) / MODEL_AIM_S;
         }
@@ -4525,20 +4544,19 @@ pub fn cursor_model_cb(
 //   radius_px     largeur de l'antialiasing
 //   color         teinte de l'anneau (rgb), opacité du curseur (a)
 
-/// L'impact part du creux de `tap`, l'instant du contact : la pression y est au plus fort.
-const IMPACT_DELAY_S: f32 = 0.0495;
-/// Durée de l'anneau.
+/// Durée de l'anneau. Il part du contact, au clic même (`cursor::tap`) : la pression y est au plus
+/// fort.
 const IMPACT_S: f32 = 0.4;
 /// Demi-côté du carré de l'impact, en tailles de curseur, à `clickBounce` par défaut.
 const IMPACT_EXTENT: f32 = 0.7;
 
 /// L'impact d'un clic, `age` secondes après lui, à la force `strength` (`clickBounce` rapporté à
-/// sa valeur par défaut). `None` hors de sa fenêtre.
+/// sa valeur par défaut). `None` hors de sa fenêtre, `[0, IMPACT_S)`.
 ///
 /// L'anneau part de 12 % du carré et s'arrête à 80 % en décélérant (cubique), s'amincit de moitié
 /// et s'éteint en `(1 − u)²`. La tache de pression, elle, ne dure que le contact et son rebond.
 fn impact_at(age: f32, strength: f32) -> Option<Impact> {
-    let u = (age - IMPACT_DELAY_S) / IMPACT_S;
+    let u = age / IMPACT_S;
     if !(0.0..1.0).contains(&u) {
         return None;
     }
@@ -7572,12 +7590,12 @@ mod tests {
     #[test]
     fn every_gate_cancels_the_click_impact() {
         let cfg = crate::config::all().pop().expect("au moins une config");
-        // Pointeur immobile près du bord droit du crop (0,61 de large), clic 50 ms avant
-        // l'instant du golden (1,5 s) : le creux de `tap`.
+        // Pointeur immobile près du bord droit du crop (0,61 de large), clic à l'instant du golden
+        // (1,5 s) : le creux de `tap`, le contact.
         let track_at = |x: f32| -> &'static crate::cursor::CursorTrack {
             Box::leak(Box::new(crate::cursor::CursorTrack::new(
                 (0..=90).map(|i| (i as f32 / 30.0, x, 0.3)).collect(),
-                vec![1.45],
+                vec![1.5],
                 vec![],
             )))
         };
@@ -7618,7 +7636,7 @@ mod tests {
             ("option absente", Box::new(off)),
             ("curseur masqué", Box::new(|s: String| s.replace(r#""show":true"#, r#""show":false"#))),
             ("région hideCursor", Box::new(|s: String| s.replace(r#""rotation":"iso""#, r#""rotation":"iso","hideCursor":true"#))),
-            ("clic avant le clip", Box::new(|s: String| s.replace(r#""sourceStartSec":0"#, r#""sourceStartSec":1.46"#))),
+            ("clic avant le clip", Box::new(|s: String| s.replace(r#""sourceStartSec":0"#, r#""sourceStartSec":1.51"#))),
             ("vitesse 2x", Box::new(insert(r#""speedRegions":[{"clipIndex":0,"startSec":1.0,"endSec":2.0,"speed":2.0}]"#))),
             ("flou visible", Box::new(insert(r#""annotations":[{"id":"b","startSec":1.0,"endSec":2.0,"kind":"blur","x":0.1,"y":0.1,"w":0.2,"h":0.2,"blur":{"style":"mosaic","shape":"rectangle","color":"black","intensity":8,"blockSize":16}}]"#))),
         ];
@@ -7677,7 +7695,7 @@ mod tests {
         let track = |visibility| -> &'static crate::cursor::CursorTrack {
             Box::leak(Box::new(crate::cursor::CursorTrack::new_with_visibility(
                 samples.clone(),
-                vec![1.45],
+                vec![1.5],
                 vec![],
                 visibility,
             )))
@@ -7692,7 +7710,7 @@ mod tests {
         };
         let on = tilt(track(vec![]));
         assert!(on[1] > 0.75 * crate::regions::CLICK_IMPACT_DEG, "garde : {on:?}");
-        assert_eq!(tilt(track(vec![(0.0, true), (1.48, false)])), on);
+        assert_eq!(tilt(track(vec![(0.0, true), (1.53, false)])), on);
     }
 
     /// L'orbite en focus auto passe par `plan_frame` : l'écran n'est pas incliné, la caméra vise et tourne
@@ -7750,8 +7768,8 @@ mod tests {
         assert!(fx == 0.0 && fy > 0.0, "{fx} {fy}");
         assert!(cx > 0.0 && cy > 0.0 && (cx.hypot(cy) - fy).abs() < 1e-3, "{cx} {cy}");
 
-        // Un clic ne presse pas l'écran immobile : l'œil recule, au creux de `tap` 50 ms après.
-        let clicked = plan(&scene, parked(0.55, vec![1.45]));
+        // Un clic ne presse pas l'écran immobile : l'œil recule, au creux de `tap`, au clic même.
+        let clicked = plan(&scene, parked(0.55, vec![1.5]));
         assert_eq!((clicked.zoom_rotation, clicked.zoom_rotation_dyn), ([0.0; 3], [0.0; 3]));
         let pose = clicked.camera.expect("caméra");
         assert!(pose.press < -0.9, "{pose:?}");
@@ -7759,7 +7777,7 @@ mod tests {
         let pushed = clicked.screen_tilt(s_px).expect("caméra");
         assert!(pushed.half_extents_px().0 < 0.98 * qr.half_extents_px().0);
         let off = Scene::from_json(&json.replace(r#""clickImpact":true,"#, "")).expect("scène");
-        assert_eq!(plan(&off, parked(0.55, vec![1.45])).camera.expect("caméra").press, 0.0);
+        assert_eq!(plan(&off, parked(0.55, vec![1.5])).camera.expect("caméra").press, 0.0);
 
         let hidden = Scene::from_json(&json.replace(r#""show":true"#, r#""show":false"#)).expect("scène");
         let front = plan(&hidden, parked(0.55, vec![])).camera.expect("caméra au repos");
@@ -8665,9 +8683,19 @@ mod tests {
             }
         }
         let rest = plan_at(0.45).expect("hors fenêtre de clic").size_px;
-        assert!(plan_at(0.5 + 0.0494).is_none(), "au creux, le sprite est réduit à rien");
-        let peak = plan_at(0.5 + 0.1794).expect("au pic").size_px;
-        assert!((peak / rest - 1.8).abs() < 1e-3, "pic = 1 + 0.16 * 5, got {}", peak / rest);
+        assert!(
+            plan_at(0.5).is_none(),
+            "au creux, au clic même, le sprite est réduit à rien"
+        );
+        // Au pic du rebond, l'écart au repos est celui de `bounce`, multiplié par le réglage.
+        let t_peak = 0.5 + 0.1158;
+        let peak = plan_at(t_peak).expect("au pic").size_px;
+        let want = 1.0 + 5.0 * (track.bounce(t_peak) - 1.0);
+        assert!(
+            want > 1.15 && (peak / rest - want).abs() < 1e-3,
+            "pic {} au lieu de {want}",
+            peak / rest
+        );
     }
 
     /// Un plan de curseur immobile sous la rotation `rot`, coupe fixe.
@@ -8950,8 +8978,41 @@ mod tests {
         still_track_as(None, clicks)
     }
 
-    /// Le creux de `tap` : le contact que le modèle partage avec le rebond et l'impact du clic.
-    const CONTACT_S: f32 = 0.0495;
+    /// Un glisser sous le curseur modélisé : posé du clic au relâchement, puis la même remontée
+    /// qu'après l'appui d'un clic, partie du relâchement. Continu d'un bout à l'autre.
+    #[test]
+    fn a_held_press_keeps_the_model_down_until_its_release() {
+        let samples = vec![(0.0, 0.2, 0.5), (3.0, 0.2, 0.5)];
+        let drag = crate::cursor::CursorTrack::new(samples.clone(), vec![1.0], vec![])
+            .with_releases(&[2.0]);
+        let tap = crate::cursor::CursorTrack::new(samples, vec![1.0], vec![]);
+        let at = |track: &crate::cursor::CursorTrack, t: f32| {
+            cursor_pose(track, t, MODEL_CLICK_BOUNCE_REF, 1.0)
+        };
+        for ms in 0..=1000 {
+            let t = 1.0 + ms as f32 / 1000.0;
+            assert_eq!(at(&drag, t).clearance, 0.0, "posé à {t}");
+        }
+        for ms in 0..500 {
+            let after = ms as f32 / 1000.0;
+            let (a, b) = (
+                at(&drag, 2.0 + after).clearance,
+                at(&tap, 1.0 + MODEL_HOLD_S + after).clearance,
+            );
+            assert!((a - b).abs() < 1e-4, "+{after}: {a} vs {b}");
+        }
+        assert!(
+            at(&drag, 2.2).clearance > MODEL_HOVER,
+            "il remonte au relâchement"
+        );
+        for k in 0..2999 {
+            let (a, b) = (k as f32 * 0.001, (k + 1) as f32 * 0.001);
+            assert!(
+                (at(&drag, a).clearance - at(&drag, b).clearance).abs() < 0.03,
+                "hauteur discontinue en {a}"
+            );
+        }
+    }
 
     #[test]
     fn the_model_pose_is_a_pure_function_of_time() {
@@ -9030,7 +9091,7 @@ mod tests {
             for rot in [[0.0; 3], LEFT] {
                 let track = still_track_as(Some(key), vec![0.5]);
                 // Au repos avant l'élan du clic, puis au contact.
-                for (t, want) in [(0.1, MODEL_HOVER), (0.5 + CONTACT_S, 0.0)] {
+                for (t, want) in [(0.1, MODEL_HOVER), (0.5, 0.0)] {
                     let plan = model_plan(rot, &scene, &track, t, true).expect("plan");
                     let pose = plan.model.expect("modèle");
                     let view = ModelView::new(plan.placement, plan.size_px, pose, shape).expect("vue");
@@ -9085,7 +9146,7 @@ mod tests {
         }
         let moving = crate::cursor::CursorTrack::new(
             vec![(0.0, 0.1, 0.5), (2.0, 0.9, 0.5)],
-            vec![1.0 - CONTACT_S],
+            vec![1.0],
             vec![],
         );
         let (full, level) = (cursor_pose(&moving, 1.0, MODEL_CLICK_BOUNCE_REF, 1.0), cursor_pose(&moving, 1.0, MODEL_CLICK_BOUNCE_REF, 0.0));
@@ -9111,9 +9172,9 @@ mod tests {
         let CursorPlacement::Tilted { quad, .. } = on.placement else { panic!("écran droit : plan identité") };
         assert_eq!((quad.scale, quad.rot), (1.0, [0.0; 3]));
         // Pas de rebond d'échelle en 3D : la taille au creux du clic est celle du repos.
-        let press = model_plan([0.0; 3], &scene, &track, 0.5 + CONTACT_S, true).expect("plan");
+        let press = model_plan([0.0; 3], &scene, &track, 0.5, true).expect("plan");
         assert_eq!(press.size_px, on.size_px);
-        let flat_press = model_plan([0.0; 3], &scene, &track, 0.5 + CONTACT_S, false).expect("plan");
+        let flat_press = model_plan([0.0; 3], &scene, &track, 0.5, false).expect("plan");
         assert!(flat_press.size_px < off.size_px, "le sprite plat garde son rebond");
 
         // Chaque état du thème, avec la pose de son hotspot.
@@ -9214,7 +9275,7 @@ mod tests {
                 vec![(0.0, key.to_string())],
             );
             for (name, rot) in [("flat", [0.0; 3]), ("left", LEFT), ("right", RIGHT)] {
-                for (pose, track, t) in [("hover", &clicked, 0.3), ("touch", &clicked, 0.5 + CONTACT_S), ("yaw", &moving, 1.0)] {
+                for (pose, track, t) in [("hover", &clicked, 0.3), ("touch", &clicked, 0.5), ("yaw", &moving, 1.0)] {
                     let plan = model_plan(rot, &scene, track, t, true).expect("plan");
                     let (sdf, shape) = sprite_model(key);
                     out.push((format!("{key}/{name}/{pose}"), plan, shape, sdf));
@@ -9430,9 +9491,9 @@ mod tests {
         for rotation in [r#""rotation":"none""#, r#""rotation":"iso""#, r#""rotation":"orbit","focusMode":"auto""#] {
             let impacts = |track, t| model_frame(rotation, false, 0.0, track, t).1.expect("curseur").impacts;
             assert!(impacts(quiet, TC + 0.1).is_empty(), "{rotation}: pas de clic, pas d'impact");
-            assert!(impacts(track, TC + 0.04).is_empty(), "{rotation}: avant le contact");
-            assert!(impacts(track, TC + IMPACT_DELAY_S + IMPACT_S + 0.001).is_empty(), "{rotation}: après");
-            for age in [0.06, 0.1, 0.2, 0.4] {
+            assert!(impacts(track, TC - 0.01).is_empty(), "{rotation}: avant le contact");
+            assert!(impacts(track, TC + IMPACT_S + 0.001).is_empty(), "{rotation}: après");
+            for age in [0.01, 0.05, 0.15, 0.35] {
                 let (g, plan) = model_frame(rotation, false, 0.0, track, TC + age);
                 let cb = &plan.expect("curseur").impacts;
                 assert_eq!(cb.len(), 1, "{rotation} +{age}");
@@ -9460,7 +9521,7 @@ mod tests {
             // L'anneau grandit et s'éteint.
             let ring = |age: f32| impact_at(age, 1.0).expect("dans la fenêtre");
             assert!(ring(0.1).ring_r < ring(0.3).ring_r && ring(0.1).ring_a > ring(0.3).ring_a);
-            assert!(ring(0.08).spot_a > 0.2 && ring(0.3).spot_a == 0.0);
+            assert!(ring(0.03).spot_a > 0.2 && ring(0.3).spot_a == 0.0);
         }
         // Réglage éteint, ou `clickBounce` nul : rien.
         let cfg = crate::config::all().pop().expect("cfg");

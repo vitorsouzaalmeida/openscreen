@@ -136,9 +136,22 @@ async function finishCapture(session: LinuxNativeCaptureSession, timestampMs: nu
 }
 
 /** Drives a session to a finished recording, optionally granting a source kind. */
-async function record(sourceKind?: string) {
+async function record(sourceKind?: string, windowRect?: unknown) {
 	const session = newSession();
 	await startReady(session);
+
+	if (windowRect !== undefined) {
+		helper.emitEvent({
+			event: "capture-started",
+			timestampMs: 1_050,
+			path: "/tmp/recording.mp4",
+			width: 2904,
+			height: 2460,
+			fps: 60,
+			windowRect,
+		});
+		await flushStdout();
+	}
 
 	helper.emitEvent({
 		event: "stream-started",
@@ -305,6 +318,30 @@ describe("LinuxNativeCaptureSession", () => {
 
 		expect(session.grantedSourceKind).toBe("window");
 		expect(result.sourceKind).toBe("window");
+	});
+
+	/**
+	 * A window take is recorded with a margin around the window, and where the
+	 * window is in it is something only the helper measured. It has to come out of
+	 * the session with the take, or the editor cannot frame the take on its window.
+	 */
+	it("hands on where the helper found the window in the picture", async () => {
+		const windowRect = { x: 52 / 2904, y: 48 / 2460, width: 2800 / 2904, height: 2354 / 2460 };
+		const { result } = await record("window", windowRect);
+
+		expect(result.windowRect).toEqual(windowRect);
+	});
+
+	it("drops a window rectangle that is not one, rather than cropping to it", async () => {
+		const { result } = await record("window", { x: 0.5, y: 0, width: 0.9, height: 1 });
+
+		expect(result.windowRect).toBeUndefined();
+	});
+
+	it("says nothing about a window for a take the helper did not measure one in", async () => {
+		const { result } = await record("window");
+
+		expect(result.windowRect).toBeUndefined();
 	});
 
 	it("distinguishes a granted monitor from a granted window", async () => {

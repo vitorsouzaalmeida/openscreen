@@ -26,8 +26,7 @@ export const CLICK_SOUND_UP_URL = "sounds/click-up.wav";
 /** The names the two samples are staged under, and the only names the main process accepts. */
 const HIT_FILES = { down: "click-down.wav", up: "click-up.wav" } as const;
 
-/** A press with no matching release inside this window gets a synthetic one this far later. */
-const MAX_RELEASE_GAP_MS = 600;
+/** A press with no release before the next press gets a synthetic one this far later. */
 const FALLBACK_RELEASE_MS = 110;
 const DOUBLE_TAP_MS = 90;
 /** A playhead move larger than this is a seek, not a frame: no hit is owed across it. Kept well
@@ -69,12 +68,22 @@ export interface ClickSoundScene {
  * little quieter than the left. The bundled samples are already level-matched and stripped of
  * leading silence, so a cue's own gain is the only volume decision left to make.
  */
+/** The interactions that press a button: each gets a press hit and a release hit. */
+const PRESS_TYPES = new Set<CursorTelemetryPoint["interactionType"]>([
+	"click",
+	"double-click",
+	"right-click",
+	"middle-click",
+]);
+
 export function buildClickCues(points: CursorTelemetryPoint[]): ClickCue[] {
 	const sorted = [...points].sort((a, b) => a.timeMs - b.timeMs);
 	const releases = sorted
 		.filter((p) => p.interactionType === "mouseup")
 		.map((p) => p.timeMs)
 		.sort((a, b) => a - b);
+
+	const presses = sorted.filter((p) => PRESS_TYPES.has(p.interactionType)).map((p) => p.timeMs);
 
 	const cues: ClickCue[] = [];
 	const push = (ms: number, gain: number, release: boolean, clickMs: number) => {
@@ -85,15 +94,7 @@ export function buildClickCues(points: CursorTelemetryPoint[]): ClickCue[] {
 	};
 
 	for (const point of sorted) {
-		switch (point.interactionType) {
-			case "click":
-			case "double-click":
-			case "right-click":
-			case "middle-click":
-				break;
-			default:
-				continue;
-		}
+		if (!PRESS_TYPES.has(point.interactionType)) continue;
 		const isSide =
 			point.interactionType === "right-click" || point.interactionType === "middle-click";
 		const gain = isSide ? 0.85 : 1;
@@ -101,10 +102,10 @@ export function buildClickCues(points: CursorTelemetryPoint[]): ClickCue[] {
 		if (point.interactionType === "double-click") {
 			push(point.timeMs + DOUBLE_TAP_MS, gain, false, point.timeMs);
 		}
-		// ponytail: a press held past MAX_RELEASE_GAP_MS gets its release early instead of never
-		const release = releases.find(
-			(ms) => ms > point.timeMs && ms <= point.timeMs + MAX_RELEASE_GAP_MS,
-		);
+		// The first release before the next press is this press's own, however long it was held:
+		// a drag lets go where it ends. One that comes after the next press belongs to that one.
+		const nextPress = presses.find((ms) => ms > point.timeMs) ?? Number.POSITIVE_INFINITY;
+		const release = releases.find((ms) => ms > point.timeMs && ms <= nextPress);
 		push(release ?? point.timeMs + FALLBACK_RELEASE_MS, gain * 0.7, true, point.timeMs);
 	}
 	return cues.sort((a, b) => a.timeSec - b.timeSec);

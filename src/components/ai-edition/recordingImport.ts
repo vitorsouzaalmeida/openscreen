@@ -17,6 +17,7 @@
 import type { CursorTelemetryPoint } from "@/components/video-editor/types";
 import { createId } from "@/lib/ai-edition/document/ids";
 import { clipAwaitsProbedDuration } from "@/lib/ai-edition/document/timeline";
+import { adoptWindowRect } from "@/lib/ai-edition/document/windowMargin";
 import type { AxcutDocument } from "@/lib/ai-edition/schema";
 import {
 	DOCUMENT_SAVES_WAIT_TIMEOUT_MS,
@@ -28,6 +29,7 @@ import {
 	appendAutoZoomSuggestions,
 	collectAutoZoomSuggestionsForLatestDocument,
 } from "@/lib/ai-edition/timeline/apply-auto-zooms";
+import { normalizeWindowRect } from "@/lib/windowMargin";
 import { nativeBridgeClient } from "@/native/client";
 
 // Fresh recordings used to get cursor-dwell zooms on load (legacy editor
@@ -337,6 +339,7 @@ export async function importPendingRecording(
 	const screenPath = result.success ? result.session?.screenVideoPath : undefined;
 	if (!screenPath) return false;
 	const cursorCaptureMode = result.success ? result.session?.cursorCaptureMode : undefined;
+	const windowRect = result.success ? normalizeWindowRect(result.session?.windowRect) : undefined;
 	const warning = result.success ? result.warning : undefined;
 
 	const label = screenPath.split(/[\\/]/).pop() || "Recording";
@@ -376,6 +379,19 @@ export async function importPendingRecording(
 			.replaceTimeline([{ startSec: 0, endSec: 60 }], "Auto-imported recording", {
 				history: false,
 			});
+	}
+	// A window take is framed on its window from the start: the margin its shadow
+	// was recorded in is a black band nobody asked for. `history: false` for the
+	// reason above. This frames a clip the seed made, and records the window on the
+	// asset either way: an asset whose length is not known yet has no clip here, and
+	// the one `documentAfterProbedDuration` builds for it reads the asset to frame it
+	// (`replaceTimeline`).
+	const seeded = useProjectStore.getState().document;
+	const windowAsset = seeded?.assets.find((asset) => asset.originalPath === screenPath);
+	if (seeded && windowRect && windowAsset) {
+		await useProjectStore
+			.getState()
+			.saveDocument(adoptWindowRect(seeded, windowAsset.id, windowRect), { history: false });
 	}
 	const latest = useProjectStore.getState().document;
 	if (latest) {

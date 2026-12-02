@@ -6388,12 +6388,12 @@ mod tests {
         }
     }
 
-    /// Immobile en (`at`, `at`) dans l'état `kind`, avec un clic au creux de `tap` avant l'instant
-    /// rendu si `click` : le modèle est alors posé.
+    /// Immobile en (`at`, `at`) dans l'état `kind`, avec un clic à l'instant rendu si `click` :
+    /// le modèle est alors posé.
     fn model_track(kind: &str, click: bool, at: f32) -> crate::cursor::CursorTrack {
         crate::cursor::CursorTrack::new(
             vec![(0.0, at, at), (9.0, at, at)],
-            if click { vec![2.0 - 0.0495] } else { vec![] },
+            if click { vec![2.0] } else { vec![] },
             vec![(0.0, kind.to_string())],
         )
     }
@@ -7015,7 +7015,8 @@ mod tests {
                 .collect();
             crate::cursor::CursorTrack::new(samples, vec![tc], vec![(0.0, "arrow".to_string())]).smoothed(0.5)
         };
-        let (contact, ring) = (gesture(2.0 - 0.0495), gesture(2.0 - 0.16));
+        // Rendu a 2 s : au contact, puis 110 ms apres, l'anneau d'impact bien ouvert.
+        let (contact, ring) = (gesture(2.0), gesture(2.0 - 0.1105));
         let px = |b: &[u8], x: i32, y: i32| {
             let i = ((y * 1280 + x) * 4) as usize;
             [b[i] as i32, b[i + 1] as i32, b[i + 2] as i32]

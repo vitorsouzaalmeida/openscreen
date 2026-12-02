@@ -89,6 +89,7 @@ import { useProjectStore } from "@/lib/ai-edition/store/projectStore";
 import { useCaptions } from "@/lib/ai-edition/store/useCaptions";
 import { useEditorSettings } from "@/lib/ai-edition/store/useEditorSettings";
 import type { useTimeline } from "@/lib/ai-edition/store/useTimeline";
+import { useWindowMargin } from "@/lib/ai-edition/store/useWindowMargin";
 import {
 	buildAggregatedSections,
 	type ClipSection,
@@ -2371,6 +2372,7 @@ const FRAME_THEME_LABEL_KEYS: Record<FrameTheme, string> = {
 export function VideoEffectsPane() {
 	const ts = useScopedT("settings");
 	const { settings, set, setLive, commit, hasDocument } = useEditorSettings();
+	const windowMargin = useWindowMargin();
 	const document = useProjectStore((s) => s.document);
 
 	// The footage's own shapes for the Original row, the one most clips are in first.
@@ -2628,6 +2630,25 @@ export function VideoEffectsPane() {
 							onCommit={() => void commit()}
 						/>
 					</>
+				) : null}
+				{/* Only a window take recorded with a margin has one to keep: the band its
+				    shadow was recorded as (document/windowMargin.ts). It is the clips' crop, so
+				    it goes through its own hook and not through `setLive` above. 0 is the window
+				    alone, which is how such a take opens; 100 is all that was recorded, and there
+				    is nothing past it to show. */}
+				{windowMargin.margin !== null ? (
+					<SliderCell
+						label={ts("effects.windowMargin")}
+						hint={ts("effects.windowMarginHelp")}
+						value={Math.round(windowMargin.margin * 100)}
+						min={0}
+						max={100}
+						defaultValue={0}
+						suffix="%"
+						disabled={!hasDocument}
+						onChange={(v) => windowMargin.setLive(v / 100)}
+						onCommit={() => void windowMargin.commit()}
+					/>
 				) : null}
 			</div>
 			{/* Alone in its section, and correctly so: this blurs the RECORDING as it moves

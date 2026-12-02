@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
+import { cropForWindowMargin } from "../../windowMargin";
 import {
 	type AxcutClip,
 	type AxcutDocument,
@@ -188,6 +189,83 @@ describe("timeline pure functions", () => {
 				project: { id: "p", title: "t", createdAt: "", updatedAt: "", primaryAssetId: undefined },
 			});
 			expect(() => replaceTimeline(doc, [], "x")).toThrow();
+		});
+
+		// A rebuild lays the same footage out again. It used to hand every clip back
+		// uncropped and upright, so a window take framed on its window got its black
+		// band back the moment the probed duration replaced the placeholder clip.
+		describe("how the footage is framed", () => {
+			const crop = { x: 0.02, y: 0.02, width: 0.96, height: 0.95 };
+			const framed = (clips: AxcutClip[]) =>
+				makeDoc({ timeline: { ...makeDoc().timeline, clips } });
+			const first = makeClip({ id: "clip_1", sourceStartSec: 0, sourceEndSec: 30 });
+			const second = makeClip({
+				id: "clip_2",
+				sourceStartSec: 30,
+				sourceEndSec: 60,
+				timelineStartSec: 30,
+				timelineEndSec: 60,
+			});
+
+			it("keeps the crop and the rotation of a clip that survives the rebuild", () => {
+				const doc = framed([
+					{ ...first, cropRegion: crop, rotation: 180 },
+					{ ...second, timelineStartSec: 30 },
+				]);
+				const rebuilt = replaceTimeline(
+					doc,
+					[
+						{ startSec: 0, endSec: 30 },
+						{ startSec: 30, endSec: 60 },
+					],
+					"same clips",
+				);
+				expect(rebuilt.timeline.clips).toMatchObject([
+					{ id: "clip_1", cropRegion: crop, rotation: 180 },
+					{ id: "clip_2" },
+				]);
+				expect(rebuilt.timeline.clips[1].cropRegion).toBeUndefined();
+				expect(rebuilt.timeline.clips[1].rotation).toBeUndefined();
+			});
+
+			it("gives a new clip the crop every clip of the footage shares", () => {
+				// The placeholder clip a fresh take is seeded with, replaced by its real length.
+				const doc = framed([{ ...first, cropRegion: crop }]);
+				const rebuilt = replaceTimeline(doc, [{ startSec: 0, endSec: 60 }], "probed");
+				expect(rebuilt.timeline.clips).toHaveLength(1);
+				expect(rebuilt.timeline.clips[0].cropRegion).toEqual(crop);
+			});
+
+			it("gives a new clip no crop when the footage's clips are framed differently", () => {
+				const doc = framed([{ ...first, cropRegion: crop }, second]);
+				const rebuilt = replaceTimeline(doc, [{ startSec: 10, endSec: 50 }], "one new clip");
+				expect(rebuilt.timeline.clips).toHaveLength(1);
+				expect(rebuilt.timeline.clips[0].cropRegion).toBeUndefined();
+			});
+
+			// A fresh take: the import knows no duration, so there is no clip until the
+			// video reports one, and the first clip is built from an empty timeline.
+			it("frames a window take's first clip on its window", () => {
+				const base = makeDoc();
+				const take = makeDoc({
+					assets: base.assets.map((asset) => ({ ...asset, windowRect: crop })),
+				});
+				const rebuilt = replaceTimeline(take, [{ startSec: 0, endSec: 60 }], "probed");
+				expect(rebuilt.timeline.clips[0].cropRegion).toEqual(crop);
+				// All of the margin is a clip with no crop, and a rebuild keeps that choice.
+				const opened = framed([first]);
+				const whole = replaceTimeline(
+					{ ...opened, assets: take.assets },
+					[{ startSec: 0, endSec: 60 }],
+					"probed",
+				);
+				expect(whole.timeline.clips[0].cropRegion).toBeUndefined();
+			});
+
+			it("leaves footage nobody cropped uncropped", () => {
+				const rebuilt = replaceTimeline(framed([first]), [{ startSec: 0, endSec: 60 }], "probed");
+				expect(rebuilt.timeline.clips[0].cropRegion).toBeUndefined();
+			});
 		});
 	});
 
@@ -2530,6 +2608,46 @@ describe("insertAssetClip", () => {
 		expect(next.timeline.clips).toMatchObject([
 			{ id: "clip_a", sourceStartSec: 0, sourceEndSec: 9 },
 		]);
+	});
+
+	// A window take recorded with a margin around its window (windowMargin.ts). Its
+	// clips are framed on the window when the take is made; one placed afterwards
+	// used to arrive with the whole picture, black band included.
+	describe("a clip of a window take", () => {
+		const WINDOW = { x: 0.02, y: 0.02, width: 0.96, height: 0.95 };
+		const windowTake = (clips: AxcutClip[]) => {
+			const base = makeDoc();
+			return makeDoc({
+				assets: base.assets.map((asset) => ({ ...asset, windowRect: WINDOW })),
+				timeline: { ...base.timeline, clips },
+			});
+		};
+		const placed = (document: AxcutDocument) =>
+			insertAssetClip(document, 99, clip(20, 23)).timeline.clips.find((c) => c.id === "clip_new");
+
+		it("is framed on the window when the take has no clip on the timeline", () => {
+			expect(placed(windowTake([]))?.cropRegion).toEqual(WINDOW);
+		});
+
+		it("keeps the margin the take's other clips keep", () => {
+			const half = cropForWindowMargin(WINDOW, 0.5) ?? undefined;
+			expect(placed(windowTake([makeClip({ cropRegion: half })]))?.cropRegion).toEqual(half);
+			// All of the margin is a clip with no crop, and the user chose it: the new
+			// clip shows all of it too, and is not pulled back to the window.
+			expect(placed(windowTake([makeClip()]))?.cropRegion).toBeUndefined();
+		});
+
+		it("is framed on the window beside clips that were all cropped by hand", () => {
+			const mine = { x: 0.2, y: 0.2, width: 0.5, height: 0.5 };
+			expect(placed(windowTake([makeClip({ cropRegion: mine })]))?.cropRegion).toEqual(WINDOW);
+		});
+
+		it("leaves a clip of any other take showing the whole picture", () => {
+			const other = makeDoc({
+				timeline: { ...makeDoc().timeline, clips: [makeClip({ cropRegion: WINDOW })] },
+			});
+			expect(placed(other)?.cropRegion).toBeUndefined();
+		});
 	});
 });
 

@@ -140,6 +140,10 @@ const DECLARED: WritePath[] = [
 		"save",
 		"gesture",
 	),
+	// A fresh window take framed on its window as the project is made around it.
+	// Not an edit, like the seed it follows: the user's first Ctrl+Z must not put
+	// the black band back.
+	w("src/components/ai-edition/recordingImport.ts", "importPendingRecording", "save", "automatic"),
 	// Renaming the project from the title field.
 	w("src/components/ai-edition/NewEditorShell.tsx", "handleRenameProject", "save", "gesture"),
 	// Ctrl+S / File > Save.
@@ -245,6 +249,10 @@ const DECLARED: WritePath[] = [
 	w("src/lib/ai-edition/store/useEditorSettings.ts", "set", "save", "gesture"),
 	w("src/lib/ai-edition/store/useEditorSettings.ts", "set", "set", "automatic"),
 	w("src/lib/ai-edition/store/useEditorSettings.ts", "setLive", "set", "automatic"),
+
+	// The window margin slider: the clips' crops, on the same live/commit split.
+	w("src/lib/ai-edition/store/useWindowMargin.ts", "commit", "save", "gesture"),
+	w("src/lib/ai-edition/store/useWindowMargin.ts", "setLive", "set", "automatic"),
 
 	// The serialised timeline-op queue. Another wrapper: it used to hardcode
 	// `{ history: true }`, which was right for both of today's callers and would have

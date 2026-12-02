@@ -161,28 +161,6 @@ pub struct Selection {
     pub rejected: Vec<String>,
 }
 
-/// Bits per pixel per frame for H.264 screen content.
-///
-/// Screen recordings are mostly static and compress far better than camera
-/// footage, so this sits well below the ~0.2 a live-action encode would want.
-/// At 1920×1080/60 it comes to about 12 Mbit/s.
-const BITS_PER_PIXEL: f64 = 0.1;
-
-/// Picks a video bitrate from the size the compositor actually negotiated.
-///
-/// THE CALLER CANNOT DO THIS. On Wayland the app does not know the capture
-/// resolution until the portal has negotiated it — the user picks the source in
-/// the compositor's own dialog, and it may be a window rather than a display.
-/// The renderer therefore sends no bitrate at all. It used to send
-/// `computeBitrate(TARGET_WIDTH, TARGET_HEIGHT)`, whose constants are 4K, so a
-/// 1080p capture asked for 76.5 Mbit/s and produced 44 MB for 18 seconds.
-fn default_bitrate(width: i32, height: i32, fps: i32) -> i64 {
-    let pixels_per_second = f64::from(width.max(1)) * f64::from(height.max(1)) * f64::from(fps.max(1));
-    // Floor so that a tiny window capture still gets enough bits to look sharp,
-    // ceiling so that a 4K/120 stream cannot ask for something no disk wants.
-    ((pixels_per_second * BITS_PER_PIXEL) as i64).clamp(2_000_000, 60_000_000)
-}
-
 pub struct Summary {
     pub path: PathBuf,
     /// The video timeline's length: the last PTS + 1 frame, in ms. With
@@ -224,7 +202,8 @@ pub struct Capture {
     /// The next output frame index to write.
     next_index: i64,
     frames_written: u64,
-    /// The size the encoder was opened at, latched for the whole file.
+    /// The size of the rectangle read from the stream, in stream pixels, latched
+    /// for the whole file.
     ///
     /// An MP4 track cannot change resolution mid-file, but a window's crop rect
     /// can change on ANY buffer — mutter never renegotiates the format for a
@@ -233,6 +212,13 @@ pub struct Capture {
     /// through it rather than replacing it.
     committed_width: i32,
     committed_height: i32,
+    /// The size the encoder was opened at, and so the size of the file's
+    /// picture: the committed size, scaled down when that is more than the
+    /// encoder's backend takes (see [`Backend::encodable_size`]). Everything that
+    /// reads the STREAM — the crop, the read origin, the cursor's rectangle —
+    /// goes by the committed size, never by this one.
+    encoded_width: i32,
+    encoded_height: i32,
     /// The rectangle of the SOURCE STREAM the encoder last read, in stream
     /// pixels: the live crop origin (clamped by [`Self::read_origin`]) at the
     /// committed size.
@@ -271,8 +257,8 @@ impl Capture {
         width: i32,
         height: i32,
         fps: i32,
-        // `None` derives one from the negotiated size, which is almost always
-        // what the caller wants — see `default_bitrate`.
+        // `None` derives one from the encoded size, which is almost always what
+        // the caller wants — see `VideoParams::bitrate`.
         bitrate: Option<i64>,
         forced: Option<Backend>,
         audio_sources: Vec<AudioSource>,
@@ -280,7 +266,10 @@ impl Capture {
         // opened to consume the importer's NV12 pool directly (issue #507).
         dmabuf: Option<&shim::DmabufDesc>,
     ) -> Result<(Self, Selection), String> {
-        let bitrate = bitrate.unwrap_or_else(|| default_bitrate(width, height, fps));
+        // `width`x`height` is what is READ from the stream. The file is that
+        // picture at the size the encoder's backend takes, which is the same
+        // size unless the capture is larger than the backend goes.
+        let video = || VideoParams { width, height, fps, bitrate };
         let mut rejected = Vec::new();
         // Shared with the negotiation offer (`prefer_dmabuf` in main) so the two
         // never disagree: offering dmabuf that this then refuses to import is what
@@ -291,6 +280,7 @@ impl Capture {
                 // The importer maps the full stream (`desc`) and its VPP crops to
                 // the committed record size (`width`/`height`): equal to the source
                 // for a monitor, or the window's crop rectangle for a window. The
+                // same VPP scales that region to the encoded size when they differ. The
                 // encoder is FORCED to VAAPI — the only backend that can consume the
                 // mapped surface; a non-VAAPI machine never negotiates dmabuf.
                 //
@@ -301,11 +291,15 @@ impl Capture {
                 // to the one upload left, in `VideoEncoder::stage`. On a libva without
                 // the symbol this branch is also the ONLY route to hardware H.264, so
                 // anything that disables it there downgrades to software (issue #534).
+                //
+                // The importer is built before the encoder is opened and has to
+                // emit the size the encoder will open at, so that size is asked of
+                // the backend here; `open_importing` fits again and gets the same.
+                let (out_width, out_height) = Backend::Vaapi.encodable_size(width, height);
                 let importer = crate::dmabuf_import::DmabufImporter::new(
-                    desc.width,
-                    desc.height,
-                    width,
-                    height,
+                    (desc.width, desc.height),
+                    (width, height),
+                    (out_width, out_height),
                     desc.drm_fourcc,
                 )?;
                 // SAFETY: the importer's device and NV12 frames context are live
@@ -313,16 +307,25 @@ impl Capture {
                 // alongside it below.
                 let encoder = unsafe {
                     VideoEncoder::open_importing(
-                        VideoParams { width, height, fps, bitrate },
+                        video(),
                         importer.device(),
                         importer.output_frames_ctx(),
-                    )?
+                    )
+                    // The ladder names the size in its own failure; this branch
+                    // never walks it, and a bare `avcodec_open2: Invalid argument`
+                    // is all the user is shown.
+                    .map_err(|error| {
+                        format!(
+                            "the GPU's H.264 encoder could not be opened at \
+                             {out_width}x{out_height}: {error}"
+                        )
+                    })?
                 };
                 (encoder, Some(importer))
             }
             None => {
                 let encoder = VideoEncoder::open(
-                    VideoParams { width, height, fps, bitrate },
+                    video(),
                     forced,
                     |backend, error| rejected.push(format!("{}: {error}", backend.as_str())),
                 )?;
@@ -330,6 +333,7 @@ impl Capture {
             }
         };
         let selection = Selection { backend: encoder.backend(), rejected };
+        let (encoded_width, encoded_height) = encoder.size();
 
         // Every track must exist before the header: MP4 fixes its track list
         // there, so an audio stream opened later could not be added at all.
@@ -375,6 +379,8 @@ impl Capture {
                 frames_written: 0,
                 committed_width: width,
                 committed_height: height,
+                encoded_width,
+                encoded_height,
                 content: shim::CropRect { x: 0, y: 0, width, height },
             },
             selection,
@@ -454,8 +460,9 @@ impl Capture {
         };
 
         // Zero-copy dmabuf path: import the tiled GPU buffer into an NV12 VAAPI
-        // surface (the VPP crops a window to its committed rectangle) and hand it
-        // to the encoder as-is — no swscale. See issue #507.
+        // surface (the VPP crops a window to its committed rectangle, and scales
+        // it to the encoded size) and hand it to the encoder as-is — no swscale.
+        // See issue #507.
         if frame.dmabuf.is_some() {
             // Same origin the content rect above carries. For a monitor it is (0, 0).
             let (crop_x, crop_y) = (x, y);
@@ -505,7 +512,12 @@ impl Capture {
             .get(offset..)
             .ok_or_else(|| format!("crop offset {offset} is past the end of the frame"))?;
 
-        self.encoder.stage(pixels, frame.stride, format)?;
+        self.encoder.stage(
+            pixels,
+            frame.stride,
+            (self.committed_width, self.committed_height),
+            format,
+        )?;
         self.mark_started();
         Ok(StageOutcome::Staged)
     }
@@ -539,6 +551,30 @@ impl Capture {
     /// The source rectangle the file is showing. See [`Self::content`].
     pub fn content_rect(&self) -> shim::CropRect {
         self.content
+    }
+
+    /// The width and height of the file's picture. See [`Self::encoded_width`].
+    pub fn encoded_size(&self) -> (i32, i32) {
+        (self.encoded_width, self.encoded_height)
+    }
+
+    /// The line for the log when the file's picture is smaller than what was
+    /// captured, and `None` when it is the same size, as it almost always is.
+    /// Nothing failed, but it is the one explanation of a file smaller than the
+    /// window it was taken of.
+    pub fn scaled_notice(&self) -> Option<String> {
+        let captured = (self.committed_width, self.committed_height);
+        (self.encoded_size() != captured).then(|| {
+            format!(
+                "the captured picture is {}x{}, more than the {} H.264 encoder takes; it is \
+                 recorded scaled down to {}x{}",
+                captured.0,
+                captured.1,
+                self.encoder.backend().as_str(),
+                self.encoded_width,
+                self.encoded_height
+            )
+        })
     }
 
     /// Stamps the staged picture at the wall clock's current frame index and
@@ -897,6 +933,60 @@ mod tests {
         let _ = std::fs::remove_file(&output);
     }
 
+    /// The size of the video track in a finished file, read back with ffmpeg's
+    /// own demuxer. The video track is the first one `Capture::start` adds.
+    fn recorded_size(path: &Path) -> (i32, i32) {
+        use crate::ffmpeg as ff;
+        // SAFETY: ffmpeg's demuxer on a file this test just wrote; every pointer
+        // is checked and the context is closed before the block ends.
+        unsafe {
+            let c_path = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+            let mut input: *mut ff::AVFormatContext = std::ptr::null_mut();
+            let opened = ff::avformat_open_input(
+                &mut input,
+                c_path.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null_mut(),
+            );
+            assert!(opened >= 0, "the file must open: {}", ff::err_to_string(opened));
+            let stream = ff::osc_avformat_stream(input, 0);
+            assert!(!stream.is_null(), "the file has no first track");
+            let parameters = (*stream).codecpar;
+            assert_eq!((*parameters).codec_type, ff::AVMEDIA_TYPE_VIDEO);
+            let size = ((*parameters).width, (*parameters).height);
+            ff::avformat_close_input(&mut input);
+            size
+        }
+    }
+
+    /// A window larger than any H.264 encoder takes used to end the recording
+    /// at its first frame. It is recorded scaled down instead — and ONLY the
+    /// file's picture is: the crop, the read origin and the rectangle the cursor
+    /// is measured against all stay in stream pixels, or the pointer drifts and
+    /// every such take is reported as a resized window.
+    #[test]
+    fn a_window_larger_than_an_encoder_takes_is_recorded_scaled_down() {
+        let output = std::env::temp_dir().join("openscreen-capture-scaled.mp4");
+        let (mut capture, _) =
+            Capture::start(&output, 4400, 256, 30, Some(1_000_000), Some(Backend::Software), Vec::new(), None)
+                .expect("a capture wider than the encoder takes must still start");
+        assert_eq!(capture.encoded_size(), (4096, 238));
+        let notice = capture.scaled_notice().expect("a scaled take says so");
+        assert!(notice.contains("4400x256") && notice.contains("4096x238"), "{notice}");
+
+        let window = shim::CropRect { x: 40, y: 32, width: 4400, height: 256 };
+        let frame = cropped_frame(4480, 320, window, shim::constants().video_format_bgrx);
+        assert!(!capture.crop_diverged(&frame), "a window that never moved is not a resize");
+        assert_eq!(capture.stage(&frame), Ok(StageOutcome::Staged));
+        assert_eq!(capture.content_rect(), window);
+
+        capture.advance().expect("advance");
+        let summary = capture.finish().expect("finish");
+        assert!(summary.frames >= 1, "the scaled picture must reach the file, got {}", summary.frames);
+        assert_eq!(recorded_size(&output), (4096, 238));
+        let _ = std::fs::remove_file(&output);
+    }
+
     /// The rectangle the cursor is measured against has to be the one the FILE
     /// shows, which for a window is the crop and not the stream. Getting this
     /// wrong put the pointer in monitor coordinates over window-sized footage —
@@ -914,6 +1004,9 @@ mod tests {
             capture.content_rect(),
             shim::CropRect { x: 0, y: 0, width: 320, height: 240 }
         );
+        // A window an encoder takes is recorded at its own size, with no notice.
+        assert_eq!(capture.encoded_size(), (320, 240));
+        assert_eq!(capture.scaled_notice(), None);
 
         capture
             .stage(&cropped_frame(

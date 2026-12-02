@@ -4,6 +4,7 @@
 // or a new document with updated clips.
 
 import { clampToBound } from "../../projectDefaults";
+import { cropForWindowMargin, windowMarginOfCrop } from "../../windowMargin";
 import { type ClipRotation, clipRotation } from "../clipRotation";
 import type {
 	AxcutClip,
@@ -922,6 +923,25 @@ export function replaceTimeline(
 	const duration = primaryAssetDuration(document);
 	const plan = planTimelineReplacement(document, intervals);
 	const clipById = new Map(document.timeline.clips.map((clip) => [clip.id, clip]));
+	// How the asset's footage is framed, when every clip of it is framed alike: the
+	// crop a rebuilt timeline's new clips start with. A rebuild lays the same
+	// footage out again, and it used to hand it back uncropped, which for a window
+	// take framed on its window (windowMargin.ts) put the black band back the moment
+	// the real duration replaced the placeholder clip.
+	//
+	// With no clip of the asset to go by, a window take's first clip is framed on its
+	// window (`windowFramingForNewClip`). That is the ordinary case and not a corner:
+	// a fresh take has no clip at all until its video reports a length, because the
+	// import knows no duration to size one with, so the clip the user first sees is
+	// built right here, from an empty timeline.
+	const framedClips = document.timeline.clips.filter((clip) => clip.assetId === assetId);
+	const framings = framedClips.map((clip) => JSON.stringify(clip.cropRegion ?? null));
+	const sharedCrop =
+		framedClips.length === 0
+			? windowFramingForNewClip(document, assetId)
+			: framings.every((framing) => framing === framings[0])
+				? framedClips[0].cropRegion
+				: undefined;
 
 	let cursor = 0;
 	const clips: AxcutClip[] = plan.slots.map((slot, index) => {
@@ -946,6 +966,12 @@ export function replaceTimeline(
 				collectWordRefs(document.transcript, slot.interval.startSec, slot.interval.endSec),
 			origin: existing?.origin ?? origin,
 			reason: existing?.reason ?? reason,
+			// A clip that survives the rebuild keeps how it was framed and turned, as
+			// it keeps its id; one made new takes the framing its asset's clips share.
+			...((existing ? existing.cropRegion : sharedCrop)
+				? { cropRegion: existing ? existing.cropRegion : sharedCrop }
+				: {}),
+			...(existing?.rotation ? { rotation: existing.rotation } : {}),
 		};
 	});
 
@@ -1125,9 +1151,35 @@ export function duplicateClip(
 }
 
 /**
+ * How a new clip of `assetId` is framed when the asset is a window take recorded with a margin
+ * (`asset.windowRect`, see windowMargin.ts), and `undefined` for any other asset, whose new
+ * clips show the whole picture as they always did.
+ *
+ * It keeps the margin the take's clips already keep, read from the first of them that is framed
+ * on the window, which is the one the margin control reads (`windowMarginOf`): a take the user
+ * opened up to all of its margin gets its next clip the same way. With no such clip to go by,
+ * none on the timeline or every one cropped by hand, it is the window alone, as the take was
+ * when it was recorded. Without this a window take placed a second time came back with the
+ * black band the first placing had removed.
+ */
+function windowFramingForNewClip(
+	document: AxcutDocument,
+	assetId: string,
+): AxcutClipCropRegion | undefined {
+	const windowRect = document.assets.find((asset) => asset.id === assetId)?.windowRect;
+	if (!windowRect) return undefined;
+	const kept = document.timeline.clips
+		.filter((clip) => clip.assetId === assetId)
+		.map((clip) => windowMarginOfCrop(windowRect, clip.cropRegion))
+		.find((margin) => margin !== null);
+	return cropForWindowMargin(windowRect, kept ?? 0) ?? undefined;
+}
+
+/**
  * The single mutator for "place a clip of this asset at this position": the media panel's drop
  * onto the timeline and the agent's `insertClip`. `index` counts the clips before it (0 first,
- * `clips.length` last) and is clamped. The new clip goes through `withClipsChanged` like every
+ * `clips.length` last) and is clamped. A clip of a window take starts framed as that take's
+ * clips are (`windowFramingForNewClip`). The new clip goes through `withClipsChanged` like every
  * other clip edit, so one whose media meets a neighbour's is folded into it. Pure.
  */
 export function insertAssetClip(
@@ -1139,11 +1191,13 @@ export function insertAssetClip(
 ): AxcutDocument {
 	const length = clip.sourceEndSec - clip.sourceStartSec;
 	const clips = [...document.timeline.clips];
+	const framing = windowFramingForNewClip(document, clip.assetId);
 	clips.splice(Math.max(0, Math.min(clips.length, index)), 0, {
 		...clip,
 		timelineStartSec: 0,
 		timelineEndSec: length,
 		wordRefs: [],
+		...(framing ? { cropRegion: framing } : {}),
 	});
 	const insertionTime =
 		document.timeline.clips[index]?.timelineStartSec ??

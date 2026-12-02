@@ -18,6 +18,63 @@ const AUTO_FOLLOW_REFERENCE_MS: f32 = 1000.0 / 40.0;
 /// cette zone. Sans elle, la vue suivait chaque petit geste et le cadrage paraissait nerveux.
 const FOLLOW_DEAD_ZONE: f32 = 0.5;
 
+// ---- Le geste d'un clic ------------------------------------------------------------------
+//
+// Un clic est un CONTACT, et le contact tombe sur l'instant même du clic : c'est là que
+// l'application réagit à l'image, et là que joue le son du clic (`clickSound.ts`). Tout ce qui
+// dessine le clic lit la même courbe, `tap`, pour se poser ensemble : le rebond d'échelle du
+// curseur 2D (`CursorTrack::bounce`), la bascule et le recul de l'écran (`regions::click_impact`,
+// `regions::click_press`). Le curseur modélisé touche le plan au même instant
+// (`frame_geometry::click_height`), et son anneau d'impact part de là.
+//
+// Le creux tombait 49,5 ms APRÈS le clic, et le rebond grossissait le curseur jusqu'à 116 % vers
+// 180 ms : l'écran changeait d'abord, le clic se lisait ensuite, comme en retard. La pression
+// commence donc AVANT le clic, de `CLICK_LEAD_S`, pour toucher au clic.
+
+/// Durée du geste d'un clic, de la pression au retour au repos.
+pub const CLICK_WINDOW_S: f32 = 0.26;
+/// Où `sin(2πe)·(1−e)²` culmine, en part de la fenêtre : la racine de `π(1−e) = tan(2πe)`.
+const TAP_DIP_E: f32 = 0.19038;
+/// Sa valeur là, pour que `tap` y vaille exactement −1.
+const TAP_NORM: f32 = 0.61003;
+/// Combien de temps le geste commence avant le clic : il touche au clic (≈ 49,5 ms).
+pub const CLICK_LEAD_S: f32 = TAP_DIP_E * CLICK_WINDOW_S;
+/// Ce que le curseur 2D perd de sa taille au contact, à `clickBounce` 1.
+const BOUNCE_DEPTH: f32 = 0.24;
+/// Un bouton tenu au moins aussi longtemps est un appui maintenu (un glisser) : le curseur reste
+/// pressé jusqu'au relâchement et ne rebondit qu'à lui. En deçà, c'est un clic, dont `tap` dessine
+/// déjà le relâchement : une souris réelle relâche un clic 80 à 150 ms après l'avoir pressé.
+pub const HELD_PRESS_MIN_S: f32 = 0.2;
+/// Ce que met le lissage à lâcher prise au début d'un appui maintenu : au-delà, le curseur suit
+/// la piste brute jusqu'au relâchement (`CursorTrack::grip_at`).
+const DRAG_GRIP_RAMP_S: f32 = 0.06;
+
+/// Le geste d'un clic tenu `hold` secondes au-delà du contact, `dt` secondes après lui : `tap`
+/// jusqu'au contact, −1 tant que le bouton reste pressé, puis `tap` repris du contact au
+/// relâchement : un glisser touche au clic et rebondit au relâchement. Avec `hold` nul, `tap`.
+pub fn held_tap(dt: f32, hold: f32) -> f32 {
+    if dt <= 0.0 {
+        tap(dt)
+    } else if dt < hold {
+        -1.0
+    } else {
+        tap(dt - hold)
+    }
+}
+
+/// Le geste d'un clic `dt` secondes après lui (avant lui si négatif) : 0 au repos, −1 au
+/// contact, à `dt = 0`, puis un léger rebond (+0,164, 116 ms après) et un retour à 0 avec une pente
+/// nulle. Nul hors de `(−CLICK_LEAD_S, CLICK_WINDOW_S − CLICK_LEAD_S)`, et sans cassure de pente :
+/// lisse sur un sprite de 30 px comme sur un écran entier.
+pub fn tap(dt: f32) -> f32 {
+    let e = (dt + CLICK_LEAD_S) / CLICK_WINDOW_S;
+    if !(0.0..1.0).contains(&e) {
+        return 0.0;
+    }
+    let o = 1.0 - e;
+    -(std::f32::consts::TAU * e).sin() * o * o / TAP_NORM
+}
+
 // Convergence du curseur dessiné sur le point cliqué (`pinned_at`). L'approche accompagne la
 // plongée du curseur modélisé, et la tenue couvre son appui (du clic à 80 ms après).
 const PIN_APPROACH_S: f32 = 0.25;
@@ -43,6 +100,11 @@ pub struct CursorTrack {
     /// réellement cliqué. `smoothed()` la garde telle quelle, alors que la piste lissée passe
     /// ailleurs à cet instant (cf. `pinned_at`).
     click_points: Vec<(f32, f32)>,
+    /// Combien de temps chaque clic (même ordre que `clicks`) reste pressé au-delà du contact :
+    /// du clic à son relâchement pour un appui maintenu (`HELD_PRESS_MIN_S`), 0 pour un clic.
+    holds: Vec<f32>,
+    /// Le plus long de `holds` : jusqu'où avant `t` un clic peut encore presser.
+    longest_hold: f32,
     /// CHANGEMENTS de visibilité : `(instant, visible)`, triés. Comme `types`, c'est une
     /// fonction en escalier. Une piste ancienne sans champ `visible` reste visible.
     visibility: Vec<(f32, bool)>,
@@ -162,6 +224,10 @@ struct RawSample<'a> {
     visible: bool,
     /// A press. Whether it counts as a click also depends on `visible` (see `load_patched`).
     click: bool,
+    /// Another button, or a double click: not a click here, but the release after it is its own.
+    other_press: bool,
+    /// The button coming back up: it ends a held press (`CursorTrack::with_releases`).
+    release: bool,
     cursor_type: &'a str,
 }
 
@@ -176,6 +242,11 @@ impl<'a> RawSample<'a> {
                 .and_then(|value| value.as_bool())
                 .unwrap_or(true),
             click: s["interactionType"].as_str() == Some("click"),
+            other_press: matches!(
+                s["interactionType"].as_str(),
+                Some("double-click" | "right-click" | "middle-click")
+            ),
+            release: s["interactionType"].as_str() == Some("mouseup"),
             // Le helper macOS rend nil hors texte/pointeur pour que le rendu retombe sur
             // la flèche. Le sidecar stocke ça en JSON null ou omet la clé.
             // Ignorer ces échantillons gardait le dernier type sémantique
@@ -200,6 +271,8 @@ impl<'a> RawSample<'a> {
             cy: s.cy,
             visible: s.visible,
             click: s.interaction_type == SceneCursorInteraction::Click,
+            other_press: false,
+            release: s.interaction_type == SceneCursorInteraction::Mouseup,
             cursor_type: "arrow",
         }
     }
@@ -239,11 +312,14 @@ impl CursorTrack {
             .iter()
             .map(|&tc| sample_at(&samples, tc).unwrap_or((0.0, 0.0)))
             .collect();
+        let holds = vec![0.0; clicks.len()];
         CursorTrack {
             samples,
             follow_samples,
             clicks,
             click_points,
+            holds,
+            longest_hold: 0.0,
             visibility,
             types,
             view_cache: Default::default(),
@@ -251,7 +327,7 @@ impl CursorTrack {
     }
 
     /// The same track seen on a picture turned by 180°: every position mirrored, times,
-    /// clicks, visibility and cursor types unchanged. A turned clip is planned entirely in
+    /// clicks and their holds, visibility and cursor types unchanged. A turned clip is planned entirely in
     /// what the viewer sees, so its telemetry is turned once here rather than at every reader.
     pub fn turned(&self) -> CursorTrack {
         let flip =
@@ -261,10 +337,35 @@ impl CursorTrack {
             follow_samples: flip(&self.follow_samples),
             clicks: self.clicks.clone(),
             click_points: self.click_points.iter().map(|&(x, y)| (1.0 - x, 1.0 - y)).collect(),
+            holds: self.holds.clone(),
+            longest_hold: self.longest_hold,
             visibility: self.visibility.clone(),
             types: self.types.clone(),
             view_cache: Default::default(),
         }
+    }
+
+    /// La piste avec les relâchements du bouton, `releases` en secondes : chaque clic relâché au
+    /// moins `HELD_PRESS_MIN_S` après, avant le clic suivant, est un appui maintenu. Un
+    /// relâchement sans clic ouvert avant lui ne compte pas.
+    pub(crate) fn with_releases(mut self, releases: &[f32]) -> CursorTrack {
+        let mut releases = releases.to_vec();
+        releases.sort_by(f32::total_cmp);
+        self.holds = self
+            .clicks
+            .iter()
+            .enumerate()
+            .map(|(i, &tc)| {
+                let next = self.clicks.get(i + 1).copied().unwrap_or(f32::INFINITY);
+                let up = releases[releases.partition_point(|&r| r <= tc)..]
+                    .first()
+                    .copied()
+                    .filter(|&r| r <= next);
+                up.map(|r| r - tc).filter(|&h| h >= HELD_PRESS_MIN_S).unwrap_or(0.0)
+            })
+            .collect();
+        self.longest_hold = self.holds.iter().copied().fold(0.0, f32::max);
+        self
     }
 
     /// Visibilité enregistrée au temps `t`. Les anciens sidecars qui n'ont pas ce champ sont
@@ -346,6 +447,7 @@ impl CursorTrack {
         }
         let mut samples = Vec::new();
         let mut clicks = Vec::new();
+        let mut releases = Vec::new();
         let mut types: Vec<(f32, String)> = Vec::new();
         let mut visibility_at_offset = true;
         let mut visibility_sample_time = f64::NEG_INFINITY;
@@ -361,8 +463,15 @@ impl CursorTrack {
         }
         let mut visibility = vec![(0.0, visibility_at_offset)];
         let end = offset_ms + dur_s * 1000.0;
+        // The press the next release ends is a click's: only then does it make a held press.
+        // A release after a right click, a double click or a hidden press is theirs, not the
+        // last click's (`buildClickCues` pairs them the same way).
+        let mut click_down = false;
         for s in &raw {
             let tm = s.time_ms;
+            if s.click || s.other_press {
+                click_down = s.click && s.visible && tm >= offset_ms && tm <= end;
+            }
             if tm < offset_ms || tm > end {
                 continue;
             }
@@ -374,6 +483,10 @@ impl CursorTrack {
             if s.visible && s.click {
                 clicks.push(t);
             }
+            // Visible or not: a pointer hidden during a drag still lets the button go.
+            if s.release && std::mem::take(&mut click_down) {
+                releases.push(t);
+            }
             // Seules les TRANSITIONS sont retenues — voir `types`.
             if types.last().map(|(_, prev)| prev.as_str()) != Some(s.cursor_type) {
                 types.push((t, s.cursor_type.to_string()));
@@ -383,9 +496,7 @@ impl CursorTrack {
         clicks.sort_by(|a, b| a.partial_cmp(b).unwrap());
         types.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
         visibility.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
-        Ok(CursorTrack::new_with_visibility(
-            samples, clicks, types, visibility,
-        ))
+        Ok(CursorTrack::new_with_visibility(samples, clicks, types, visibility).with_releases(&releases))
     }
 
     /// Position lissée au temps `t`, pour le suivi auto du zoom. La télémétrie brute est
@@ -565,48 +676,60 @@ impl CursorTrack {
             .zip(self.click_points[a..b].iter().copied())
     }
 
-    /// Facteur d'échelle « click bounce ». Cette fonction est la SEULE référence de la courbe :
-    /// son ancien jumeau TS (`nativeCursor.ts`) a été supprimé avec pixi.js, et
-    /// `scripts/inspect-native-cursor-click-bounce.mjs` ne fait que la recopier. Le curseur
-    /// PRESSE (rétrécit jusqu'à 0.76, 0..38% de la fenêtre d'animation) PUIS REBONDIT (grossit
-    /// jusqu'à 1.16, 38..100%), pas un simple pop qui ne fait que grossir puis redécroître. Seul le clic le
-    /// plus récent précédant `t` compte (au-delà de la fenêtre, un clic antérieur n'a plus
-    /// aucun effet — contrairement à l'ancienne décroissance exponentielle à queue infinie qui
-    /// masquait ce bug). L'amplitude utilisateur (clickBounce) s'applique dans `plan_cursor`.
+    /// Facteur d'échelle du curseur 2D au clic, 1 au repos : `1 + 0,24 · press`, donc 0,76 au
+    /// contact, au clic même, et un rebond discret à 1,04. Un appui maintenu (un glisser) reste à
+    /// 0,76 jusqu'au relâchement et rebondit là. L'amplitude utilisateur (clickBounce)
+    /// s'applique dans `plan_cursor`. `scripts/inspect-native-cursor-click-bounce.mjs` recopie
+    /// cette courbe.
     pub fn bounce(&self, t: f32) -> f32 {
-        const ANIM_S: f32 = 0.26; // 260 ms
-        const PRESS_FRAC: f32 = 0.38;
-        let Some(tc) = self.last_click_at(t) else {
-            return 1.0;
-        };
-        let elapsed = (t - tc) / ANIM_S;
-        if elapsed >= 1.0 {
-            return 1.0;
-        }
-        if elapsed < PRESS_FRAC {
-            let press = (elapsed / PRESS_FRAC * std::f32::consts::PI).sin();
-            1.0 - press * 0.24
-        } else {
-            let rebound =
-                ((elapsed - PRESS_FRAC) / (1.0 - PRESS_FRAC) * std::f32::consts::PI).sin();
-            1.0 + rebound * 0.16
+        1.0 + BOUNCE_DEPTH * self.press(t)
+    }
+
+    /// La pression du bouton à `t` : la somme des `held_tap` des clics en cours, bornée à
+    /// [−1, 1] comme le recul de l'écran (`regions::click_press`), −1 au contact. Un double clic
+    /// presse deux fois, la pression du second l'emportant sur le rebond du premier.
+    pub fn press(&self, t: f32) -> f32 {
+        let lo = t - (CLICK_WINDOW_S - CLICK_LEAD_S) - self.longest_hold;
+        let a = self.clicks.partition_point(|&tc| tc <= lo);
+        let b = self
+            .clicks
+            .partition_point(|&tc| tc <= t + CLICK_LEAD_S)
+            .max(a);
+        let sum: f32 = (a..b)
+            .map(|i| held_tap(t - self.clicks[i], self.holds[i]))
+            .sum();
+        sum.clamp(-1.0, 1.0)
+    }
+
+    /// Les clics dont le `tap` est en cours à `t`, triés : y compris ceux qui ne sont pas encore
+    /// arrivés, puisque la pression commence avant le clic. Sans leur appui : l'écran bascule et
+    /// recule une fois par clic, même sous un glisser.
+    pub fn clicks_tapping(&self, t: f32) -> &[f32] {
+        self.clicks_between(t - (CLICK_WINDOW_S - CLICK_LEAD_S), t + CLICK_LEAD_S)
+    }
+
+    /// À quel point le curseur lissé colle à la piste brute à `t`, de 0 (le ressort seul) à 1 :
+    /// 1 pendant un appui maintenu, passé `DRAG_GRIP_RAMP_S`. Ce qu'un glisser entraîne bouge
+    /// dans la vidéo sans lissage : un curseur qui traînerait derrière s'en détacherait.
+    pub(crate) fn grip_at(&self, t: f32) -> f32 {
+        match self.last_press_at(t) {
+            Some((tc, hold)) if t - tc < hold => ((t - tc) / DRAG_GRIP_RAMP_S).min(1.0),
+            _ => 0.0,
         }
     }
 
-    /// L'instant du dernier clic à `t` ou avant, `None` s'il n'y en a pas. C'est le point de
-    /// départ commun du rebond d'échelle (`bounce`) et de l'abaissement de la hauteur du curseur
-    /// modélisé — les deux doivent lire le MÊME contact, sinon le sprite s'écrase et se pose à
-    /// deux instants différents. Les clics sont triés croissant (voir `CursorTrack::new`).
-    pub(crate) fn last_click_at(&self, t: f32) -> Option<f32> {
+    /// Le dernier clic à `t` ou avant, avec son appui (`holds`), `None` s'il n'y en a pas : le
+    /// geste du curseur modélisé (`frame_geometry::cursor_pose`). Les clics sont triés croissant
+    /// (voir `CursorTrack::new`).
+    pub(crate) fn last_press_at(&self, t: f32) -> Option<(f32, f32)> {
         let i = self.clicks.partition_point(|&tc| tc <= t);
         if i == 0 {
             return None;
         }
-        Some(self.clicks[i - 1])
+        Some((self.clicks[i - 1], self.holds[i - 1]))
     }
 
-    /// Les instants de clic dans `(lo, hi]`, triés. L'impact du clic sur le plan
-    /// (`regions::click_impact`) les somme tous, là où `bounce` ne garde que le dernier.
+    /// Les instants de clic dans `(lo, hi]`, triés.
     pub fn clicks_between(&self, lo: f32, hi: f32) -> &[f32] {
         let a = self.clicks.partition_point(|&tc| tc <= lo);
         let b = self.clicks.partition_point(|&tc| tc <= hi);
@@ -615,16 +738,12 @@ impl CursorTrack {
 
     /// Piste repositionnée par un ressort-amortisseur (parité `cursorPathSmoothing.ts` :
     /// resample à 240 Hz + intégration semi-implicite d'Euler). `factor` 0..1 = valeur brute
-    /// du slider (0 = passthrough, retourne un clone). Les clics restent sur leurs instants
-    /// bruts (le bounce est temporel, pas positionnel — ne doit pas suivre le lissage).
+    /// du slider (0 = passthrough, retourne un clone). Les clics et leurs appuis restent sur
+    /// leurs instants bruts (le bounce est temporel, pas positionnel — ne doit pas suivre le
+    /// lissage).
     pub fn smoothed(&self, factor: f32) -> CursorTrack {
         if self.samples.len() < 2 || factor <= 0.0 {
-            return CursorTrack::new_with_visibility(
-                self.samples.clone(),
-                self.clicks.clone(),
-                self.types.clone(),
-                self.visibility.clone(),
-            );
+            return self.clone();
         }
         const STEP_S: f32 = 1.0 / 240.0;
         let start = self.samples[0].0;
@@ -645,6 +764,7 @@ impl CursorTrack {
             raw_x.push(cx);
             raw_y.push(cy);
         }
+        let grip: Vec<f32> = times.iter().map(|&t| self.grip_at(t)).collect();
         let (stiffness, damping, mass) = cursor_spring_config(factor);
         // Une phase masquée coupe le ressort. Au retour, le curseur repart du premier point
         // réellement visible au lieu de traverser la trajectoire cachée avec du retard.
@@ -657,8 +777,10 @@ impl CursorTrack {
             while run_end < n && self.visible_at(times[run_end]) == visible {
                 run_end += 1;
             }
+            let run_grip = &grip[run_start..run_end];
             xs.extend(spring_smooth(
                 &raw_x[run_start..run_end],
+                run_grip,
                 stiffness,
                 damping,
                 mass,
@@ -666,6 +788,7 @@ impl CursorTrack {
             ));
             ys.extend(spring_smooth(
                 &raw_y[run_start..run_end],
+                run_grip,
                 stiffness,
                 damping,
                 mass,
@@ -684,6 +807,8 @@ impl CursorTrack {
         // cliqués restent ceux de la piste brute.
         CursorTrack {
             click_points: self.click_points.clone(),
+            holds: self.holds.clone(),
+            longest_hold: self.longest_hold,
             ..CursorTrack::new_with_visibility(
                 samples,
                 self.clicks.clone(),
@@ -777,8 +902,11 @@ impl CursorTrack {
 
 /// Ressort-amortisseur, intégration semi-implicite (symplectique) d'Euler — stable pour ces
 /// raideurs à la grille 240 Hz (port direct de `springSmooth` en TS).
+/// `grip`, par échantillon dans [0, 1], tire le ressort vers la cible : à 1 il est la cible,
+/// position et vitesse, si bien qu'au moment où la prise cesse il repart de là sans à-coup.
 fn spring_smooth(
     targets: &[f32],
+    grip: &[f32],
     stiffness: f32,
     damping: f32,
     mass: f32,
@@ -795,6 +923,12 @@ fn spring_smooth(
         let accel = (-stiffness * (x - targets[i]) - damping * v) / mass;
         v += accel * step_s;
         x += v * step_s;
+        let g = grip.get(i).copied().unwrap_or(0.0);
+        if g > 0.0 {
+            let target_v = (targets[i] - targets[i - 1]) / step_s;
+            x += (targets[i] - x) * g;
+            v += (target_v - v) * g;
+        }
         out[i] = x;
     }
     out
@@ -1494,66 +1628,255 @@ mod tests {
         assert!(raw.smoothed(0.5).at(1.0).unwrap().0 < 0.69);
     }
 
-    /// Enveloppe du click bounce : neutre hors fenêtre, continue aux jonctions, creux à 0.76 et
-    /// pic à 1.16 aux bons instants, et un nouveau clic redémarre la courbe.
+    /// Le geste d'un clic : −1 au clic même, rebond +0,164 116 ms après, retour à 0 sans
+    /// cassure de pente, rien hors de `(−CLICK_LEAD_S, CLICK_WINDOW_S − CLICK_LEAD_S)`.
     #[test]
-    fn click_bounce_envelope() {
-        let near = |a: f32, b: f32, tol: f32| (a - b).abs() < tol;
+    fn the_tap_touches_on_the_click() {
+        let (mut lo, mut lo_ms) = (f32::MAX, 0.0);
+        let (mut hi, mut hi_ms) = (f32::MIN, 0.0);
+        for i in -600..2200 {
+            let ms = i as f32 * 0.1;
+            let v = tap(ms / 1000.0);
+            if v < lo {
+                (lo, lo_ms) = (v, ms);
+            }
+            if v > hi {
+                (hi, hi_ms) = (v, ms);
+            }
+        }
+        assert!(
+            (lo + 1.0).abs() < 1e-4 && lo_ms.abs() < 0.3,
+            "creux {lo} à {lo_ms} ms"
+        );
+        assert!(
+            (hi - 0.164).abs() < 1e-3 && (hi_ms - 115.8).abs() < 0.5,
+            "rebond {hi} à {hi_ms} ms"
+        );
+        assert!((CLICK_LEAD_S - 0.0495).abs() < 1e-4, "{CLICK_LEAD_S}");
+
+        let end = CLICK_WINDOW_S - CLICK_LEAD_S;
+        assert_eq!(tap(-CLICK_LEAD_S - 1e-4), 0.0);
+        assert_eq!(tap(end + 1e-4), 0.0);
+        assert!(tap(-CLICK_LEAD_S + 1e-3).abs() < 1e-1, "départ en douceur");
+        // Pente nulle à l'atterrissage : à 1 ms de la fin, la valeur est déjà sous 1e-4.
+        assert!(tap(end - 1e-3).abs() < 1e-4, "{}", tap(end - 1e-3));
+        // Pas de cassure de pente : dérivée seconde bornée partout (l'ancien rebond du curseur en
+        // avait une, ×2,45, entre sa pression et son rebond).
+        let h = 1e-3 * CLICK_WINDOW_S;
+        let d2 = |dt: f32| (tap(dt + h) - 2.0 * tap(dt) + tap(dt - h)) / (h * h);
+        for i in 2..998 {
+            let dt = -CLICK_LEAD_S + i as f32 / 1000.0 * CLICK_WINDOW_S;
+            assert!(
+                d2(dt).abs() < 60.0 / (CLICK_WINDOW_S * CLICK_WINDOW_S),
+                "cassure à {dt}"
+            );
+        }
+    }
+
+    /// Le rebond d'échelle du curseur 2D : au plus petit (0,76) au clic même, la pression déjà
+    /// visible une image avant, un rebond discret (1,04), neutre hors du geste.
+    #[test]
+    fn the_bounce_presses_on_the_click() {
         let track = CursorTrack::new(vec![], vec![1.0], vec![]);
         let b = |t: f32| track.bounce(t);
-
-        // Exactement neutre avant le premier clic et après la fenêtre de 260 ms.
+        let lowest = (-100..300)
+            .map(|ms| 1.0 + ms as f32 / 1000.0)
+            .min_by(|&x, &y| b(x).total_cmp(&b(y)))
+            .expect("un creux");
+        assert!(
+            (lowest - 1.0).abs() < 1e-3,
+            "creux à {lowest} s, le clic à 1 s"
+        );
+        assert!((b(1.0) - 0.76).abs() < 1e-4, "{}", b(1.0));
+        // À 30 i/s, l'image d'avant le clic presse déjà : le geste ne commence pas au clic.
+        assert!(b(1.0 - 1.0 / 30.0) < 0.9, "{}", b(1.0 - 1.0 / 30.0));
+        let highest = (0..300)
+            .map(|ms| b(1.0 + ms as f32 / 1000.0))
+            .fold(0.0f32, f32::max);
+        assert!(
+            (highest - 1.039).abs() < 1e-3,
+            "le rebond ne repasse pas le clic : {highest}"
+        );
         assert_eq!(b(0.0), 1.0);
-        assert_eq!(b(0.999), 1.0);
-        assert_eq!(b(1.2601), 1.0);
+        assert_eq!(b(1.0 - CLICK_LEAD_S - 1e-3), 1.0);
+        assert_eq!(b(1.0 + CLICK_WINDOW_S), 1.0);
         assert_eq!(b(5.0), 1.0);
+        // Continue d'une milliseconde à l'autre.
+        for ms in -100..300 {
+            let (x, y) = (1.0 + ms as f32 / 1000.0, 1.0 + (ms + 1) as f32 / 1000.0);
+            assert!(
+                (b(x) - b(y)).abs() < 0.02,
+                "saut en {x} : {} -> {}",
+                b(x),
+                b(y)
+            );
+        }
+    }
 
-        // Continuité aux jonctions (fraction 0, 0.38 et 1) : ±0.1 ms autour reste à ~1.
-        const DT: f32 = 1e-4;
-        assert_eq!(b(1.0), 1.0, "fraction 0");
-        assert!(near(b(1.0 + DT), 1.0, 2e-3));
-        let press_end = 1.0 + 0.38 * 0.26;
+    /// Un double clic presse deux fois, au contact de chacun : la pression du second l'emporte
+    /// sur le rebond du premier, et la somme reste bornée.
+    #[test]
+    fn a_double_click_presses_twice() {
+        let double = CursorTrack::new(vec![], vec![1.0, 1.09], vec![]);
         assert!(
-            near(b(press_end - DT), 1.0, 2e-3),
-            "fraction 0.38⁻ : {}",
-            b(press_end - DT)
+            (double.bounce(1.0) - 0.76).abs() < 0.03,
+            "{}",
+            double.bounce(1.0)
         );
         assert!(
-            near(b(press_end + DT), 1.0, 2e-3),
-            "fraction 0.38⁺ : {}",
-            b(press_end + DT)
+            (double.bounce(1.09) - 0.76).abs() < 0.03,
+            "{}",
+            double.bounce(1.09)
         );
         assert!(
-            near(b(1.26 - DT), 1.0, 2e-3),
-            "fraction 1⁻ : {}",
-            b(1.26 - DT)
+            double.bounce(1.045) > double.bounce(1.0),
+            "il remonte entre les deux"
         );
+        for ms in -100..400 {
+            let t = 1.0 + ms as f32 / 1000.0;
+            assert!(
+                (0.7599..=1.0401).contains(&double.bounce(t)),
+                "{t}: {}",
+                double.bounce(t)
+            );
+        }
+        // Un clic encore à venir compte déjà ; un clic passé hors du geste, plus du tout.
+        assert_eq!(double.clicks_tapping(1.0 - CLICK_LEAD_S / 2.0), &[1.0]);
+        assert_eq!(double.clicks_tapping(1.5), &[] as &[f32]);
+    }
 
-        // Creux de la pression (fraction 0.19 → +49.4 ms), pic du rebond (0.69 → +179.4 ms).
-        assert!(near(b(1.0494), 0.76, 1e-4), "creux : {}", b(1.0494));
-        assert!(near(b(1.1794), 1.16, 1e-4), "pic : {}", b(1.1794));
-        assert!(b(1.03) > 0.76 && b(1.07) > 0.76, "le creux est un minimum");
-        assert!(b(1.15) < 1.16 && b(1.21) < 1.16, "le pic est un maximum");
+    /// Un glisser : le curseur touche au clic, reste pressé tant que le bouton l'est, et rebondit
+    /// au relâchement exactement comme un clic rebondit après son contact.
+    #[test]
+    fn a_held_press_stays_down_until_its_release() {
+        let drag = CursorTrack::new(vec![], vec![1.0], vec![]).with_releases(&[2.0]);
+        let tap_only = CursorTrack::new(vec![], vec![1.0], vec![]);
+        assert_eq!(drag.holds, vec![1.0]);
+        // Jusqu'au contact, la même pression qu'un clic.
+        for ms in -60..=0 {
+            let t = 1.0 + ms as f32 / 1000.0;
+            assert_eq!(drag.bounce(t), tap_only.bounce(t), "{t}");
+        }
+        // Pressé du clic au relâchement.
+        for ms in 0..=1000 {
+            let t = 1.0 + ms as f32 / 1000.0;
+            assert!(
+                (drag.bounce(t) - 0.76).abs() < 1e-4,
+                "{t}: {}",
+                drag.bounce(t)
+            );
+        }
+        // Le relâchement rejoue le rebond du clic, décalé du temps tenu.
+        for ms in 0..300 {
+            let after = ms as f32 / 1000.0;
+            let (a, b) = (drag.bounce(2.0 + after), tap_only.bounce(1.0 + after));
+            assert!((a - b).abs() < 1e-5, "+{after}: {a} vs {b}");
+        }
+        assert_eq!(drag.bounce(2.0 + CLICK_WINDOW_S), 1.0);
+        // Le relâchement n'ajoute pas de bascule de l'écran : un seul `tap`, au clic.
+        assert_eq!(drag.clicks_tapping(2.0), &[] as &[f32]);
+    }
 
-        // Seul le clic le plus récent compte : le second redémarre la courbe. À 1.1 s le premier
-        // serait encore dans son rebond (≈1.0037), le second l'écrase à 1.0 pile.
-        let double = CursorTrack::new(vec![], vec![1.0, 1.1], vec![]);
-        assert_eq!(double.bounce(1.1), 1.0, "redémarrage à la fraction 0");
-        assert!(
-            near(double.bounce(1.1494), 0.76, 1e-4),
-            "nouveau creux : {}",
-            double.bounce(1.1494)
-        );
-        assert!(
-            near(double.bounce(1.2794), 1.16, 1e-4),
-            "nouveau pic : {}",
-            double.bounce(1.2794)
-        );
+    /// Lissé, un glisser colle à la piste brute : ce qu'il entraîne bouge sans lissage dans la
+    /// vidéo. Sans à-coup à la prise ni au relâchement, et le ressort reprend ensuite.
+    #[test]
+    fn a_smoothed_drag_follows_the_raw_pointer_while_held() {
+        let samples: Vec<(f32, f32, f32)> = (0..=300)
+            .map(|k| {
+                let t = k as f32 / 100.0;
+                (t, (t - 1.0).clamp(0.0, 1.0) * 0.5 + 0.1, 0.5)
+            })
+            .collect();
+        let raw = CursorTrack::new(samples.clone(), vec![1.0], vec![]).with_releases(&[1.6]);
+        let free = CursorTrack::new(samples, vec![1.0], vec![]).smoothed(0.6);
+        let held = raw.smoothed(0.6);
+        for ms in (1080..1600).step_by(10) {
+            let t = ms as f32 / 1000.0;
+            let (h, r) = (held.at(t).unwrap().0, raw.at(t).unwrap().0);
+            assert!((h - r).abs() < 2e-3, "{t}: {h} vs brut {r}");
+        }
+        // Sans appui, le ressort traîne bien derrière le même mouvement.
+        assert!(raw.at(1.3).unwrap().0 - free.at(1.3).unwrap().0 > 0.02);
+        // Ni saut à la prise ni au relâchement : une milliseconde n'y déplace pas plus que le
+        // mouvement lui-même (0,5 par seconde).
+        for ms in 900..2200 {
+            let (a, b) = (
+                held.at(ms as f32 / 1000.0).unwrap().0,
+                held.at((ms + 1) as f32 / 1000.0).unwrap().0,
+            );
+            assert!((b - a).abs() < 1.5e-3, "saut à {ms} ms : {a} → {b}");
+        }
+    }
+
+    /// Ce qui n'est pas un appui maintenu : un relâchement rapide (un clic), un relâchement
+    /// après le clic suivant, un relâchement sans clic avant lui.
+    #[test]
+    fn only_a_long_press_before_the_next_click_is_held() {
+        let near = |got: &[f32], want: &[f32]| {
+            got.len() == want.len() && got.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-5)
+        };
+        let quick = CursorTrack::new(vec![], vec![1.0], vec![]).with_releases(&[1.1]);
         assert_eq!(
-            double.bounce(1.3601),
-            1.0,
-            "neutre après la fenêtre du second clic"
+            quick.holds,
+            vec![0.0],
+            "un clic relâché en 100 ms reste un clic"
         );
+        let both = CursorTrack::new(vec![], vec![1.0, 1.5], vec![]).with_releases(&[1.8]);
+        assert!(
+            near(&both.holds, &[0.0, 0.3]),
+            "le relâchement est celui du second : {:?}",
+            both.holds
+        );
+        let orphan = CursorTrack::new(vec![], vec![2.0], vec![]).with_releases(&[1.0, 2.05]);
+        assert_eq!(orphan.holds, vec![0.0]);
+        let unsorted = CursorTrack::new(vec![], vec![1.0, 3.0], vec![]).with_releases(&[3.5, 1.4]);
+        assert!(near(&unsorted.holds, &[0.4, 0.5]), "{:?}", unsorted.holds);
+        assert_eq!(unsorted.last_press_at(3.2), Some((3.0, unsorted.holds[1])));
+        assert_eq!(unsorted.last_press_at(0.5), None);
+        // L'appui suit la piste lissée et retournée.
+        assert_eq!(unsorted.smoothed(0.5).holds, unsorted.holds);
+        assert_eq!(unsorted.turned().holds, unsorted.holds);
+    }
+
+    /// Un relâchement arrive par le sidecar comme par un patch, visible ou non.
+    #[test]
+    fn releases_are_read_from_the_sidecar_and_from_patches() {
+        let drawn = patch(
+            1000,
+            3000,
+            r#"{"timeMs":1000,"cx":0.2,"cy":0.2,"visible":true,"interactionType":"click"},
+               {"timeMs":1500,"cx":0.4,"cy":0.2,"visible":true,"interactionType":"move"},
+               {"timeMs":2000,"cx":0.6,"cy":0.2,"visible":false,"interactionType":"mouseup"}"#,
+        );
+        let missing = TempSidecar::missing("released");
+        let track = CursorTrack::load_patched(missing.path(), &[&drawn], 0.0, 10.0).expect("track");
+        assert_eq!(
+            (track.clicks.clone(), track.holds.clone()),
+            (vec![1.0], vec![1.0])
+        );
+        let recorded = TempSidecar::write(
+            "recorded-release",
+            r#"{"samples":[
+                {"timeMs":500,"cx":0.5,"cy":0.5,"interactionType":"click"},
+                {"timeMs":900,"cx":0.6,"cy":0.5,"interactionType":"mouseup"}]}"#,
+        );
+        let track = CursorTrack::load(recorded.path(), 0.0, 10.0).expect("track");
+        assert!(
+            track.holds.len() == 1 && (track.holds[0] - 0.4).abs() < 1e-5,
+            "{:?}",
+            track.holds
+        );
+        // Un clic sans relâchement enregistré, puis un clic droit relâché : ce relâchement est
+        // celui du clic droit, le clic reste un clic.
+        let other = TempSidecar::write(
+            "other-press-release",
+            r#"{"samples":[
+                {"timeMs":500,"cx":0.5,"cy":0.5,"interactionType":"click"},
+                {"timeMs":1500,"cx":0.5,"cy":0.5,"interactionType":"right-click"},
+                {"timeMs":1600,"cx":0.5,"cy":0.5,"interactionType":"mouseup"}]}"#,
+        );
+        let track = CursorTrack::load(other.path(), 0.0, 10.0).expect("track");
+        assert_eq!(track.holds, vec![0.0]);
     }
 
     #[test]

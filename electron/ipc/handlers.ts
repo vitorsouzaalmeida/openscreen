@@ -1943,6 +1943,7 @@ export function registerIpcHandlers(
 				screenVideoPath: result.path,
 				createdAt: recordingId,
 				cursorCaptureMode,
+				...(result.windowRect ? { windowRect: result.windowRect } : {}),
 			};
 			setCurrentRecordingSessionState(session_);
 			currentProjectPath = null;
@@ -2056,12 +2057,20 @@ export function registerIpcHandlers(
 				const webcamOffsetMs = Number.isFinite(payload.webcamOffsetMs)
 					? payload.webcamOffsetMs
 					: undefined;
+				// This rewrites the manifest the stop handler wrote for the same take,
+				// so what that one knew about the screen recording has to be carried
+				// across: the renderer never held it to send it back.
+				const windowRect =
+					currentRecordingSession?.screenVideoPath === screenVideoPath
+						? currentRecordingSession.windowRect
+						: undefined;
 				const session: RecordingSession = {
 					screenVideoPath,
 					webcamVideoPath,
 					createdAt,
 					...(webcamOffsetMs !== undefined ? { webcamOffsetMs } : {}),
 					...(cursorCaptureMode ? { cursorCaptureMode } : {}),
+					...(windowRect ? { windowRect } : {}),
 				};
 				setCurrentRecordingSessionState(session);
 				currentProjectPath = null;
